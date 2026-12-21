@@ -1,0 +1,74 @@
+import Foundation
+import NotebookCore
+import NotebookShared
+import SwiftData
+
+// What the index hands to system integrations: the widget snapshot, Spotlight, Apple Reminders,
+// App Intents. Read-only queries; edits still go through `save` / `update`.
+
+extension IndexStore {
+    /// The summary the widgets show (PLAN.md 3.3). Open top-level todos dated up to `horizon` days ahead
+    /// (overdue included), the Inbox count, and pinned notes.
+    public func widgetSnapshot(hasFolder: Bool, today: LocalDate = .today(), horizon: Int = 7,
+                               maxTodos: Int = 100, maxNotes: Int = 12) throws -> WidgetSnapshot {
+        let open = try context.fetch(FetchDescriptor<TodoItem>(predicate: #Predicate { $0.isOpen && $0.deletedAt == nil && $0.parentID == nil }))
+        let projects = try context.fetch(FetchDescriptor<ProjectItem>(predicate: #Predicate { $0.deletedAt == nil }))
+        let projectTitles = Dictionary(projects.map { ($0.recordID, $0.title) }, uniquingKeysWith: { a, _ in a })
+        let last = today.adding(days: horizon)
+
+        let dated = open.compactMap { t -> (PlanDate, TodoItem)? in
+            let dates = [t.startDate, t.deadlineDate].compactMap { $0 }
+            guard let first = dates.min(), first.day <= last else { return nil }
+            return (first, t)
+        }
+        let todos = dated.sorted { $0.0 != $1.0 ? $0.0 < $1.0 : $0.1.order < $1.1.order }
+            .prefix(maxTodos)
+            .map { _, t in
+                let time = (t.startDate?.time != nil ? t.startDate : t.deadlineDate?.time != nil ? t.deadlineDate : nil)
+                    .map { $0.instant().formatted(date: .omitted, time: .shortened) }
+                return WidgetSnapshot.Todo(
+                    id: t.recordID, title: t.title, start: t.startDate?.day.description, deadline: t.deadlineDate?.day.description,
+                    time: time, priority: t.priorityRank, project: t.projectID.flatMap { projectTitles[$0] }.flatMap { $0.isEmpty ? nil : $0 },
+                    order: t.order
+                )
+            }
+
+        var notes = FetchDescriptor<NoteItem>(predicate: #Predicate { $0.pinned && !$0.archived && $0.deletedAt == nil },
+                                              sortBy: [SortDescriptor(\.updated, order: .reverse)])
+        notes.fetchLimit = maxNotes
+        let pinned = try context.fetch(notes).map {
+            WidgetSnapshot.Note(id: $0.recordID, title: $0.title, preview: String($0.preview.prefix(300)), updated: $0.updated)
+        }
+
+        return WidgetSnapshot(
+            hasFolder: hasFolder,
+            todos: Array(todos),
+            inboxCount: SmartList.inbox.filter(open, today: today).count,
+            pinnedNotes: pinned
+        )
+    }
+
+    /// Live todos that have reminders, open or not (the Apple Reminders mirror also needs completed ones,
+    /// to mark their reminder completed).
+    public func todosForReminderMirror() throws -> [Todo] {
+        let d = FetchDescriptor<TodoItem>(predicate: #Predicate { $0.hasReminders && $0.deletedAt == nil })
+        return try context.fetch(d).compactMap { try record(Todo.self, id: $0.recordID) }
+    }
+
+    /// Whether the index holds any record at all (false right after it was erased, before the folder is read).
+    public var isEmpty: Bool {
+        ((try? context.fetchCount(FetchDescriptor<RecordEntry>())) ?? 0) == 0
+    }
+
+    /// Adds `text` at the end of a note's body, as a new paragraph. Returns false if the note does not exist.
+    @discardableResult
+    public func append(_ text: String, toNote id: String, now: Date = .now) throws -> Bool {
+        let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return try record(Note.self, id: id) != nil }
+        return try update(Note.self, id: id, now: now) { note in
+            var body = note.body
+            while body.hasSuffix("\n") { body.removeLast() }
+            note.body = body.isEmpty ? text + "\n" : body + "\n\n" + text + "\n"
+        } != nil
+    }
+}

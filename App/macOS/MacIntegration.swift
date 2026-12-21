@@ -28,7 +28,7 @@ final class MacIntegration {
     /// Captured from a SwiftUI scene, so AppKit code (the panel) can open the main window
     /// even when none is open.
     var openWindow: OpenWindowAction?
-    private var model: AppModel?
+    private(set) var model: AppModel?
 
     private init() {}
 

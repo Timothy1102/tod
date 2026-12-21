@@ -23,6 +23,19 @@ settings:
     ENABLE_USER_SCRIPT_SANDBOXING: YES
     LOCALIZATION_PREFERS_STRING_CATALOGS: YES
     SWIFT_EMIT_LOC_STRINGS: YES
+  # Debug and Release are separate apps (PLAN.md 7.5): their own bundle IDs, URL schemes and App Group,
+  # so the extensions of one never read the other's data.
+  configs:
+    Debug:
+      APP_BUNDLE_ID: $(BUNDLE_ID_PREFIX).notebook.dev
+      NOTEBOOK_URL_SCHEME: notebook-dev
+      APP_GROUP_ID: group.$(BUNDLE_ID_PREFIX).notebook.dev
+      NOTEBOOK_DISPLAY_NAME: Notebook Dev
+    Release:
+      APP_BUNDLE_ID: $(BUNDLE_ID_PREFIX).notebook
+      NOTEBOOK_URL_SCHEME: notebook
+      APP_GROUP_ID: group.$(BUNDLE_ID_PREFIX).notebook
+      NOTEBOOK_DISPLAY_NAME: Notebook
 
 packages:
   NotebookKit:
@@ -42,7 +55,28 @@ targets:
         destinationFilters: [macOS]
       - path: App/iOS
         destinationFilters: [iOS]
+    info:
+      path: App/Info.plist
+      properties:
+        # notebook:// links (notebook-dev:// for the Dev build): widgets, Copy Link, Shortcuts.
+        CFBundleURLTypes:
+          - CFBundleURLName: $(PRODUCT_BUNDLE_IDENTIFIER)
+            CFBundleURLSchemes: [$(NOTEBOOK_URL_SCHEME)]
+        NotebookURLScheme: $(NOTEBOOK_URL_SCHEME)
+        NotebookAppGroup: $(NOTEBOOK_APP_GROUP)
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSRemindersFullAccessUsageDescription: Notebook copies todos that have reminders into a list in Reminders, so their alerts reach all your devices, and completes a todo when you complete its reminder.
+        # iOS: opportunistic background refresh (sync, widgets).
+        BGTaskSchedulerPermittedIdentifiers: [$(PRODUCT_BUNDLE_IDENTIFIER).refresh]
+        UIBackgroundModes: [fetch]
     dependencies:
+      - target: NotebookWidgets
+        destinationFilters: [iOS]
+      - target: NotebookShare
+        destinationFilters: [iOS]
+      - package: NotebookKit
+        product: NotebookShared
       - package: NotebookKit
         product: NotebookCore
       - package: NotebookKit
@@ -57,10 +91,16 @@ targets:
         destinationFilters: [macOS]
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: $(BUNDLE_ID_PREFIX).notebook
+        PRODUCT_BUNDLE_IDENTIFIER: $(APP_BUNDLE_ID)
         PRODUCT_NAME: Notebook
         GENERATE_INFOPLIST_FILE: YES
         INFOPLIST_KEY_CFBundleDisplayName: Notebook
+        # The App Group (shared with the widgets and the share extension) is iPhone/iPad only: the Mac
+        # app has neither, and an unentitled Mac app asking for a group container triggers a privacy prompt.
+        NOTEBOOK_APP_GROUP: $(APP_GROUP_ID)
+        NOTEBOOK_APP_GROUP[sdk=macosx*]: ""
+        CODE_SIGN_ENTITLEMENTS[sdk=iphoneos*]: Config/Notebook-iOS.entitlements
+        CODE_SIGN_ENTITLEMENTS[sdk=iphonesimulator*]: Config/Notebook-iOS.entitlements
         INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.productivity
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
         INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
@@ -75,9 +115,70 @@ targets:
         # Debug builds are a separate app with a separate index and a separate ("… Dev") folder,
         # so experiments never touch real notes (PLAN.md 7.5).
         Debug:
-          PRODUCT_BUNDLE_IDENTIFIER: $(BUNDLE_ID_PREFIX).notebook.dev
           PRODUCT_NAME: Notebook Dev
           INFOPLIST_KEY_CFBundleDisplayName: Notebook Dev
+
+  # iPhone widgets: Today, Quick Add, Pinned Note, Control Center buttons. They read a snapshot the app
+  # writes into the App Group and queue their actions there (PLAN.md 3.3).
+  NotebookWidgets:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: Extensions/Widgets
+    dependencies:
+      - package: NotebookKit
+        product: NotebookShared
+    info:
+      path: Extensions/Widgets/Info.plist
+      properties:
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+        NotebookURLScheme: $(NOTEBOOK_URL_SCHEME)
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NotebookAppGroup: $(APP_GROUP_ID)
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(APP_BUNDLE_ID).widgets
+        PRODUCT_NAME: NotebookWidgets
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_CFBundleDisplayName: $(NOTEBOOK_DISPLAY_NAME)
+        TARGETED_DEVICE_FAMILY: "1,2"
+        CODE_SIGN_ENTITLEMENTS: Config/Extensions.entitlements
+        SKIP_INSTALL: YES
+
+  # The share sheet: text and links from any app into the Inbox or a new note.
+  NotebookShare:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: Extensions/ShareExtension
+    dependencies:
+      - package: NotebookKit
+        product: NotebookShared
+    info:
+      path: Extensions/ShareExtension/Info.plist
+      properties:
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.share-services
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).ShareViewController
+          NSExtensionAttributes:
+            NSExtensionActivationRule:
+              NSExtensionActivationSupportsText: true
+              NSExtensionActivationSupportsWebURLWithMaxCount: 1
+        NotebookURLScheme: $(NOTEBOOK_URL_SCHEME)
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NotebookAppGroup: $(APP_GROUP_ID)
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(APP_BUNDLE_ID).share
+        PRODUCT_NAME: NotebookShare
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_CFBundleDisplayName: $(NOTEBOOK_DISPLAY_NAME)
+        TARGETED_DEVICE_FAMILY: "1,2"
+        CODE_SIGN_ENTITLEMENTS: Config/Extensions.entitlements
+        SKIP_INSTALL: YES
 
 schemes:
   TheNotebook:

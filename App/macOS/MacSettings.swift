@@ -52,6 +52,7 @@ struct MacSettingsView: View {
                 }
             }
             BackupSettingsSection()
+            ReminderDeliverySection()
         }
         .formStyle(.grouped)
         .frame(width: 480)

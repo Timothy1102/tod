@@ -126,11 +126,13 @@ struct TodosHome: View {
 }
 
 struct SearchScreen: View {
-    @State private var text = ""
+    @Environment(ShellState.self) private var shell
     @Query(filter: #Predicate<NoteItem> { $0.deletedAt == nil }) private var notes: [NoteItem]
     @Query(filter: #Predicate<TodoItem> { $0.deletedAt == nil }) private var todos: [TodoItem]
 
     var body: some View {
+        @Bindable var shell = shell
+        let text = shell.searchText
         Group {
             if SearchQuery(text).isEmpty {
                 tips
@@ -139,7 +141,7 @@ struct SearchScreen: View {
             }
         }
         .navigationTitle("Search")
-        .searchable(text: $text, prompt: "Notes and todos")
+        .searchable(text: $shell.searchText, prompt: "Notes and todos")
     }
 
     /// Before typing: how search works, and the tags to filter by.
@@ -159,7 +161,7 @@ struct SearchScreen: View {
                 Section("Tags") {
                     ForEach(tags) { tag in
                         Button {
-                            text = "#\(tag.name) "
+                            shell.searchText = "#\(tag.name) "
                         } label: {
                             Label("#\(tag.name)", systemImage: "tag").badge(tag.notes + tag.todos)
                         }

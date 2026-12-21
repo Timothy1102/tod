@@ -107,6 +107,7 @@ struct NoteEditorView: View {
                         model.setArchived(noteID, !note.archived)
                     }
                     Button("Version History…", systemImage: "clock.arrow.circlepath") { showingHistory = true }
+                    CopyLinkButton(item: .note(noteID))
                     Divider()
                     NoteExportMenu(noteID: noteID, title: note.title, editor: editor, exporting: $exporting)
                     Divider()

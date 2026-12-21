@@ -1,3 +1,4 @@
+import CoreSpotlight
 import SwiftUI
 import UniformTypeIdentifiers
 #if os(macOS)
@@ -21,6 +22,12 @@ struct RootView: View {
             }
         }
         .fileImporter(isPresented: $model.isPickingFolder, allowedContentTypes: [.folder], onCompletion: model.handlePickedFolder)
+        #if os(iOS)
+        // notebook:// links (widgets, other apps) and Spotlight results. On the Mac they arrive
+        // through the app delegate, so no new window is opened for them.
+        .onOpenURL { model.open(url: $0) }
+        .onContinueUserActivity(CSSearchableItemActionType) { model.open(userActivity: $0) }
+        #endif
         // A second file importer on the same view would not present, so this one sits in the background.
         .background {
             Color.clear.fileImporter(

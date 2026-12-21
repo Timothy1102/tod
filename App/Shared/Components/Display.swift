@@ -1,5 +1,10 @@
 import NotebookCore
 import SwiftUI
+#if os(macOS)
+import AppKit
+#else
+import UIKit
+#endif
 
 extension PlanDate {
     /// "Today", "Tomorrow", "Fri", "21 Dec", "21 Dec 2027", plus the time if there is one.
@@ -90,5 +95,25 @@ extension String {
     /// The display title for a record whose title may be empty.
     func orUntitled(_ fallback: String = String(localized: "Untitled")) -> String {
         trimmingCharacters(in: .whitespaces).isEmpty ? fallback : self
+    }
+}
+
+/// "Copy Link": puts the record's `notebook://` link on the clipboard, to paste into another note,
+/// a calendar event, a Shortcut or another app.
+struct CopyLinkButton: View {
+    let item: DetailItem
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        Button("Copy Link", systemImage: "link") {
+            let url = model.link(to: item)
+            #if os(macOS)
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.writeObjects([url as NSURL])
+            NSPasteboard.general.setString(url.absoluteString, forType: .string)
+            #else
+            UIPasteboard.general.url = url
+            #endif
+        }
     }
 }

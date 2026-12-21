@@ -53,6 +53,11 @@ struct SyncStatusView: View {
                 }
                 #endif
             }
+            #if os(iOS)
+            Section {
+                ReminderDeliveryMenu()
+            }
+            #endif
             Divider()
             Button("Rebuild Index from Folder…", systemImage: "arrow.clockwise") { confirmingRebuild = true }
                 .disabled(!model.hasFolder)

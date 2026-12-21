@@ -2,6 +2,7 @@ import Foundation
 import NotebookCore
 import NotebookData
 import NotebookServices
+import NotebookShared
 import NotebookSync
 import Observation
 
@@ -14,12 +15,22 @@ enum AppConfig {
     static let backupBookmarkKey = "backupFolderBookmark.debug"
     /// Debug builds refuse folders whose name does not end with this.
     static let requiredFolderSuffix: String? = "Dev"
+    /// The list mirrored todos go into in Apple Reminders.
+    static let remindersListName = "Notebook Dev"
     #else
     static let indexName = "Index"
     static let bookmarkKey = "syncFolderBookmark"
     static let backupBookmarkKey = "backupFolderBookmark"
     static let requiredFolderSuffix: String? = nil
+    static let remindersListName = "Notebook"
     #endif
+
+    /// Where per-device integration state lives (Spotlight and Reminders bookkeeping). Not synced.
+    static var supportDirectory: URL {
+        URL.applicationSupportDirectory.appending(path: Bundle.main.bundleIdentifier ?? "Notebook", directoryHint: .isDirectory)
+    }
+    /// Background refresh task (iOS), listed in Info.plist.
+    static var refreshTaskID: String { (Bundle.main.bundleIdentifier ?? "notebook") + ".refresh" }
 
     /// Idle time after the last edit before files are written.
     static let writeDebounce: Duration = .milliseconds(1500)
@@ -59,8 +70,16 @@ final class AppModel {
     var folderError: String?
     /// The last edit that failed, shown as an alert.
     var errorMessage: String?
-    /// A record to open, requested from outside a window (a tapped notification).
+    /// A record to open, requested from outside a window (a tapped notification, a link, Spotlight).
     var pendingOpen: DetailItem?
+    /// A list, search or quick add to show, requested from outside a window (a link, a widget, a shortcut).
+    var pendingLink: DeepLink?
+    /// How reminders alert on this device: Notebook's notifications or Apple Reminders.
+    var reminderDelivery: ReminderDelivery = ReminderDelivery.saved {
+        didSet { reminderDeliveryChanged(from: oldValue) }
+    }
+    /// Why the last Apple Reminders pass failed, if it did.
+    var mirrorProblem: String?
     /// Todos completed a moment ago: they stay in their list briefly, checked, before leaving.
     private(set) var lingering: Set<String> = []
     /// "Completed … Undo", shown after completing a todo.
@@ -104,6 +123,10 @@ final class AppModel {
     @ObservationIgnored let backupBookmark = FolderBookmark(defaultsKey: AppConfig.backupBookmarkKey)
     @ObservationIgnored var backupAccess: FolderBookmark.Access?
     @ObservationIgnored var backupTask: Task<Void, Never>?
+    @ObservationIgnored lazy var spotlight = SpotlightIndexer(
+        name: AppConfig.indexName, stateURL: AppConfig.supportDirectory.appending(path: "Spotlight-\(AppConfig.indexName).json"))
+    @ObservationIgnored lazy var remindersMirror = makeRemindersMirror()
+    @ObservationIgnored var drainingInbox = false
 
     init() {
         do {
@@ -127,6 +150,7 @@ final class AppModel {
         }
         openSavedFolder()
         openBackupFolder()
+        startIntegrations()
         scheduleReminderUpdate(after: .zero)
         refreshConflicts()
     }
@@ -167,6 +191,7 @@ final class AppModel {
         if switching {
             // A different notebook: the index belongs to the old folder.
             try store.eraseIndex()
+            indexWasErased()
         }
         openSavedFolder()
     }
@@ -220,6 +245,7 @@ final class AppModel {
         // Waiting for the user to decide about records that vanished; don't ask again every 30 s.
         if massDeletion != nil && !allowMassDeletion { return }
         status = .syncing
+        let firstPass = lastReport == nil
         do {
             let report = try await engine.sync(allowMassDeletion: allowMassDeletion, purging: pendingPurge)
             lastReport = report
@@ -241,8 +267,10 @@ final class AppModel {
         }
         pendingChanges = store.dirtyCount
         refreshConflicts()
-        // Remote changes may have added, moved or completed reminders.
-        if lastReport?.changedLocalIndex == true {
+        // Remote changes may have added, moved or completed reminders. The first pass also runs it:
+        // the Apple Reminders mirror waits for the folder to be read, and a launch that changes
+        // nothing would otherwise leave completions made in Reminders unapplied until the next edit.
+        if lastReport?.changedLocalIndex == true || (firstPass && lastReport != nil) {
             scheduleReminderUpdate()
         }
         if let r = lastReport, r.changedLocalIndex || !r.written.isEmpty || backupIsDue {
@@ -273,6 +301,7 @@ final class AppModel {
     /// App came to the foreground: rescan now and keep rescanning while active.
     func becameActive() {
         watcher?.start()
+        applySharedInbox()
         scheduleReminderUpdate(after: .zero)
         scheduleSync(after: .zero)
         periodic?.cancel()
@@ -289,7 +318,11 @@ final class AppModel {
         #if os(iOS)
         // On the Mac the app keeps running (menu bar), so it keeps syncing.
         periodic?.cancel()
+        scheduleBackgroundRefresh()
         #endif
+        // Widgets and Spotlight see the latest state as soon as the app leaves the screen.
+        reminderUpdate?.cancel()
+        Task { await updateReminders(); await updateIntegrations() }
         debounce?.cancel()
         Task { await syncNow(automatic: true) }
     }
@@ -305,12 +338,16 @@ extension AppModel {
             try? await Task.sleep(for: delay)
             guard !Task.isCancelled else { return }
             await self?.updateReminders()
+            // Widgets, Spotlight and Apple Reminders follow the same changes.
+            await self?.updateIntegrations()
         }
     }
 
     /// Schedules the 64 soonest reminders of open todos (the iOS limit), and only those.
     func updateReminders() async {
-        guard let todos = try? store.todosWithReminders() else { return }
+        guard var todos = try? store.todosWithReminders() else { return }
+        // Alerts come from Apple Reminders instead: no notifications of Notebook's own (no duplicates).
+        if reminderDelivery != .notifications { todos = [] }
         let plan = ReminderPlanner.plan(todos, defaultTime: AppConfig.defaultReminderTime)
         let byID = Dictionary(todos.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         let items = plan.compactMap { p in byID[p.todoID].map { (p, notificationContent(for: $0)) } }
@@ -465,6 +502,7 @@ extension AppModel {
             report(error)
             return
         }
+        indexWasErased()
         await syncNow()
         scheduleReminderUpdate()
     }

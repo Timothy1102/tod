@@ -1,3 +1,4 @@
+import AppIntents
 import SwiftUI
 
 @main
@@ -11,6 +12,8 @@ struct NotebookApp: App {
     init() {
         let model = AppModel()
         _model = State(initialValue: model)
+        // App Intents (Shortcuts, Siri, widgets' configuration) reach the index through the model.
+        AppDependencyManager.shared.add(dependency: model)
         #if os(macOS)
         // Hotkey, quick-capture panel, Dock icon: set up before any window exists.
         MacIntegration.shared.start(model: model)
@@ -26,6 +29,17 @@ struct NotebookApp: App {
                 .modifier(CapturesOpenWindow())
                 #endif
         }
+        #if os(macOS)
+        // Links and Spotlight results go to the app delegate, which shows them in an existing window,
+        // instead of SwiftUI opening a new window for each.
+        .handlesExternalEvents(matching: [])
+        #endif
+        #if os(iOS)
+        // iOS wakes the app now and then to sync and refresh the widgets (PLAN.md 7.1).
+        .backgroundTask(.appRefresh(AppConfig.refreshTaskID)) {
+            await model.backgroundRefresh()
+        }
+        #endif
         .onChange(of: scenePhase) { _, phase in
             switch phase {
             case .active: model.becameActive()

@@ -1,6 +1,7 @@
 import NotebookCore
 import NotebookData
 import NotebookEditor
+import NotebookShared
 import SwiftData
 import SwiftUI
 
@@ -53,6 +54,7 @@ final class ShellState {
     // Mac
     var selection: ListSelection? = .smart(.today)
     var detail: DetailItem?
+    /// The search field's text (Mac toolbar, iPhone Search tab).
     var searchText = ""
 
     // iPhone
@@ -221,16 +223,69 @@ enum ScheduleChoice: Hashable {
     }
 }
 
-/// Opens what a tapped reminder notification asked for, in this window.
+extension ShellState {
+    /// Shows a list, a search or quick add asked for by a link, widget or shortcut.
+    /// (Notes and todos arrive through `open(_:)`.)
+    func show(_ link: DeepLink) {
+        switch link {
+        case .list(let name):
+            let list = SmartList(rawValue: name) ?? .today
+            #if os(macOS)
+            searchText = ""
+            selection = .smart(list)
+            detail = nil
+            #else
+            todoSheet = nil
+            if list == .today {
+                tab = .today
+                paths[.today] = []
+            } else {
+                tab = .todos
+                paths[.todos] = [.list(.smart(list))]
+            }
+            #endif
+        case .search(let text):
+            searchText = text
+            #if os(macOS)
+            focusSearch += 1
+            #else
+            todoSheet = nil
+            tab = .search
+            paths[.search] = []
+            #endif
+        case .newTodo:
+            #if os(iOS)
+            todoSheet = nil
+            isQuickAddPresented = true
+            #endif
+        case .note(let id): open(.note(id))
+        case .todo(let id): open(.todo(id))
+        case .newNote: break
+        }
+    }
+}
+
+/// Opens what a tapped notification, a link, a widget, Spotlight or a shortcut asked for, in this window.
 struct OpensRequestedItems: ViewModifier {
     @Environment(AppModel.self) private var model
     @Environment(ShellState.self) private var shell
 
     func body(content: Content) -> some View {
-        content.onChange(of: model.pendingOpen, initial: true) { _, item in
-            guard let item else { return }
-            model.pendingOpen = nil
-            shell.open(item)
-        }
+        content
+            .onChange(of: model.pendingOpen, initial: true) { _, item in
+                guard let item else { return }
+                model.pendingOpen = nil
+                #if os(iOS)
+                // A sheet in front would hide the note pushed behind it.
+                shell.isQuickAddPresented = false
+                if case .note = item { shell.todoSheet = nil }
+                #endif
+                shell.open(item)
+            }
+            .onChange(of: model.pendingLink, initial: true) { _, link in
+                guard let link else { return }
+                model.pendingLink = nil
+                shell.show(link)
+            }
     }
 }

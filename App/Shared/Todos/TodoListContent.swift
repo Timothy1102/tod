@@ -322,6 +322,7 @@ struct TodoMenuItems: View {
                 }
             }
         }
+        CopyLinkButton(item: .todo(todoID))
         if let onDelete {
             Divider()
             Button("Delete", systemImage: "trash", role: .destructive, action: onDelete)
