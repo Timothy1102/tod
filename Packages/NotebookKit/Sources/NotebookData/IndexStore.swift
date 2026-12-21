@@ -1,0 +1,244 @@
+import Foundation
+import NotebookCore
+import NotebookSync
+import SwiftData
+
+/// The SwiftData index: what the UI reads and writes, and the sync engine's local store.
+///
+/// Main-actor isolated, so UI edits and sync updates are serialized on one context and the
+/// compare-and-set rules of `LocalRecordStore` hold without locking. The engine does its file
+/// I/O on its own actor and only hops here for short index updates.
+@MainActor
+public final class IndexStore: LocalRecordStore {
+    public static let schema = Schema([
+        RecordEntry.self, RecordVersion.self, NoteItem.self, TodoItem.self,
+        ProjectItem.self, FolderItem.self, AreaItem.self,
+    ])
+
+    public let container: ModelContainer
+    public var context: ModelContext { container.mainContext }
+
+    /// Called after every local edit (the app debounces a sync from it).
+    public var onLocalChange: (@MainActor () -> Void)?
+
+    public init(container: ModelContainer) {
+        self.container = container
+    }
+
+    /// `name` separates the debug index from the real one (section 7.5 of the plan).
+    public static func makeContainer(name: String = "Index", inMemory: Bool = false) throws -> ModelContainer {
+        let config = inMemory
+            ? ModelConfiguration(name, schema: schema, isStoredInMemoryOnly: true)
+            : ModelConfiguration(name, schema: schema, allowsSave: true)
+        return try ModelContainer(for: schema, configurations: [config])
+    }
+
+    // MARK: - UI-facing API
+
+    /// Saves a record edited in the UI: stamps `updated`, marks it dirty, refreshes projections.
+    public func save<R: NotebookRecord>(_ record: R, now: Date = .now) throws {
+        var r = record
+        r.touch(now)
+        let data = r.encoded()
+        let entry = try entry(r.path) ?? {
+            let e = RecordEntry(path: r.path, content: data)
+            context.insert(e)
+            return e
+        }()
+        entry.content = data
+        entry.isDirty = true
+        entry.deletedAt = r.deleted
+        try project(r.path, r.file)
+        try context.save()
+        onLocalChange?()
+    }
+
+    public func record<R: NotebookRecord>(_ type: R.Type, id: String) throws -> R? {
+        guard let e = try entry(RecordPath(R.kind, id)) else { return nil }
+        return try R.decode(e.content, fallbackID: id)
+    }
+
+    /// Moves a record to the trash (a tombstone; physically removed after 30 days).
+    public func trash<R: NotebookRecord>(_ type: R.Type, id: String, now: Date = .now) throws {
+        guard var r = try record(type, id: id) else { return }
+        r.deleted = Timestamp.truncated(now)
+        try save(r, now: now)
+    }
+
+    public func restore<R: NotebookRecord>(_ type: R.Type, id: String, now: Date = .now) throws {
+        guard var r = try record(type, id: id) else { return }
+        r.deleted = nil
+        try save(r, now: now)
+    }
+
+    public func versions(of path: RecordPath) throws -> [(date: Date, reason: VersionReason, content: RecordFile)] {
+        let key = RecordEntry.key(path)
+        let d = FetchDescriptor<RecordVersion>(predicate: #Predicate { $0.key == key }, sortBy: [SortDescriptor(\.date, order: .reverse)])
+        return try context.fetch(d).compactMap { v in
+            guard let file = try? RecordCodec.decode(v.content, kind: path.kind) else { return nil }
+            return (v.date, VersionReason(rawValue: v.reasonRaw) ?? .snapshot, file)
+        }
+    }
+
+    public var dirtyCount: Int {
+        (try? context.fetchCount(FetchDescriptor<RecordEntry>(predicate: #Predicate { $0.isDirty }))) ?? 0
+    }
+
+    /// Deletes everything; the next sync rebuilds the index from the folder.
+    public func eraseIndex() throws {
+        try context.delete(model: RecordEntry.self)
+        try context.delete(model: NoteItem.self)
+        try context.delete(model: TodoItem.self)
+        try context.delete(model: ProjectItem.self)
+        try context.delete(model: FolderItem.self)
+        try context.delete(model: AreaItem.self)
+        try context.save()
+    }
+
+    // MARK: - LocalRecordStore
+
+    public func dirtyRecords() throws -> [StoredRecord] {
+        try context.fetch(FetchDescriptor<RecordEntry>(predicate: #Predicate { $0.isDirty })).compactMap(stored)
+    }
+
+    public func syncStates() throws -> [RecordPath: SyncState] {
+        var out: [RecordPath: SyncState] = [:]
+        for e in try context.fetch(FetchDescriptor<RecordEntry>()) {
+            out[e.path] = syncState(e)
+        }
+        return out
+    }
+
+    public func record(_ path: RecordPath) throws -> StoredRecord? {
+        try entry(path).flatMap(stored)
+    }
+
+    public func commitWrite(_ path: RecordPath, expected: RecordFile, content: RecordFile, sync: SyncState) throws -> Bool {
+        guard let e = try entry(path),
+              let current = try? RecordCodec.decode(e.content, kind: path.kind),
+              current == expected else { return false }
+        if content != current {
+            e.content = RecordCodec.encode(content, kind: path.kind)
+            e.deletedAt = content.deleted
+            try project(path, content)
+        }
+        e.isDirty = false
+        setSyncState(e, sync)
+        try context.save()
+        return true
+    }
+
+    public func applyRemote(_ path: RecordPath, content: RecordFile, sync: SyncState) throws -> Bool {
+        let e: RecordEntry
+        if let existing = try entry(path) {
+            if existing.isDirty { return false }
+            e = existing
+        } else {
+            e = RecordEntry(path: path, content: Data())
+            context.insert(e)
+        }
+        e.content = RecordCodec.encode(content, kind: path.kind)
+        e.deletedAt = content.deleted
+        e.isDirty = false
+        setSyncState(e, sync)
+        try project(path, content)
+        try context.save()
+        return true
+    }
+
+    public func updateSyncState(_ path: RecordPath, _ sync: SyncState) throws {
+        guard let e = try entry(path) else { return }
+        setSyncState(e, sync)
+        try context.save()
+    }
+
+    public func removeIfClean(_ path: RecordPath) throws -> Bool {
+        guard let e = try entry(path) else { return true }
+        if e.isDirty { return false }
+        context.delete(e)
+        try removeProjection(path)
+        try context.save()
+        return true
+    }
+
+    public func tombstones(olderThan date: Date) throws -> [RecordPath] {
+        let d = FetchDescriptor<RecordEntry>(predicate: #Predicate { e in
+            e.isDirty == false && e.deletedAt != nil && e.deletedAt! < date
+        })
+        return try context.fetch(d).map(\.path)
+    }
+
+    public func saveVersion(_ path: RecordPath, content: RecordFile, reason: VersionReason, date: Date) throws {
+        context.insert(RecordVersion(key: RecordEntry.key(path), date: date, reason: reason.rawValue,
+                                     content: RecordCodec.encode(content, kind: path.kind)))
+        try context.save()
+    }
+
+    // MARK: - Helpers
+
+    private func entry(_ path: RecordPath) throws -> RecordEntry? {
+        let key = RecordEntry.key(path)
+        var d = FetchDescriptor<RecordEntry>(predicate: #Predicate { $0.key == key })
+        d.fetchLimit = 1
+        return try context.fetch(d).first
+    }
+
+    private func stored(_ e: RecordEntry) -> StoredRecord? {
+        guard let content = try? RecordCodec.decode(e.content, kind: e.path.kind) else { return nil }
+        return StoredRecord(path: e.path, content: content, isDirty: e.isDirty, sync: syncState(e))
+    }
+
+    private func syncState(_ e: RecordEntry) -> SyncState {
+        SyncState(
+            hash: e.syncedHash,
+            snapshot: e.syncedSnapshot.flatMap { try? RecordCodec.decode($0, kind: e.path.kind) },
+            stamp: e.stampModified.map { FileStamp(modified: $0, size: e.stampSize ?? 0) }
+        )
+    }
+
+    private func setSyncState(_ e: RecordEntry, _ s: SyncState) {
+        e.syncedHash = s.hash
+        e.syncedSnapshot = s.snapshot.map { RecordCodec.encode($0, kind: e.path.kind) }
+        e.stampModified = s.stamp?.modified
+        e.stampSize = s.stamp?.size
+    }
+
+    /// Rewrites the query projection for one record.
+    private func project(_ path: RecordPath, _ file: RecordFile) throws {
+        let id = path.id
+        switch path.kind {
+        case .note:
+            let r = Note(file: file, fallbackID: id)
+            if let item = try fetchOne(NoteItem.self, #Predicate { $0.recordID == id }) { item.update(r) } else { context.insert(NoteItem(r)) }
+        case .todo:
+            let r = Todo(file: file, fallbackID: id)
+            if let item = try fetchOne(TodoItem.self, #Predicate { $0.recordID == id }) { item.update(r) } else { context.insert(TodoItem(r)) }
+        case .project:
+            let r = Project(file: file, fallbackID: id)
+            if let item = try fetchOne(ProjectItem.self, #Predicate { $0.recordID == id }) { item.update(r) } else { context.insert(ProjectItem(r)) }
+        case .folder:
+            let r = Folder(file: file, fallbackID: id)
+            if let item = try fetchOne(FolderItem.self, #Predicate { $0.recordID == id }) { item.update(r) } else { context.insert(FolderItem(r)) }
+        case .area:
+            let r = Area(file: file, fallbackID: id)
+            if let item = try fetchOne(AreaItem.self, #Predicate { $0.recordID == id }) { item.update(r) } else { context.insert(AreaItem(r)) }
+        }
+    }
+
+    private func removeProjection(_ path: RecordPath) throws {
+        let id = path.id
+        switch path.kind {
+        case .note: try context.delete(model: NoteItem.self, where: #Predicate { $0.recordID == id })
+        case .todo: try context.delete(model: TodoItem.self, where: #Predicate { $0.recordID == id })
+        case .project: try context.delete(model: ProjectItem.self, where: #Predicate { $0.recordID == id })
+        case .folder: try context.delete(model: FolderItem.self, where: #Predicate { $0.recordID == id })
+        case .area: try context.delete(model: AreaItem.self, where: #Predicate { $0.recordID == id })
+        }
+    }
+
+    private func fetchOne<T: PersistentModel>(_ type: T.Type, _ predicate: Predicate<T>) throws -> T? {
+        var d = FetchDescriptor<T>(predicate: predicate)
+        d.fetchLimit = 1
+        return try context.fetch(d).first
+    }
+}

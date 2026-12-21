@@ -1,0 +1,99 @@
+import Foundation
+
+/// Three-way merge of two versions of one record file, using the last synced
+/// version as the common ancestor.
+///
+/// - Front-matter keys merge independently: if only one side changed a key, that change wins;
+///   if both changed it differently, the side with the later `updated` wins.
+/// - The body is one unit: if only one side changed it, take that side; if both did,
+///   the newer side wins and the other is returned as `loser` for version history.
+/// - `updated` becomes the later of the two.
+///
+/// Ties on `updated` are broken by comparing encoded content, so whichever device
+/// performs a merge, the result is the same.
+public enum RecordMerge {
+    public struct Result: Sendable, Equatable {
+        public var merged: RecordFile
+        /// The version whose conflicting changes were overruled, if any (for version history).
+        public var loser: RecordFile?
+        /// Keys (and `"body"`) both sides changed differently.
+        public var conflictedKeys: [String]
+
+        public var hadConflict: Bool { !conflictedKeys.isEmpty }
+    }
+
+    public static func merge(base: RecordFile?, local: RecordFile, remote: RecordFile, kind: RecordKind) -> Result {
+        if local == remote { return Result(merged: local, loser: nil, conflictedKeys: []) }
+
+        let localIsNewer = isNewer(local, than: remote, kind: kind)
+
+        guard let base else {
+            // No ancestor (should be rare: IDs are UUIDs). Whole-record: newer wins.
+            let (winner, loser) = localIsNewer ? (local, remote) : (remote, local)
+            return Result(merged: winner, loser: loser, conflictedKeys: ["*"])
+        }
+
+        var merged = FMMap()
+        var conflicted: [String] = []
+
+        // Keep local key order, then keys only remote has.
+        var keys = local.frontMatter.keys
+        for k in remote.frontMatter.keys where !keys.contains(k) { keys.append(k) }
+        for k in base.frontMatter.keys where !keys.contains(k) { keys.append(k) }
+
+        for k in keys {
+            let b = base.frontMatter[k], l = local.frontMatter[k], r = remote.frontMatter[k]
+            let value: FMValue?
+            if k == "updated" {
+                value = laterTimestamp(l, r)
+            } else if l == r {
+                value = l
+            } else if l == b {
+                value = r
+            } else if r == b {
+                value = l
+            } else {
+                conflicted.append(k)
+                value = localIsNewer ? l : r
+            }
+            if let value { merged[k] = value }
+        }
+
+        let body: String
+        var bodyConflict = false
+        if local.body == remote.body {
+            body = local.body
+        } else if local.body == base.body {
+            body = remote.body
+        } else if remote.body == base.body {
+            body = local.body
+        } else {
+            bodyConflict = true
+            conflicted.append("body")
+            body = localIsNewer ? local.body : remote.body
+        }
+
+        let result = RecordFile(frontMatter: merged, body: body)
+        var loser: RecordFile?
+        if bodyConflict || !conflicted.isEmpty {
+            loser = localIsNewer ? remote : local
+        }
+        return Result(merged: result, loser: loser, conflictedKeys: conflicted)
+    }
+
+    static func isNewer(_ a: RecordFile, than b: RecordFile, kind: RecordKind) -> Bool {
+        let ua = a.updated ?? .distantPast, ub = b.updated ?? .distantPast
+        if ua != ub { return ua > ub }
+        return RecordCodec.encodeString(a, kind: kind) > RecordCodec.encodeString(b, kind: kind)
+    }
+
+    private static func laterTimestamp(_ a: FMValue?, _ b: FMValue?) -> FMValue? {
+        let da = a?.stringValue.flatMap(Timestamp.parse), db = b?.stringValue.flatMap(Timestamp.parse)
+        switch (da, db) {
+        case let (x?, y?): return x >= y ? a : b
+        case (_?, nil): return a
+        case (nil, _?): return b
+        default: return a ?? b
+        }
+    }
+}

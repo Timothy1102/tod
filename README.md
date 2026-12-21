@@ -1,0 +1,53 @@
+# The Notebook
+
+A personal notes + todo app for macOS and iOS, synced through a folder in iCloud Drive.
+See [PLAN.md](PLAN.md) for the full product and technical plan.
+
+## Status
+
+| Phase | State |
+|---|---|
+| 0 — Setup and spikes | Project, packages, install script done. **Device spikes still to run** (see below). |
+| 1 — File formats and sync engine | Done: formats, three-way merge, sync engine, SwiftData index, 50 tests. Debug UI for sync checks. |
+| 2+ | Not started. |
+
+## Layout
+
+```
+project.yml                 XcodeGen spec → TheNotebook.xcodeproj (generated, not committed)
+Config/                     Base.xcconfig + your Local.xcconfig (team ID; not committed)
+App/Shared/                 App entry, app model (sync triggers), debug UI
+App/macOS/                  Mac-only glue
+Packages/NotebookKit/
+  NotebookCore              values, YAML/JSON front matter, record types, merge, fractional index
+  NotebookSync              folder access (coordinated, iCloud-aware), sync engine, bookmarks, watcher
+  NotebookData              SwiftData index + the engine's local store
+scripts/install-iphone.sh   weekly iPhone refresh
+```
+
+## Build and test
+
+Xcode is installed but not selected on this Mac, so prefix commands with `DEVELOPER_DIR`
+(or run `sudo xcode-select -s /Applications/Xcode.app` once).
+
+```bash
+cd Packages/NotebookKit && DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift test
+```
+
+```bash
+xcodegen generate && open TheNotebook.xcodeproj
+```
+
+Debug builds are a separate app ("Notebook Dev") with their own index, and they only accept a
+sync folder whose name ends in "Dev" (e.g. `iCloud Drive/Notebook Dev`).
+
+## Phase 0 checks still to do on real devices
+
+1. Copy `Config/Local.example.xcconfig` to `Config/Local.xcconfig` and set `DEVELOPMENT_TEAM`.
+2. Create `iCloud Drive/Notebook Dev`. Run the Debug app on the Mac (⌘R in Xcode) and pick it.
+3. Install on the iPhone with `./scripts/install-iphone.sh` (this installs the Release app, which needs a
+   folder *without* the "Dev" suffix; create `iCloud Drive/Notebook` for it, or run the Debug scheme
+   on the phone from Xcode to share the Dev folder with the Mac).
+4. Add a todo on one device, watch it appear on the other, and note the typical delay.
+5. Evicted files (iPhone "Optimise Storage"), bookmark surviving relaunch and reinstall,
+   a Google Drive folder in the iPhone picker, App Groups on the free team, the `TextEditor` spike (PLAN 9.1).

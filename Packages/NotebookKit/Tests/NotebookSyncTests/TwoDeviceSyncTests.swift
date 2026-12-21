@@ -1,0 +1,477 @@
+import Foundation
+import Synchronization
+import Testing
+@testable import NotebookCore
+@testable import NotebookSync
+
+// MARK: - Harness
+
+/// A controllable clock shared by the simulated devices.
+final class TestClock: Sendable {
+    private let value = Mutex(Date(timeIntervalSince1970: 1_800_000_000))
+    var now: Date { value.withLock { $0 } }
+    func advance(_ seconds: TimeInterval) { value.withLock { $0 += seconds } }
+}
+
+/// One simulated device: its own local index and sync engine, pointed at a shared folder.
+struct Device {
+    let name: String
+    let store = InMemoryRecordStore()
+    let engine: SyncEngine
+    let clock: TestClock
+
+    init(_ name: String, folder: any FolderAccess, clock: TestClock) {
+        self.name = name
+        self.clock = clock
+        engine = SyncEngine(folder: folder, store: store, now: { clock.now })
+    }
+
+    @discardableResult
+    func sync() async throws -> SyncReport { try await engine.sync() }
+
+    func save<R: NotebookRecord>(_ record: R) async {
+        var r = record
+        r.touch(clock.now)
+        await store.put(r)
+    }
+
+    func get<R: NotebookRecord>(_ type: R.Type, _ id: String) async -> R? {
+        await store.get(type, id)
+    }
+}
+
+/// A temporary sync folder plus two devices sharing it (iCloud Drive, minus the delay).
+struct TwoDevices {
+    let root: URL
+    let folder: LocalFolder
+    let clock = TestClock()
+    let mac: Device
+    let phone: Device
+
+    init(folder makeFolder: (LocalFolder) -> any FolderAccess = { $0 }) throws {
+        root = FileManager.default.temporaryDirectory.appending(path: "notebook-tests-\(UUID().uuidString)", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        folder = LocalFolder(root: root)
+        mac = Device("mac", folder: makeFolder(folder), clock: clock)
+        phone = Device("phone", folder: makeFolder(folder), clock: clock)
+    }
+
+    func files(_ kind: RecordKind) throws -> [String] {
+        let dir = root.appending(path: kind.directory)
+        return (try? FileManager.default.contentsOfDirectory(atPath: dir.path(percentEncoded: false)).sorted()) ?? []
+    }
+
+    func fileText(_ path: RecordPath) throws -> String {
+        try String(contentsOf: folder.url(path), encoding: .utf8)
+    }
+
+    func writeByHand(_ path: RecordPath, _ text: String) throws {
+        try Data(text.utf8).write(to: folder.url(path))
+    }
+}
+
+// MARK: - Scenarios
+
+@Suite("Two devices sharing one folder")
+struct TwoDeviceSyncTests {
+    @Test func createOnOneAppearsOnOther() async throws {
+        let d = try TwoDevices()
+        let note = Note(title: "Hello", body: "From the Mac\n")
+        await d.mac.save(note)
+        let r = try await d.mac.sync()
+        #expect(r.written == [note.path])
+        #expect(try d.files(.note) == ["\(note.id).md"])
+
+        try await d.phone.sync()
+        let onPhone = await d.phone.get(Note.self, note.id)
+        #expect(onPhone?.title == "Hello")
+        #expect(onPhone?.body == "From the Mac\n")
+    }
+
+    @Test func editsTravelBothWays() async throws {
+        let d = try TwoDevices()
+        var todo = Todo(title: "Buy milk")
+        await d.mac.save(todo)
+        try await d.mac.sync()
+        try await d.phone.sync()
+
+        todo = try #require(await d.phone.get(Todo.self, todo.id))
+        todo.setStatus(.done, now: d.clock.now)
+        d.clock.advance(5)
+        await d.phone.save(todo)
+        try await d.phone.sync()
+
+        try await d.mac.sync()
+        #expect(await d.mac.get(Todo.self, todo.id)?.status == .done)
+    }
+
+    @Test func secondPassIsANoOp() async throws {
+        let d = try TwoDevices()
+        await d.mac.save(Note(title: "x"))
+        try await d.mac.sync()
+        try await d.phone.sync()
+        let again = try await d.mac.sync()
+        let phoneAgain = try await d.phone.sync()
+        #expect(again == SyncReport())
+        #expect(phoneAgain == SyncReport())
+    }
+
+    @Test func deleteIsATombstoneThenPurged() async throws {
+        let d = try TwoDevices()
+        var note = Note(title: "Temporary")
+        await d.mac.save(note)
+        try await d.mac.sync()
+        try await d.phone.sync()
+
+        note.deleted = d.clock.now
+        await d.mac.save(note)
+        try await d.mac.sync()
+        try await d.phone.sync()
+        // In the trash on both devices, file still present.
+        #expect(await d.phone.get(Note.self, note.id)?.isDeleted == true)
+        #expect(try d.files(.note).count == 1)
+
+        d.clock.advance(31 * 24 * 3600)
+        let r = try await d.mac.sync()
+        #expect(r.purged == [note.path])
+        #expect(try d.files(.note).isEmpty)
+
+        let pr = try await d.phone.sync()
+        #expect(pr.removed == [note.path])
+        #expect(await d.phone.get(Note.self, note.id) == nil)
+    }
+
+    @Test func differentFieldsEditedOfflineBothSurvive() async throws {
+        let d = try TwoDevices()
+        let todo = Todo(title: "Call the bank")
+        await d.mac.save(todo)
+        try await d.mac.sync()
+        try await d.phone.sync()
+
+        // Both offline: Mac sets a deadline, phone renames.
+        var onMac = try #require(await d.mac.get(Todo.self, todo.id))
+        onMac.deadline = PlanDate("2026-12-24T17:00")
+        d.clock.advance(10)
+        await d.mac.save(onMac)
+
+        var onPhone = try #require(await d.phone.get(Todo.self, todo.id))
+        onPhone.title = "Call the bank about the limit"
+        d.clock.advance(10)
+        await d.phone.save(onPhone)
+
+        try await d.mac.sync()
+        let r = try await d.phone.sync()
+        #expect(r.conflicts.isEmpty)
+        try await d.mac.sync()
+
+        for device in [d.mac, d.phone] {
+            let t = try #require(await device.get(Todo.self, todo.id))
+            #expect(t.title == "Call the bank about the limit", "on \(device.name)")
+            #expect(t.deadline == PlanDate("2026-12-24T17:00"), "on \(device.name)")
+        }
+    }
+
+    @Test func sameNoteEditedOnBothKeepsLoserInHistory() async throws {
+        let d = try TwoDevices()
+        let note = Note(title: "Plan", body: "v1\n")
+        await d.mac.save(note)
+        try await d.mac.sync()
+        try await d.phone.sync()
+
+        var a = try #require(await d.mac.get(Note.self, note.id))
+        a.body = "Mac version\n"
+        d.clock.advance(10)
+        await d.mac.save(a)
+
+        var b = try #require(await d.phone.get(Note.self, note.id))
+        b.body = "Phone version (newer)\n"
+        d.clock.advance(10)
+        await d.phone.save(b)
+
+        try await d.mac.sync()
+        let r = try await d.phone.sync()
+        #expect(r.conflicts == [note.path])
+        try await d.mac.sync()
+
+        #expect(await d.mac.get(Note.self, note.id)?.body == "Phone version (newer)\n")
+        #expect(await d.phone.get(Note.self, note.id)?.body == "Phone version (newer)\n")
+        let history = await d.phone.store.versions
+        #expect(history.count == 1)
+        #expect(history.first?.reason == .conflict)
+        #expect(history.first?.content.body == "Mac version\n")
+    }
+
+    @Test func rebuildIndexFromFolder() async throws {
+        let d = try TwoDevices()
+        let note = Note(title: "N")
+        let todo = Todo(title: "T", tags: ["x"])
+        let folder = Folder(name: "Work")
+        let project = Project(title: "Launch")
+        let area = Area(name: "Personal")
+        await d.mac.save(note); await d.mac.save(todo); await d.mac.save(folder)
+        await d.mac.save(project); await d.mac.save(area)
+        try await d.mac.sync()
+
+        await d.mac.store.reset()
+        let r = try await d.mac.sync()
+        #expect(r.applied.count == 5)
+        #expect(await d.mac.get(Todo.self, todo.id)?.tags == ["x"])
+        #expect(await d.mac.get(Folder.self, folder.id)?.name == "Work")
+        #expect(await d.mac.get(Area.self, area.id)?.name == "Personal")
+    }
+
+    @Test func handEditedFileIsPickedUp() async throws {
+        let d = try TwoDevices()
+        let note = Note(title: "Draft", body: "short\n")
+        await d.mac.save(note)
+        try await d.mac.sync()
+
+        var text = try d.fileText(note.path)
+        text = text.replacingOccurrences(of: "title: Draft", with: "title: Edited in a text editor")
+        text += "Added by hand, plus a custom key survives.\n"
+        text = text.replacingOccurrences(of: "pinned: false", with: "pinned: false\nsource-app: vim")
+        try d.writeByHand(note.path, text)
+
+        let r = try await d.mac.sync()
+        #expect(r.applied == [note.path])
+        let n = try #require(await d.mac.get(Note.self, note.id))
+        #expect(n.title == "Edited in a text editor")
+        #expect(n.body.hasSuffix("Added by hand, plus a custom key survives.\n"))
+        #expect(n.extra["source-app"] == "vim")
+
+        // And the custom key survives the app's next save.
+        var edited = n
+        edited.pinned = true
+        d.clock.advance(1)
+        await d.mac.save(edited)
+        try await d.mac.sync()
+        #expect(try d.fileText(note.path).contains("source-app: vim"))
+    }
+
+    @Test func newMarkdownFileDroppedIntoFolderBecomesANote() async throws {
+        let d = try TwoDevices()
+        try await d.mac.sync() // creates the folder structure
+        try d.writeByHand(RecordPath(.note, "from-another-tool"), "# Ideas\n\n- one\n")
+        try await d.mac.sync()
+        let n = try #require(await d.mac.get(Note.self, "from-another-tool"))
+        #expect(n.title == "Ideas")
+    }
+
+    @Test func copiedFileDoesNotStealIdentity() async throws {
+        let d = try TwoDevices()
+        let note = Note(title: "Original")
+        await d.mac.save(note)
+        try await d.mac.sync()
+        try FileManager.default.copyItem(at: d.folder.url(note.path), to: d.folder.url(RecordPath(.note, "copy-of-it")))
+        try await d.mac.sync()
+        #expect(await d.mac.get(Note.self, "copy-of-it")?.id == "copy-of-it")
+        #expect(await d.mac.get(Note.self, note.id)?.title == "Original")
+    }
+
+    @Test func externalDeleteRemovesCleanRecordButNotDirtyOne() async throws {
+        let d = try TwoDevices()
+        let a = Note(title: "A"), b = Note(title: "B")
+        await d.mac.save(a); await d.mac.save(b)
+        try await d.mac.sync()
+
+        try FileManager.default.removeItem(at: d.folder.url(a.path))
+        try FileManager.default.removeItem(at: d.folder.url(b.path))
+        var bEdited = b
+        bEdited.title = "B edited locally"
+        d.clock.advance(1)
+        await d.mac.save(bEdited)
+
+        let r = try await d.mac.sync()
+        #expect(r.removed == [a.path])
+        #expect(r.written == [b.path], "a local edit resurrects the file")
+        #expect(try d.fileText(b.path).contains("B edited locally"))
+    }
+
+    @Test func editDuringSyncIsNotLost() async throws {
+        // The compare-and-set contract: committing a write fails if the content moved on.
+        let store = InMemoryRecordStore()
+        let path = RecordPath(.note, "N")
+        let v1 = Note(id: "N", title: "v1").file
+        let v2 = Note(id: "N", title: "v2").file
+        await store.put(path, v1)
+        await store.put(path, v2)
+        let ok = await store.commitWrite(path, expected: v1, content: v1, sync: SyncState(hash: "h"))
+        #expect(!ok)
+        #expect(await store.record(path)?.isDirty == true)
+        #expect(await store.record(path)?.content == v2)
+    }
+}
+
+// MARK: - Safety
+
+@Suite("Safety rails")
+struct SafetyTests {
+    @Test func refusesFolderWithoutManifestWhenIndexHasData() async throws {
+        let d = try TwoDevices()
+        await d.mac.save(Note(title: "x"))
+        try await d.mac.sync()
+        try FileManager.default.removeItem(at: d.root.appending(path: NotebookManifest.fileName))
+        await #expect(throws: SyncError.manifestMissing) { try await d.mac.sync() }
+    }
+
+    @Test func refusesNewerFormat() async throws {
+        let d = try TwoDevices()
+        try Data(#"{"format": 99, "created": "2026-01-01T00:00:00Z"}"#.utf8)
+            .write(to: d.root.appending(path: NotebookManifest.fileName))
+        await #expect(throws: SyncError.unsupportedFormat(99)) { try await d.mac.sync() }
+    }
+
+    @Test func refusesMassDeletion() async throws {
+        let d = try TwoDevices()
+        for i in 0..<30 { await d.mac.save(Note(title: "n\(i)")) }
+        try await d.mac.sync()
+        try FileManager.default.removeItem(at: d.root.appending(path: "notes"))
+        try FileManager.default.createDirectory(at: d.root.appending(path: "notes"), withIntermediateDirectories: true)
+        await #expect(throws: SyncError.massDeletion(30)) { try await d.mac.sync() }
+        #expect(await d.mac.store.allPaths.count == 30)
+        // Explicitly allowed, it proceeds.
+        let r = try await d.mac.engine.sync(allowMassDeletion: true)
+        #expect(r.removed.count == 30)
+    }
+}
+
+// MARK: - iCloud behaviour (simulated)
+
+/// Wraps the real folder to simulate what iCloud does: placeholders for files not yet
+/// downloaded, and conflicting versions of a file.
+final class SimulatedICloudFolder: FolderAccess {
+    let base: LocalFolder
+    private let state = Mutex<(notDownloaded: Set<RecordPath>, conflicts: [RecordPath: [Data]], downloadRequests: [RecordPath])>(([], [:], []))
+
+    init(_ base: LocalFolder) { self.base = base }
+
+    func evict(_ p: RecordPath) { state.withLock { _ = $0.notDownloaded.insert(p) } }
+    func download(_ p: RecordPath) { state.withLock { _ = $0.notDownloaded.remove(p) } }
+    func addConflictVersion(_ p: RecordPath, _ data: Data) { state.withLock { $0.conflicts[p, default: []].append(data) } }
+    var downloadRequests: [RecordPath] { state.withLock { $0.downloadRequests } }
+    var unresolved: [RecordPath: [Data]] { state.withLock { $0.conflicts } }
+
+    func ensureDirectories() throws { try base.ensureDirectories() }
+    func readRootFile(_ name: String) throws -> Data? { try base.readRootFile(name) }
+    func writeRootFile(_ name: String, data: Data) throws { try base.writeRootFile(name, data: data) }
+
+    func list(_ kind: RecordKind) throws -> [FolderEntry] {
+        let (evicted, conflicts) = state.withLock { ($0.notDownloaded, $0.conflicts) }
+        return try base.list(kind).map { e in
+            var e = e
+            if evicted.contains(e.path) { e.isDownloaded = false; e.stamp = nil }
+            if conflicts[e.path]?.isEmpty == false { e.hasConflicts = true }
+            return e
+        }
+    }
+
+    func read(_ path: RecordPath) throws -> (data: Data, stamp: FileStamp) {
+        precondition(!state.withLock { $0.notDownloaded.contains(path) }, "engine read a placeholder")
+        return try base.read(path)
+    }
+
+    func write(_ path: RecordPath, data: Data) throws -> FileStamp { try base.write(path, data: data) }
+    func remove(_ path: RecordPath) throws { try base.remove(path) }
+    func requestDownload(_ path: RecordPath) { state.withLock { $0.downloadRequests.append(path) } }
+    func conflictVersions(_ path: RecordPath) throws -> [Data] { state.withLock { $0.conflicts[path] ?? [] } }
+    func resolveConflicts(_ path: RecordPath) throws { state.withLock { $0.conflicts[path] = nil } }
+}
+
+@Suite("Simulated iCloud behaviour")
+struct ICloudBehaviourTests {
+    @Test func placeholderIsNeverTreatedAsDeleted() async throws {
+        var sim: SimulatedICloudFolder!
+        let d = try TwoDevices(folder: { base in
+            if sim == nil { sim = SimulatedICloudFolder(base) }
+            return sim
+        })
+        let note = Note(title: "Big note")
+        await d.mac.save(note)
+        try await d.mac.sync()
+        try await d.phone.sync()
+
+        // iPhone "Optimise Storage" evicts the file.
+        sim.evict(note.path)
+        let r = try await d.phone.sync()
+        #expect(r.removed.isEmpty)
+        #expect(r.pendingDownloads == [note.path])
+        #expect(sim.downloadRequests.contains(note.path))
+        #expect(await d.phone.get(Note.self, note.id) != nil)
+    }
+
+    @Test func dirtyRecordWaitsForPlaceholderDownload() async throws {
+        var sim: SimulatedICloudFolder!
+        let d = try TwoDevices(folder: { base in
+            if sim == nil { sim = SimulatedICloudFolder(base) }
+            return sim
+        })
+        let note = Note(title: "Shared", body: "base\n")
+        await d.mac.save(note)
+        try await d.mac.sync()
+        try await d.phone.sync()
+
+        // Mac changes the title; phone edits the body while its copy is still a placeholder.
+        var m = try #require(await d.mac.get(Note.self, note.id))
+        m.title = "Retitled on Mac"
+        d.clock.advance(5)
+        await d.mac.save(m)
+        try await d.mac.sync()
+
+        sim.evict(note.path)
+        var p = try #require(await d.phone.get(Note.self, note.id))
+        p.body = "phone body\n"
+        d.clock.advance(5)
+        await d.phone.save(p)
+        let r1 = try await d.phone.sync()
+        #expect(r1.written.isEmpty, "must not overwrite a version it has not seen")
+        #expect(r1.pendingDownloads == [note.path])
+
+        sim.download(note.path)
+        try await d.phone.sync()
+        let merged = try #require(await d.phone.get(Note.self, note.id))
+        #expect(merged.title == "Retitled on Mac")
+        #expect(merged.body == "phone body\n")
+    }
+
+    @Test func iCloudConflictVersionsAreMerged() async throws {
+        var sim: SimulatedICloudFolder!
+        let d = try TwoDevices(folder: { base in
+            if sim == nil { sim = SimulatedICloudFolder(base) }
+            return sim
+        })
+        let todo = Todo(title: "Shared")
+        await d.mac.save(todo)
+        try await d.mac.sync()
+        try await d.phone.sync()
+
+        // Both devices wrote the file while offline; iCloud kept the Mac's as current
+        // and the phone's as a conflict version.
+        var macVersion = todo; macVersion.priority = .high; macVersion.touch(d.clock.now + 10)
+        var phoneVersion = todo; phoneVersion.tags = ["errand"]; phoneVersion.touch(d.clock.now + 20)
+        try d.folder.write(todo.path, data: macVersion.encoded())
+        sim.addConflictVersion(todo.path, phoneVersion.encoded())
+
+        let r = try await d.phone.sync()
+        #expect(r.conflicts.contains(todo.path))
+        #expect(sim.unresolved.isEmpty)
+        let t = try #require(await d.phone.get(Todo.self, todo.id))
+        #expect(t.priority == .high)
+        #expect(t.tags == ["errand"])
+    }
+
+    @Test func duplicateFileFromNameCollisionIsMergedAndRemoved() async throws {
+        let d = try TwoDevices()
+        let note = Note(title: "Dup", body: "one\n")
+        await d.mac.save(note)
+        try await d.mac.sync()
+
+        var other = note; other.pinned = true; other.touch(d.clock.now + 5)
+        try d.writeByHand(RecordPath(.note, "\(note.id) 2"), String(decoding: other.encoded(), as: UTF8.self))
+        #expect(try d.files(.note).count == 2)
+
+        try await d.phone.sync()
+        #expect(try d.files(.note) == ["\(note.id).md"])
+        #expect(await d.phone.get(Note.self, note.id)?.pinned == true)
+        #expect(await d.phone.store.allPaths == [note.path])
+    }
+}

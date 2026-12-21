@@ -1,0 +1,11 @@
+// Copy to Config/Local.xcconfig (ignored by git).
+//
+// DEVELOPMENT_TEAM: your free Personal Team ID. After signing in to Xcode with your Apple ID
+// (Settings → Accounts), find it with:
+//   security find-identity -v -p codesigning     (the 10-character ID in parentheses)
+// or open the project once in Xcode, pick your team under Signing & Capabilities, and copy it.
+DEVELOPMENT_TEAM = XXXXXXXXXX
+
+// Bundle IDs must be unique across all Apple accounts, even for free signing.
+// Change this if Xcode says the identifier is not available.
+BUNDLE_ID_PREFIX = com.timthang

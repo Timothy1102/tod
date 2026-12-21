@@ -1,0 +1,224 @@
+import Foundation
+import NotebookCore
+import SwiftData
+
+// The local index. Everything here can be deleted and rebuilt from the sync folder.
+//
+// `RecordEntry` is the source of truth inside the index: the record's current content
+// plus what the sync engine needs. The `*Item` models are query-friendly projections of it
+// that the UI reads with `@Query`; they are rewritten whenever the entry changes.
+
+@Model
+public final class RecordEntry {
+    /// "note/<id>"
+    @Attribute(.unique) public var key: String
+    public var kindRaw: String
+    public var recordID: String
+    /// Encoded current content (same bytes the file would contain).
+    public var content: Data
+    public var isDirty: Bool
+    public var syncedHash: String?
+    public var syncedSnapshot: Data?
+    public var stampModified: Date?
+    public var stampSize: Int?
+    /// Mirrors the tombstone, for the purge query.
+    public var deletedAt: Date?
+
+    init(path: RecordPath, content: Data) {
+        key = Self.key(path)
+        kindRaw = path.kind.rawValue
+        recordID = path.id
+        self.content = content
+        isDirty = false
+    }
+
+    static func key(_ p: RecordPath) -> String { "\(p.kind.rawValue)/\(p.id)" }
+
+    var path: RecordPath { RecordPath(RecordKind(rawValue: kindRaw) ?? .note, recordID) }
+}
+
+@Model
+public final class RecordVersion {
+    public var key: String
+    public var date: Date
+    public var reasonRaw: String
+    public var content: Data
+
+    init(key: String, date: Date, reason: String, content: Data) {
+        self.key = key
+        self.date = date
+        self.reasonRaw = reason
+        self.content = content
+    }
+}
+
+@Model
+public final class NoteItem {
+    @Attribute(.unique) public var recordID: String
+    public var title: String
+    public var folderID: String?
+    public var tags: [String]
+    public var pinned: Bool
+    public var archived: Bool
+    public var deletedAt: Date?
+    public var created: Date
+    public var updated: Date
+    public var body: String
+    public var plainText: String
+    public var preview: String
+
+    init(_ n: Note) {
+        recordID = n.id
+        title = n.title; folderID = nil; tags = []; pinned = false; archived = false
+        created = n.created; updated = n.updated; body = ""; plainText = ""; preview = ""
+        update(n)
+    }
+
+    func update(_ n: Note) {
+        title = n.title
+        folderID = n.folder
+        tags = n.tags
+        pinned = n.pinned
+        archived = n.archived
+        deletedAt = n.deleted
+        created = n.created
+        updated = n.updated
+        body = n.body
+        plainText = PlainText.from(markdown: n.body)
+        preview = PlainText.preview(markdown: n.body, title: n.title)
+    }
+}
+
+@Model
+public final class TodoItem {
+    @Attribute(.unique) public var recordID: String
+    public var title: String
+    public var statusRaw: String
+    public var isOpen: Bool
+    public var priorityRaw: String
+    /// 0 none … 3 high, for sorting.
+    public var priorityRank: Int
+    /// `PlanDate` text: sorts correctly as a string ("2026-12-24" < "2026-12-24T17:00").
+    public var start: String?
+    public var deadline: String?
+    public var someday: Bool
+    public var projectID: String?
+    public var parentID: String?
+    public var tags: [String]
+    public var hasReminders: Bool
+    public var order: String
+    public var completedAt: Date?
+    public var deletedAt: Date?
+    public var created: Date
+    public var updated: Date
+    public var notes: String
+
+    init(_ t: Todo) {
+        recordID = t.id
+        title = ""; statusRaw = ""; isOpen = true; priorityRaw = ""; priorityRank = 0; someday = false
+        tags = []; hasReminders = false; order = ""; created = t.created; updated = t.updated; notes = ""
+        update(t)
+    }
+
+    func update(_ t: Todo) {
+        title = t.title
+        statusRaw = t.status.rawValue
+        isOpen = t.status.isOpen
+        priorityRaw = t.priority.rawValue
+        priorityRank = Priority.allCases.firstIndex(of: t.priority) ?? 0
+        start = t.start?.description
+        deadline = t.deadline?.description
+        someday = t.someday
+        projectID = t.project
+        parentID = t.parent
+        tags = t.tags
+        hasReminders = !t.reminders.isEmpty
+        order = t.order
+        completedAt = t.completed
+        deletedAt = t.deleted
+        created = t.created
+        updated = t.updated
+        notes = t.body
+    }
+
+    public var status: TodoStatus { TodoStatus(rawValue: statusRaw) ?? .todo }
+    public var priority: Priority { Priority(rawValue: priorityRaw) ?? .none }
+    public var startDate: PlanDate? { start.flatMap(PlanDate.init) }
+    public var deadlineDate: PlanDate? { deadline.flatMap(PlanDate.init) }
+}
+
+@Model
+public final class ProjectItem {
+    @Attribute(.unique) public var recordID: String
+    public var title: String
+    public var statusRaw: String
+    public var areaID: String?
+    public var deadline: String?
+    public var tags: [String]
+    public var order: String
+    public var deletedAt: Date?
+    public var created: Date
+    public var updated: Date
+    public var notes: String
+
+    init(_ p: Project) {
+        recordID = p.id
+        title = ""; statusRaw = ""; tags = []; order = ""; created = p.created; updated = p.updated; notes = ""
+        update(p)
+    }
+
+    func update(_ p: Project) {
+        title = p.title
+        statusRaw = p.status.rawValue
+        areaID = p.area
+        deadline = p.deadline?.description
+        tags = p.tags
+        order = p.order
+        deletedAt = p.deleted
+        created = p.created
+        updated = p.updated
+        notes = p.body
+    }
+}
+
+@Model
+public final class FolderItem {
+    @Attribute(.unique) public var recordID: String
+    public var name: String
+    public var parentID: String?
+    public var order: String
+    public var deletedAt: Date?
+
+    init(_ f: Folder) {
+        recordID = f.id
+        name = ""; order = ""
+        update(f)
+    }
+
+    func update(_ f: Folder) {
+        name = f.name
+        parentID = f.parent
+        order = f.order
+        deletedAt = f.deleted
+    }
+}
+
+@Model
+public final class AreaItem {
+    @Attribute(.unique) public var recordID: String
+    public var name: String
+    public var order: String
+    public var deletedAt: Date?
+
+    init(_ a: Area) {
+        recordID = a.id
+        name = ""; order = ""
+        update(a)
+    }
+
+    func update(_ a: Area) {
+        name = a.name
+        order = a.order
+        deletedAt = a.deleted
+    }
+}

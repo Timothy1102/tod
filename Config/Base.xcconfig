@@ -1,0 +1,6 @@
+// Shared build settings. Personal values (your Apple ID team) go in Local.xcconfig,
+// which is not committed. Copy Local.example.xcconfig to Local.xcconfig and fill it in.
+BUNDLE_ID_PREFIX = com.timthang
+DEVELOPMENT_TEAM =
+
+#include? "Local.xcconfig"

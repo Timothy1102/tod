@@ -1,0 +1,13 @@
+# Generated
+*.xcodeproj
+build/
+DerivedData/
+.build/
+.swiftpm/
+
+# Personal
+Config/Local.xcconfig
+xcuserdata/
+*.xcuserstate
+
+.DS_Store

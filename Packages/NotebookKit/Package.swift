@@ -1,0 +1,27 @@
+// swift-tools-version: 6.2
+import PackageDescription
+
+let package = Package(
+    name: "NotebookKit",
+    platforms: [.iOS("27.0"), .macOS("27.0")],
+    products: [
+        .library(name: "NotebookCore", targets: ["NotebookCore"]),
+        .library(name: "NotebookSync", targets: ["NotebookSync"]),
+        .library(name: "NotebookData", targets: ["NotebookData"]),
+    ],
+    dependencies: [
+        .package(url: "https://github.com/jpsim/Yams.git", from: "6.0.0"),
+    ],
+    targets: [
+        // Pure Swift: values, file formats, record types, merge logic. No UI, no I/O.
+        .target(name: "NotebookCore", dependencies: [.product(name: "Yams", package: "Yams")]),
+        // Folder access and the sync engine. Foundation only.
+        .target(name: "NotebookSync", dependencies: ["NotebookCore"]),
+        // SwiftData index (a rebuildable cache of the folder) + outbox.
+        .target(name: "NotebookData", dependencies: ["NotebookCore", "NotebookSync"]),
+
+        .testTarget(name: "NotebookCoreTests", dependencies: ["NotebookCore"]),
+        .testTarget(name: "NotebookSyncTests", dependencies: ["NotebookSync", "NotebookCore"]),
+        .testTarget(name: "NotebookDataTests", dependencies: ["NotebookData", "NotebookSync", "NotebookCore"]),
+    ]
+)
