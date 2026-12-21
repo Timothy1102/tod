@@ -1,0 +1,60 @@
+import NotebookData
+import SwiftUI
+
+/// The Mac window: sidebar · list · detail.
+struct MacShell: View {
+    @State private var shell = ShellState()
+    @State private var prompts = PromptState()
+
+    var body: some View {
+        NavigationSplitView {
+            List(selection: sidebarSelection) {
+                LibrarySections()
+            }
+            .navigationSplitViewColumnWidth(min: 200, ideal: 230, max: 320)
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                HStack {
+                    SyncStatusView()
+                    Spacer()
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+            }
+        } content: {
+            Group {
+                if !shell.searchText.isEmpty {
+                    SearchResults(text: shell.searchText)
+                        .navigationTitle("Search")
+                } else if let selection = shell.selection {
+                    ContentListView(selection: selection).id(selection)
+                } else {
+                    ContentUnavailableView("Nothing selected", systemImage: "sidebar.left")
+                }
+            }
+            .navigationSplitViewColumnWidth(min: 260, ideal: 340)
+        } detail: {
+            switch shell.detail {
+            case .note(let id): NoteEditorView(noteID: id).id(id)
+            case .todo(let id): TodoDetailView(todoID: id).id(id)
+            case nil: ContentUnavailableView("No Selection", systemImage: "square.dashed", description: Text("Select a note or todo."))
+            }
+        }
+        .searchable(text: $shell.searchText, prompt: "Search notes and todos")
+        .environment(shell)
+        .prompts(prompts)
+        .focusedSceneValue(\.shell, shell)
+    }
+
+    /// Choosing a list in the sidebar clears the detail and the search.
+    private var sidebarSelection: Binding<ListSelection?> {
+        Binding(
+            get: { shell.selection },
+            set: { new in
+                guard new != shell.selection else { return }
+                shell.selection = new
+                shell.detail = nil
+                shell.searchText = ""
+            }
+        )
+    }
+}

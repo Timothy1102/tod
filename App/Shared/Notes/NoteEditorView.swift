@@ -1,0 +1,144 @@
+import NotebookCore
+import NotebookData
+import SwiftData
+import SwiftUI
+
+/// Plain-text note editing. The rich editor replaces the body field in Phase 3.
+///
+/// Title and body are saved after a short pause in typing; only the field you edited is
+/// written, so a change to the same note's tags or folder from another device is kept.
+struct NoteEditorView: View {
+    let noteID: String
+    @Environment(AppModel.self) private var model
+    @Environment(ShellState.self) private var shell
+    @Environment(\.dismiss) private var dismiss
+    @Query private var items: [NoteItem]
+    @Query(filter: #Predicate<FolderItem> { $0.deletedAt == nil }) private var folders: [FolderItem]
+    @FocusState private var titleFocused: Bool
+    @FocusState private var bodyFocused: Bool
+    @State private var showingTags = false
+
+    init(noteID: String) {
+        self.noteID = noteID
+        _items = Query(filter: #Predicate<NoteItem> { $0.recordID == noteID })
+    }
+
+    var body: some View {
+        Group {
+            if let note = items.first, note.deletedAt == nil {
+                editor(note)
+            } else if items.first?.deletedAt != nil {
+                ContentUnavailableView {
+                    Label("In Recently Deleted", systemImage: "trash")
+                } actions: {
+                    Button("Restore") { model.perform { try model.store.restoreNote(id: noteID) } }
+                }
+            } else {
+                ContentUnavailableView("Note not found", systemImage: "questionmark.folder")
+            }
+        }
+        #if os(iOS)
+        .navigationBarTitleDisplayMode(.inline)
+        #endif
+    }
+
+    private func editor(_ note: NoteItem) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            DraftText(value: note.title, prompt: "Title", focus: $titleFocused) { new in
+                model.update(Note.self, id: noteID) { $0.title = new }
+            }
+            .onSubmit { bodyFocused = true }
+            .font(.title.bold())
+            .textFieldStyle(.plain)
+            .padding(.horizontal, 20)
+            .padding(.top, 16)
+
+            metadata(note)
+                .padding(.horizontal, 20)
+                .padding(.top, 6)
+                .padding(.bottom, 4)
+
+            DraftText(value: note.body, prompt: "Start writing…", style: .editor, focus: $bodyFocused) { new in
+                model.update(Note.self, id: noteID) { $0.body = new }
+            }
+            .font(.body)
+            .scrollContentBackground(.hidden)
+            .padding(.horizontal, 15)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .toolbar {
+            ToolbarItemGroup {
+                Button(note.pinned ? "Unpin" : "Pin", systemImage: note.pinned ? "pin.fill" : "pin") {
+                    model.update(Note.self, id: noteID) { $0.pinned.toggle() }
+                }
+                Button("Tags", systemImage: "tag") { showingTags = true }
+                    .popover(isPresented: $showingTags) { tagsEditor(note) }
+                Menu("More", systemImage: "ellipsis") {
+                    MoveToFolderMenu(noteID: noteID, current: note.folderID)
+                    Divider()
+                    Button("Delete Note", systemImage: "trash", role: .destructive) {
+                        model.perform { try model.store.trash(Note.self, id: noteID) }
+                        #if os(macOS)
+                        shell.detail = nil
+                        #else
+                        dismiss()
+                        #endif
+                    }
+                }
+            }
+        }
+        .onAppear {
+            if note.title.isEmpty && note.body.isEmpty { titleFocused = true }
+        }
+    }
+
+    private func metadata(_ note: NoteItem) -> some View {
+        HStack(spacing: 12) {
+            if let folder = note.folderID.flatMap({ id in folders.first { $0.recordID == id } }) {
+                Label(folder.name.orUntitled(String(localized: "Untitled Folder")), systemImage: "folder")
+            }
+            Text("Edited \(note.updated.formatted(.relative(presentation: .named)))")
+            if !note.tags.isEmpty {
+                Button(note.tags.map { "#\($0)" }.joined(separator: " ")) { showingTags = true }
+                    .buttonStyle(.borderless)
+                    .foregroundStyle(.tint)
+            }
+        }
+        .font(.caption)
+        .foregroundStyle(.secondary)
+        .lineLimit(1)
+    }
+
+    private func tagsEditor(_ note: NoteItem) -> some View {
+        TagsEditorSheet(tags: note.tags) { new in
+            model.update(Note.self, id: noteID) { $0.tags = new }
+        }
+    }
+}
+
+/// Tag editing in a popover (Mac) or sheet (iPhone).
+struct TagsEditorSheet: View {
+    let tags: [String]
+    let onChange: ([String]) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @Query(filter: #Predicate<NoteItem> { $0.deletedAt == nil }) private var notes: [NoteItem]
+    @Query(filter: #Predicate<TodoItem> { $0.deletedAt == nil }) private var todos: [TodoItem]
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                TagsField(tags: tags, suggestions: TagUsage.from(notes: notes, todos: todos).map(\.name), onChange: onChange)
+            }
+            .formStyle(.grouped)
+            .navigationTitle("Tags")
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+            }
+        }
+        .frame(minWidth: 320, minHeight: 200)
+        .presentationDetents([.medium])
+    }
+}

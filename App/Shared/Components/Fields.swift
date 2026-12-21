@@ -1,0 +1,234 @@
+import NotebookCore
+import SwiftUI
+
+/// A text field (or multi-line editor) that commits to the index after a short pause in typing.
+///
+/// It keeps its own copy of the text while you type. When the stored value changes, it tells
+/// its own saves coming back (ignored: you may have typed more since) from changes made
+/// elsewhere, such as sync (adopted, unless you have unsaved typing, which then wins).
+struct DraftText: View {
+    enum Style { case field, multiline, editor }
+
+    let value: String
+    var prompt: LocalizedStringKey = ""
+    var style: Style = .field
+    var focus: FocusState<Bool>.Binding?
+    let commit: (String) -> Void
+
+    @State private var text = ""
+    /// The value the text was last in agreement with: adopted from the store or committed to it.
+    @State private var base: String?
+    /// Recent commits, so their echoes from the store are not mistaken for outside changes.
+    @State private var recentCommits: [String] = []
+    @State private var pending: Task<Void, Never>?
+    @Environment(\.scenePhase) private var scenePhase
+
+    var body: some View {
+        Group {
+            switch style {
+            case .field:
+                TextField(prompt, text: $text)
+            case .multiline:
+                TextField(prompt, text: $text, axis: .vertical)
+            case .editor:
+                TextEditor(text: $text)
+                    .overlay(alignment: .topLeading) {
+                        if text.isEmpty {
+                            Text(prompt).foregroundStyle(.tertiary).padding(.top, 8).padding(.leading, 5).allowsHitTesting(false)
+                        }
+                    }
+            }
+        }
+        .modifier(OptionalFocus(binding: focus))
+        .onAppear {
+            if base == nil { text = value; base = value }
+        }
+        .onChange(of: value) { _, new in
+            if recentCommits.contains(new) { return }
+            // Changed elsewhere. Adopt it unless there is unsaved typing.
+            if text == base { text = new }
+            base = new
+        }
+        .onChange(of: text) { _, new in
+            guard new != base else { return }
+            pending?.cancel()
+            pending = Task {
+                try? await Task.sleep(for: .milliseconds(400))
+                guard !Task.isCancelled else { return }
+                flush()
+            }
+        }
+        .onSubmit(flush)
+        .onDisappear(perform: flush)
+        .onChange(of: scenePhase) { _, phase in if phase != .active { flush() } }
+    }
+
+    private func flush() {
+        pending?.cancel()
+        pending = nil
+        guard text != base else { return }
+        base = text
+        recentCommits = Array((recentCommits + [text]).suffix(4))
+        commit(text)
+    }
+}
+
+private struct OptionalFocus: ViewModifier {
+    let binding: FocusState<Bool>.Binding?
+
+    func body(content: Content) -> some View {
+        if let binding { content.focused(binding) } else { content }
+    }
+}
+
+/// Tag chips with an entry field. Typing a comma or pressing Return adds the tag.
+struct TagsField: View {
+    let tags: [String]
+    var suggestions: [String] = []
+    let onChange: ([String]) -> Void
+
+    @State private var entry = ""
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if !tags.isEmpty {
+                FlowLayout(spacing: 6) {
+                    ForEach(tags, id: \.self) { tag in
+                        HStack(spacing: 4) {
+                            Text("#\(tag)")
+                            Button {
+                                onChange(tags.filter { $0 != tag })
+                            } label: {
+                                Image(systemName: "xmark.circle.fill")
+                            }
+                            .buttonStyle(.borderless)
+                            .foregroundStyle(.secondary)
+                            .accessibilityLabel(Text("Remove tag \(tag)"))
+                        }
+                        .font(.callout)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(.tint.opacity(0.12), in: Capsule())
+                    }
+                }
+            }
+            HStack {
+                TextField("Add tag", text: $entry)
+                    .onSubmit { add(entry) }
+                    .onChange(of: entry) { _, new in
+                        if new.contains(",") { add(new) }
+                    }
+                    #if os(iOS)
+                    .textInputAutocapitalization(.never)
+                    #endif
+                    .autocorrectionDisabled()
+                let unused = suggestions.filter { s in !tags.contains { $0.lowercased() == s.lowercased() } }
+                if !unused.isEmpty {
+                    Menu {
+                        ForEach(unused, id: \.self) { s in Button("#\(s)") { onChange(tags + [s]) } }
+                    } label: {
+                        Image(systemName: "tag")
+                    }
+                    .menuIndicator(.hidden)
+                    .fixedSize()
+                    .accessibilityLabel(Text("Existing tags"))
+                }
+            }
+        }
+    }
+
+    private func add(_ raw: String) {
+        let new = raw.split(separator: ",").map(String.init)
+        entry = ""
+        let merged = TagList.normalized(tags + new)
+        if merged != tags { onChange(merged) }
+    }
+}
+
+/// An optional date: "Add" when empty, a date picker with a remove button when set.
+/// Editing the day keeps any time of day the value already had.
+struct PlanDateField: View {
+    let label: LocalizedStringKey
+    let systemImage: String
+    let value: PlanDate?
+    let onChange: (PlanDate?) -> Void
+
+    var body: some View {
+        HStack {
+            Label(label, systemImage: systemImage)
+            Spacer()
+            if let value {
+                DatePicker(
+                    label,
+                    selection: Binding(
+                        get: { value.day.startOfDay() },
+                        set: { onChange(PlanDate(LocalDate($0), time: value.time)) }
+                    ),
+                    displayedComponents: .date
+                )
+                .labelsHidden()
+                if let time = value.time {
+                    Text(time.description).foregroundStyle(.secondary).monospacedDigit()
+                }
+                Button {
+                    onChange(nil)
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                }
+                .buttonStyle(.borderless)
+                .foregroundStyle(.secondary)
+                .accessibilityLabel(Text("Remove date"))
+            } else {
+                Menu("Add") {
+                    Button("Today") { onChange(PlanDate(.today())) }
+                    Button("Tomorrow") { onChange(PlanDate(LocalDate.today().adding(days: 1))) }
+                    Button("Next Week") { onChange(PlanDate(LocalDate.today().adding(days: 7))) }
+                }
+                .fixedSize()
+            }
+        }
+    }
+}
+
+/// Lays children out in rows, wrapping like text.
+struct FlowLayout: Layout {
+    var spacing: CGFloat = 6
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let rows = arrange(subviews, width: proposal.width ?? .infinity)
+        let width = rows.map { $0.width }.max() ?? 0
+        let height = rows.map(\.height).reduce(0, +) + spacing * CGFloat(max(rows.count - 1, 0))
+        return CGSize(width: width, height: height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var y = bounds.minY
+        for row in arrange(subviews, width: bounds.width) {
+            var x = bounds.minX
+            for i in row.indices {
+                let size = subviews[i].sizeThatFits(.unspecified)
+                subviews[i].place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(size))
+                x += size.width + spacing
+            }
+            y += row.height + spacing
+        }
+    }
+
+    private struct Row { var indices: [Int] = []; var width: CGFloat = 0; var height: CGFloat = 0 }
+
+    private func arrange(_ subviews: Subviews, width: CGFloat) -> [Row] {
+        var rows: [Row] = [Row()]
+        for i in subviews.indices {
+            let size = subviews[i].sizeThatFits(.unspecified)
+            let extra = rows[rows.count - 1].indices.isEmpty ? size.width : size.width + spacing
+            if rows[rows.count - 1].width + extra > width, !rows[rows.count - 1].indices.isEmpty {
+                rows.append(Row())
+            }
+            let r = rows.count - 1
+            rows[r].width += rows[r].indices.isEmpty ? size.width : size.width + spacing
+            rows[r].height = max(rows[r].height, size.height)
+            rows[r].indices.append(i)
+        }
+        return rows
+    }
+}

@@ -1,0 +1,66 @@
+import SwiftUI
+
+/// A row that opens a list: a selectable row in the Mac sidebar, a navigation link on iPhone.
+struct ListLink<Label: View>: View {
+    let selection: ListSelection
+    @ViewBuilder let label: () -> Label
+
+    var body: some View {
+        #if os(macOS)
+        label().tag(selection)
+        #else
+        NavigationLink(value: Route.list(selection), label: label)
+        #endif
+    }
+}
+
+/// A row that opens a note or todo: selects it into the detail column on Mac, pushes it on iPhone.
+struct ItemLink<Label: View>: View {
+    let item: DetailItem
+    @ViewBuilder let label: () -> Label
+
+    var body: some View {
+        #if os(macOS)
+        label().tag(item)
+        #else
+        NavigationLink(value: Route.item(item), label: label)
+        #endif
+    }
+}
+
+/// A list whose rows are `ItemLink`s: bound to the detail selection on Mac.
+struct ItemList<Content: View>: View {
+    @Environment(ShellState.self) private var shell
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        #if os(macOS)
+        @Bindable var shell = shell
+        List(selection: $shell.detail, content: content)
+        #else
+        List(content: content)
+        #endif
+    }
+}
+
+/// Destinations for the iPhone navigation stacks.
+struct RouteDestinations: ViewModifier {
+    func body(content: Content) -> some View {
+        content.navigationDestination(for: Route.self) { route in
+            switch route {
+            case .list(let selection): ContentListView(selection: selection)
+            case .item(.note(let id)): NoteEditorView(noteID: id)
+            case .item(.todo(let id)): TodoDetailView(todoID: id)
+            }
+        }
+    }
+}
+
+/// Drag payloads for moving notes into folders and todos into projects.
+enum DragPayload {
+    static func note(_ id: String) -> String { "notebook-note:\(id)" }
+    static func todo(_ id: String) -> String { "notebook-todo:\(id)" }
+
+    static func noteIDs(_ items: [String]) -> [String] { items.compactMap { $0.split(separator: ":", maxSplits: 1).first == "notebook-note" ? String($0.dropFirst(14)) : nil } }
+    static func todoIDs(_ items: [String]) -> [String] { items.compactMap { $0.split(separator: ":", maxSplits: 1).first == "notebook-todo" ? String($0.dropFirst(14)) : nil } }
+}

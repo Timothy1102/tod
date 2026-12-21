@@ -5,10 +5,28 @@ struct RootView: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
-        if model.hasFolder {
-            DebugBrowserView()
-        } else {
-            OnboardingView()
+        @Bindable var model = model
+        Group {
+            if model.hasFolder {
+                #if os(macOS)
+                MacShell()
+                #else
+                PhoneShell()
+                #endif
+            } else {
+                OnboardingView()
+            }
+        }
+        .fileImporter(isPresented: $model.isPickingFolder, allowedContentTypes: [.folder], onCompletion: model.handlePickedFolder)
+        .alert("Folder not changed", isPresented: Binding(get: { model.hasFolder && model.folderError != nil }, set: { if !$0 { model.folderError = nil } })) {
+            Button("OK") { model.folderError = nil }
+        } message: {
+            Text(model.folderError ?? "")
+        }
+        .alert("Something went wrong", isPresented: Binding(get: { model.errorMessage != nil }, set: { if !$0 { model.errorMessage = nil } })) {
+            Button("OK") { model.errorMessage = nil }
+        } message: {
+            Text(model.errorMessage ?? "")
         }
     }
 }
@@ -16,8 +34,6 @@ struct RootView: View {
 /// First launch: pick the sync folder in iCloud Drive (once per device).
 struct OnboardingView: View {
     @Environment(AppModel.self) private var model
-    @State private var picking = false
-    @State private var error: String?
 
     var body: some View {
         VStack(spacing: 20) {
@@ -30,10 +46,10 @@ struct OnboardingView: View {
                 .multilineTextAlignment(.center)
                 .foregroundStyle(.secondary)
                 .frame(maxWidth: 420)
-            Button("Choose Folder…") { picking = true }
+            Button("Choose Folder…") { model.isPickingFolder = true }
                 .buttonStyle(.borderedProminent)
                 .controlSize(.large)
-            if let error {
+            if let error = model.folderError {
                 Text(error)
                     .foregroundStyle(.red)
                     .multilineTextAlignment(.center)
@@ -45,14 +61,6 @@ struct OnboardingView: View {
         }
         .padding(32)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .fileImporter(isPresented: $picking, allowedContentTypes: [.folder]) { result in
-            do {
-                try model.choose(folder: try result.get())
-                error = nil
-            } catch {
-                self.error = error.localizedDescription
-            }
-        }
     }
 
     private var explanation: String {
@@ -61,41 +69,5 @@ struct OnboardingView: View {
             text += "\n\n" + String(localized: "This is a development build: use a separate folder whose name ends in “\(suffix)”.")
         }
         return text
-    }
-}
-
-/// Shows sync state in a toolbar.
-struct SyncStatusView: View {
-    @Environment(AppModel.self) private var model
-
-    var body: some View {
-        HStack(spacing: 6) {
-            switch model.status {
-            case .noFolder:
-                Image(systemName: "folder.badge.questionmark")
-            case .syncing:
-                ProgressView().controlSize(.small)
-            case .idle(let last):
-                Image(systemName: "checkmark.icloud")
-                if let last {
-                    Text(last, style: .time).font(.caption).foregroundStyle(.secondary)
-                }
-            case .failed(let message):
-                Image(systemName: "exclamationmark.icloud")
-                    .foregroundStyle(.orange)
-                    .help(message)
-            }
-        }
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel(accessibilityText)
-    }
-
-    private var accessibilityText: String {
-        switch model.status {
-        case .noFolder: String(localized: "No sync folder")
-        case .syncing: String(localized: "Syncing")
-        case .idle: String(localized: "Synced")
-        case .failed(let m): String(localized: "Sync problem: \(m)")
-        }
     }
 }

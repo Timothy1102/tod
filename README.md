@@ -9,19 +9,21 @@ See [PLAN.md](PLAN.md) for the full product and technical plan.
 |---|---|
 | 0 — Setup and spikes | Project, packages, install script done. **Device spikes still to run** (see below). |
 | 1 — File formats and sync engine | Done: formats, three-way merge, sync engine, SwiftData index, 50 tests. Debug UI for sync checks. |
-| 2+ | Not started. |
+| 2 — App shell and basic CRUD | Built: Mac three-column shell + menu commands, iPhone tab shell with quick add, CRUD for notes (plain text), todos, folders, projects, tags; Recently Deleted; search; sync status indicator. Needs a run on real devices. |
+| 3+ | Not started. |
 
 ## Layout
 
 ```
 project.yml                 XcodeGen spec → TheNotebook.xcodeproj (generated, not committed)
 Config/                     Base.xcconfig + your Local.xcconfig (team ID; not committed)
-App/Shared/                 App entry, app model (sync triggers), debug UI
-App/macOS/                  Mac-only glue
+App/Shared/                 App entry, app model (sync triggers), navigation, lists, editors
+App/macOS/                  Mac split-view shell and glue
+App/iOS/                    iPhone tab shell, quick add
 Packages/NotebookKit/
   NotebookCore              values, YAML/JSON front matter, record types, merge, fractional index
   NotebookSync              folder access (coordinated, iCloud-aware), sync engine, bookmarks, watcher
-  NotebookData              SwiftData index + the engine's local store
+  NotebookData              SwiftData index, the engine's local store, multi-record edits, smart lists
 scripts/install-iphone.sh   weekly iPhone refresh
 ```
 

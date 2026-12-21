@@ -21,8 +21,9 @@ struct NotebookApp: App {
             @unknown default: break
             }
         }
+        .commands { NotebookCommands(model: model) }
         #if os(macOS)
-        .defaultSize(width: 900, height: 600)
+        .defaultSize(width: 1100, height: 700)
         #endif
     }
 }

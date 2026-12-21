@@ -39,6 +39,17 @@ final class AppModel {
     private(set) var status: SyncStatus = .noFolder
     private(set) var folderName: String?
     private(set) var lastReport: SyncReport?
+    /// Local edits not yet written to the folder.
+    private(set) var pendingChanges = 0
+    /// Set to show the system folder picker (onboarding or "Change Folder…").
+    var isPickingFolder = false
+    var folderError: String?
+    /// The last edit that failed, shown as an alert.
+    var errorMessage: String?
+
+    func report(_ error: any Error) {
+        errorMessage = error.localizedDescription
+    }
 
     @ObservationIgnored private let bookmark = FolderBookmark(defaultsKey: AppConfig.bookmarkKey)
     @ObservationIgnored private var access: FolderBookmark.Access?
@@ -57,11 +68,16 @@ final class AppModel {
             store = IndexStore(container: try! IndexStore.makeContainer(name: AppConfig.indexName, inMemory: true))
             status = .failed("Could not open the local index: \(error.localizedDescription)")
         }
-        store.onLocalChange = { [weak self] in self?.scheduleSync(after: AppConfig.writeDebounce) }
+        store.onLocalChange = { [weak self] in
+            guard let self else { return }
+            pendingChanges = store.dirtyCount
+            scheduleSync(after: AppConfig.writeDebounce)
+        }
         openSavedFolder()
     }
 
     var hasFolder: Bool { engine != nil }
+    var folderURL: URL? { access?.url }
 
     // MARK: Folder
 
@@ -73,6 +89,16 @@ final class AppModel {
             case .wrongFolderForDebug(let picked, let suffix):
                 "“\(picked)” can’t be used: debug builds only use a folder whose name ends in “\(suffix)” (for example “Notebook \(suffix)”), so they can never touch your real notes."
             }
+        }
+    }
+
+    /// Result of the system folder picker.
+    func handlePickedFolder(_ result: Result<URL, any Error>) {
+        do {
+            try choose(folder: try result.get())
+            folderError = nil
+        } catch {
+            folderError = error.localizedDescription
         }
     }
 
@@ -141,6 +167,7 @@ final class AppModel {
         } catch {
             status = .failed(String(describing: error))
         }
+        pendingChanges = store.dirtyCount
         if syncRequestedWhileRunning {
             syncRequestedWhileRunning = false
             scheduleSync(after: .milliseconds(200))

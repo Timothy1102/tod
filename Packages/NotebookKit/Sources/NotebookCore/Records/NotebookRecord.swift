@@ -103,3 +103,8 @@ func normalizedTags(_ tags: [String]) -> [String] {
         return t
     }
 }
+
+public enum TagList {
+    /// Trims, drops a leading `#` and empty entries, and removes case-insensitive duplicates (first spelling wins).
+    public static func normalized(_ tags: [String]) -> [String] { normalizedTags(tags) }
+}
