@@ -102,7 +102,7 @@ struct IndexStoreTests {
 
         try await ea.sync()
         try await eb.sync()
-        let history = try b.versions(of: note.path)
+        let history = try b.versions(of: note.path).filter { $0.reason == .conflict }
         #expect(history.count == 1)
         #expect(history.first?.content.body == "from A\n")
         #expect(try b.record(Note.self, id: note.id)?.body == "from B\n")

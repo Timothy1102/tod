@@ -34,6 +34,18 @@ extension IndexStore {
         return r
     }
 
+    // MARK: Trash
+
+    /// The record is in Recently Deleted.
+    public func isTrashed(_ path: RecordPath) throws -> Bool {
+        try entry(path)?.deletedAt != nil
+    }
+
+    /// Everything in Recently Deleted.
+    public func trashedPaths() throws -> [RecordPath] {
+        try context.fetch(FetchDescriptor<RecordEntry>(predicate: #Predicate { $0.deletedAt != nil })).map(\.path)
+    }
+
     // MARK: Folders
 
     /// The folder and every folder nested in it.

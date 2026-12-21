@@ -18,6 +18,10 @@ struct NoteEditorView: View {
     @FocusState private var titleFocused: Bool
     @State private var editor = EditorController()
     @State private var showingTags = false
+    @State private var showingHistory = false
+    /// Bumped after a restore: the title field and editor ignore stored text that matches their own
+    /// recent saves, so they are rebuilt from the store instead.
+    @State private var generation = 0
 
     init(noteID: String) {
         self.noteID = noteID
@@ -48,6 +52,7 @@ struct NoteEditorView: View {
             DraftText(value: note.title, prompt: "Title", focus: $titleFocused) { new in
                 model.update(Note.self, id: noteID) { $0.title = new }
             }
+            .id(generation)
             .onSubmit { editor.focus() }
             .font(.title.bold())
             .textFieldStyle(.plain)
@@ -59,9 +64,14 @@ struct NoteEditorView: View {
                 .padding(.top, 6)
                 .padding(.bottom, 4)
 
+            ConflictBanner(path: RecordPath(.note, noteID)) { showingHistory = true }
+                .padding(.horizontal, 16)
+                .padding(.bottom, 6)
+
             NotebookTextEditor(markdown: note.body, controller: editor) { new in
                 model.update(Note.self, id: noteID) { $0.body = new }
             }
+            .id(generation)
             .overlay(alignment: .topLeading) {
                 if editor.isEmpty {
                     Text("Start writing…")
@@ -83,13 +93,19 @@ struct NoteEditorView: View {
             }
             #endif
             ToolbarItemGroup {
-                Button(note.pinned ? "Unpin" : "Pin", systemImage: note.pinned ? "pin.fill" : "pin") {
-                    model.update(Note.self, id: noteID) { $0.pinned.toggle() }
+                if !note.archived {
+                    Button(note.pinned ? "Unpin" : "Pin", systemImage: note.pinned ? "pin.fill" : "pin") {
+                        model.update(Note.self, id: noteID) { $0.pinned.toggle() }
+                    }
                 }
                 Button("Tags", systemImage: "tag") { showingTags = true }
                     .popover(isPresented: $showingTags) { tagsEditor(note) }
                 Menu("More", systemImage: "ellipsis") {
                     MoveToFolderMenu(noteID: noteID, current: note.folderID)
+                    Button(note.archived ? "Unarchive" : "Archive", systemImage: note.archived ? "tray.and.arrow.up" : "archivebox") {
+                        model.setArchived(noteID, !note.archived)
+                    }
+                    Button("Version History…", systemImage: "clock.arrow.circlepath") { showingHistory = true }
                     Divider()
                     Button("Delete Note", systemImage: "trash", role: .destructive) {
                         model.perform { try model.store.trash(Note.self, id: noteID) }
@@ -102,6 +118,9 @@ struct NoteEditorView: View {
                 }
             }
         }
+        .sheet(isPresented: $showingHistory) {
+            VersionHistoryView(path: RecordPath(.note, noteID)) { generation += 1 }
+        }
         .onAppear {
             if note.title.isEmpty && note.body.isEmpty { titleFocused = true }
         }
@@ -109,6 +128,9 @@ struct NoteEditorView: View {
 
     private func metadata(_ note: NoteItem) -> some View {
         HStack(spacing: 12) {
+            if note.archived {
+                Label("Archived", systemImage: "archivebox")
+            }
             if let folder = note.folderID.flatMap({ id in folders.first { $0.recordID == id } }) {
                 Label(folder.name.orUntitled(String(localized: "Untitled Folder")), systemImage: "folder")
             }

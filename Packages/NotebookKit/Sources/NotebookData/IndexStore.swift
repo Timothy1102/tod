@@ -40,11 +40,14 @@ public final class IndexStore: LocalRecordStore {
         var r = record
         r.touch(now)
         let data = r.encoded()
-        let entry = try entry(r.path) ?? {
-            let e = RecordEntry(path: r.path, content: data)
-            context.insert(e)
-            return e
-        }()
+        let entry: RecordEntry
+        if let existing = try self.entry(r.path) {
+            try snapshotIfDue(r.path, old: existing.content, new: r.file, now: now)
+            entry = existing
+        } else {
+            entry = RecordEntry(path: r.path, content: data)
+            context.insert(entry)
+        }
         entry.content = data
         entry.isDirty = true
         entry.deletedAt = r.deleted
@@ -84,14 +87,32 @@ public final class IndexStore: LocalRecordStore {
         (try? context.fetchCount(FetchDescriptor<RecordEntry>(predicate: #Predicate { $0.isDirty }))) ?? 0
     }
 
+    /// Bump when what the `*Item` projections derive changes (plain text, previews, …), so existing
+    /// indexes recompute them once instead of keeping values made by older code.
+    public static let projectionVersion = 2
+
+    /// Recomputes every projection if they were made by an older `projectionVersion`. Returns whether it did.
+    @discardableResult
+    public func reprojectIfNeeded(defaults: UserDefaults = .standard, key: String) throws -> Bool {
+        guard defaults.integer(forKey: key) < Self.projectionVersion else { return false }
+        for e in try context.fetch(FetchDescriptor<RecordEntry>()) {
+            guard let file = try? RecordCodec.decode(e.content, kind: e.path.kind) else { continue }
+            try project(e.path, file)
+        }
+        try context.save()
+        defaults.set(Self.projectionVersion, forKey: key)
+        return true
+    }
+
     /// Deletes everything; the next sync rebuilds the index from the folder.
     public func eraseIndex() throws {
-        try context.delete(model: RecordEntry.self)
-        try context.delete(model: NoteItem.self)
-        try context.delete(model: TodoItem.self)
-        try context.delete(model: ProjectItem.self)
-        try context.delete(model: FolderItem.self)
-        try context.delete(model: AreaItem.self)
+        // Object by object, so open lists (`@Query`) see the change; a batch delete would not reach them.
+        try context.fetch(FetchDescriptor<RecordEntry>()).forEach(context.delete)
+        try context.fetch(FetchDescriptor<NoteItem>()).forEach(context.delete)
+        try context.fetch(FetchDescriptor<TodoItem>()).forEach(context.delete)
+        try context.fetch(FetchDescriptor<ProjectItem>()).forEach(context.delete)
+        try context.fetch(FetchDescriptor<FolderItem>()).forEach(context.delete)
+        try context.fetch(FetchDescriptor<AreaItem>()).forEach(context.delete)
         try context.save()
     }
 
@@ -132,6 +153,7 @@ public final class IndexStore: LocalRecordStore {
         let e: RecordEntry
         if let existing = try entry(path) {
             if existing.isDirty { return false }
+            try snapshotIfDue(path, old: existing.content, new: content, now: .now)
             e = existing
         } else {
             e = RecordEntry(path: path, content: Data())
@@ -176,7 +198,7 @@ public final class IndexStore: LocalRecordStore {
 
     // MARK: - Helpers
 
-    private func entry(_ path: RecordPath) throws -> RecordEntry? {
+    func entry(_ path: RecordPath) throws -> RecordEntry? {
         let key = RecordEntry.key(path)
         var d = FetchDescriptor<RecordEntry>(predicate: #Predicate { $0.key == key })
         d.fetchLimit = 1
@@ -225,14 +247,16 @@ public final class IndexStore: LocalRecordStore {
         }
     }
 
+    /// Deletes the projection object by object: a batch `delete(model:where:)` is not seen by `@Query`,
+    /// so open lists would keep showing a record that is gone.
     private func removeProjection(_ path: RecordPath) throws {
         let id = path.id
         switch path.kind {
-        case .note: try context.delete(model: NoteItem.self, where: #Predicate { $0.recordID == id })
-        case .todo: try context.delete(model: TodoItem.self, where: #Predicate { $0.recordID == id })
-        case .project: try context.delete(model: ProjectItem.self, where: #Predicate { $0.recordID == id })
-        case .folder: try context.delete(model: FolderItem.self, where: #Predicate { $0.recordID == id })
-        case .area: try context.delete(model: AreaItem.self, where: #Predicate { $0.recordID == id })
+        case .note: try context.fetch(FetchDescriptor<NoteItem>(predicate: #Predicate { $0.recordID == id })).forEach(context.delete)
+        case .todo: try context.fetch(FetchDescriptor<TodoItem>(predicate: #Predicate { $0.recordID == id })).forEach(context.delete)
+        case .project: try context.fetch(FetchDescriptor<ProjectItem>(predicate: #Predicate { $0.recordID == id })).forEach(context.delete)
+        case .folder: try context.fetch(FetchDescriptor<FolderItem>(predicate: #Predicate { $0.recordID == id })).forEach(context.delete)
+        case .area: try context.fetch(FetchDescriptor<AreaItem>(predicate: #Predicate { $0.recordID == id })).forEach(context.delete)
         }
     }
 

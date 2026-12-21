@@ -16,6 +16,9 @@ struct TodoDetailView: View {
     @Query(filter: #Predicate<NoteItem> { $0.deletedAt == nil }) private var notes: [NoteItem]
     @Query(filter: #Predicate<TodoItem> { $0.deletedAt == nil }) private var allTodos: [TodoItem]
     @FocusState private var titleFocused: Bool
+    @State private var showingHistory = false
+    /// Bumped after a restore so the text fields reload from the store (see NoteEditorView).
+    @State private var generation = 0
 
     init(todoID: String) {
         self.todoID = todoID
@@ -26,6 +29,10 @@ struct TodoDetailView: View {
         Group {
             if let todo = items.first, todo.deletedAt == nil {
                 form(todo)
+                    .id(generation)
+                    .sheet(isPresented: $showingHistory) {
+                        VersionHistoryView(path: RecordPath(.todo, todoID)) { generation += 1 }
+                    }
             } else if items.first?.deletedAt != nil {
                 ContentUnavailableView {
                     Label("In Recently Deleted", systemImage: "trash")
@@ -42,6 +49,12 @@ struct TodoDetailView: View {
 
     private func form(_ todo: TodoItem) -> some View {
         Form {
+            if model.hasUnseenConflict(RecordPath(.todo, todoID)) {
+                Section {
+                    ConflictBanner(path: RecordPath(.todo, todoID)) { showingHistory = true }
+                        .listRowInsets(EdgeInsets())
+                }
+            }
             Section {
                 HStack(alignment: .firstTextBaseline) {
                     Button {
@@ -109,6 +122,7 @@ struct TodoDetailView: View {
             }
 
             Section {
+                Button("Version History…", systemImage: "clock.arrow.circlepath") { showingHistory = true }
                 Button("Delete Todo", systemImage: "trash", role: .destructive) {
                     model.trashTodo(todoID)
                     #if os(macOS)

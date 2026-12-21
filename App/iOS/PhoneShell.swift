@@ -127,17 +127,46 @@ struct TodosHome: View {
 
 struct SearchScreen: View {
     @State private var text = ""
+    @Query(filter: #Predicate<NoteItem> { $0.deletedAt == nil }) private var notes: [NoteItem]
+    @Query(filter: #Predicate<TodoItem> { $0.deletedAt == nil }) private var todos: [TodoItem]
 
     var body: some View {
         Group {
-            if text.trimmingCharacters(in: .whitespaces).isEmpty {
-                ContentUnavailableView("Search", systemImage: "magnifyingglass", description: Text("Find notes and todos by title or text."))
+            if SearchQuery(text).isEmpty {
+                tips
             } else {
-                SearchResults(text: text.trimmingCharacters(in: .whitespaces))
+                SearchResults(text: text)
             }
         }
         .navigationTitle("Search")
         .searchable(text: $text, prompt: "Notes and todos")
+    }
+
+    /// Before typing: how search works, and the tags to filter by.
+    private var tips: some View {
+        let tags = TagUsage.from(notes: notes, todos: todos)
+        return List {
+            Section {
+                Label("Every word you type has to appear, in any order.", systemImage: "text.magnifyingglass")
+                Label("Put \u{201C}quotes\u{201D} around words that belong together.", systemImage: "quote.opening")
+                Label("Type #tag to show only things with that tag.", systemImage: "number")
+            } header: {
+                Text("Search titles, note text and todo notes")
+            }
+            .foregroundStyle(.secondary)
+            .font(.subheadline)
+            if !tags.isEmpty {
+                Section("Tags") {
+                    ForEach(tags) { tag in
+                        Button {
+                            text = "#\(tag.name) "
+                        } label: {
+                            Label("#\(tag.name)", systemImage: "tag").badge(tag.notes + tag.todos)
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 

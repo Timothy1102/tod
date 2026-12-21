@@ -8,6 +8,7 @@ struct SyncStatusView: View {
     @Environment(AppModel.self) private var model
     /// Icon only (iPhone toolbar) or icon and text (Mac sidebar footer).
     var compact = false
+    @State private var confirmingRebuild = false
 
     var body: some View {
         Menu {
@@ -15,6 +16,17 @@ struct SyncStatusView: View {
                 Text(detailText)
                 if let r = model.lastReport, r.conflicts.count > 0 {
                     Text("\(r.conflicts.count) conflict(s) resolved in the last pass")
+                }
+                if let r = model.lastReport, !r.pendingDownloads.isEmpty {
+                    Text("\(r.pendingDownloads.count) file(s) still downloading from iCloud")
+                }
+            }
+            if let failures = model.lastReport?.failures, !failures.isEmpty {
+                Section("Not synced") {
+                    ForEach(failures.keys.sorted().prefix(5), id: \.self) { path in
+                        Text(path.relativePath)
+                    }
+                    if failures.count > 5 { Text("and \(failures.count - 5) more") }
                 }
             }
             Button("Sync Now", systemImage: "arrow.triangle.2.circlepath") {
@@ -29,6 +41,9 @@ struct SyncStatusView: View {
             }
             #endif
             Button("Change Folder…", systemImage: "folder.badge.gearshape") { model.isPickingFolder = true }
+            Divider()
+            Button("Rebuild Index from Folder…", systemImage: "arrow.clockwise") { confirmingRebuild = true }
+                .disabled(!model.hasFolder)
         } label: {
             HStack(spacing: 6) {
                 icon
@@ -39,6 +54,12 @@ struct SyncStatusView: View {
         }
         .menuIndicator(.hidden)
         .fixedSize()
+        .confirmationDialog("Rebuild the index?", isPresented: $confirmingRebuild, titleVisibility: .visible) {
+            Button("Rebuild") { Task { await model.rebuildIndex() } }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Notebook forgets what it has stored on this device and reads every note and todo again from the folder. Your files are not changed. Use this if something looks out of date.")
+        }
         .accessibilityLabel(Text("Sync status: \(shortText)"))
         .help(detailText)
     }
@@ -54,6 +75,8 @@ struct SyncStatusView: View {
             Image(systemName: "icloud.and.arrow.up")
         case .idle:
             Image(systemName: "checkmark.icloud")
+        case .failed where model.syncPaused:
+            Image(systemName: "pause.circle").foregroundStyle(.orange)
         case .failed:
             Image(systemName: "exclamationmark.icloud").foregroundStyle(.orange)
         }
@@ -66,6 +89,7 @@ struct SyncStatusView: View {
         case .idle where model.pendingChanges > 0: String(localized: "\(model.pendingChanges) waiting")
         case .idle(let last?): String(localized: "Synced \(last.formatted(date: .omitted, time: .shortened))")
         case .idle(nil): String(localized: "Synced")
+        case .failed where model.syncPaused: String(localized: "Sync paused")
         case .failed: String(localized: "Sync problem")
         }
     }

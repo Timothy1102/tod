@@ -11,7 +11,7 @@ struct MenuBarContent: View {
     private var todos: [TodoItem]
     @Query(filter: #Predicate<ProjectItem> { $0.deletedAt == nil }) private var projects: [ProjectItem]
     @Query(Self.recentNotes) private var recent: [NoteItem]
-    @Query(filter: #Predicate<NoteItem> { $0.deletedAt == nil && $0.pinned }, sort: \NoteItem.updated, order: .reverse)
+    @Query(filter: #Predicate<NoteItem> { $0.deletedAt == nil && $0.pinned && !$0.archived }, sort: \NoteItem.updated, order: .reverse)
     private var pinned: [NoteItem]
 
     private static var recentNotes: FetchDescriptor<NoteItem> {

@@ -43,6 +43,8 @@ public final class RecordVersion {
     public var date: Date
     public var reasonRaw: String
     public var content: Data
+    /// A conflict version the user has looked at (or dismissed); unseen ones badge the record.
+    public var seen: Bool = false
 
     init(key: String, date: Date, reason: String, content: Data) {
         self.key = key

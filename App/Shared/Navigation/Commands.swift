@@ -19,6 +19,11 @@ struct NotebookCommands: Commands {
                 .disabled(shell == nil || !model.hasFolder)
         }
         CommandMenu("Go") {
+            // In a note, the note's own Find (Edit ▸ Find) gets ⌘F first; everywhere else it searches everything.
+            Button("Search Notes and Todos") { shell?.focusSearch += 1 }
+                .keyboardShortcut("f", modifiers: [.command, .option])
+                .disabled(shell == nil || !model.hasFolder)
+            Divider()
             ForEach(Array(SmartList.allCases.enumerated()), id: \.element) { i, list in
                 Button(list.title) { go(.smart(list)) }
                     .keyboardShortcut(KeyEquivalent(Character("\(i + 1)")))
@@ -26,6 +31,7 @@ struct NotebookCommands: Commands {
             Divider()
             Button("All Notes") { go(.allNotes) }
                 .keyboardShortcut("0")
+            Button("Archive") { go(.archive) }
             Button("Recently Deleted") { go(.trash) }
         }
         CommandGroup(replacing: .textFormatting) {}

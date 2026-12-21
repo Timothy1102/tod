@@ -10,7 +10,7 @@ struct ContentListView: View {
     var body: some View {
         switch selection {
         case .smart, .project: TodoListContent(selection: selection)
-        case .allNotes, .folder: NoteListContent(selection: selection)
+        case .allNotes, .folder, .archive: NoteListContent(selection: selection)
         case .tag(let tag): TagContent(tag: tag)
         case .trash: TrashContent()
         }
@@ -28,7 +28,7 @@ struct TagContent: View {
     var body: some View {
         let key = tag.lowercased()
         let taggedTodos = todos.filter { $0.isOpen && $0.tags.contains { $0.lowercased() == key } }
-        let taggedNotes = notes.filter { $0.tags.contains { $0.lowercased() == key } }
+        let taggedNotes = notes.filter { !$0.archived && $0.tags.contains { $0.lowercased() == key } }
         let today = LocalDate.today()
         ItemList {
             Section {
@@ -45,6 +45,13 @@ struct TagContent: View {
                 }
             }
         }
+        .overlay {
+            if taggedTodos.isEmpty && taggedNotes.isEmpty {
+                ContentUnavailableView("Nothing tagged #\(tag)", systemImage: "tag",
+                                       description: Text("Open todos and notes with this tag appear here. Completed and archived ones are in Search."))
+                    .allowsHitTesting(false)
+            }
+        }
         .navigationTitle("#\(tag)")
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
@@ -56,20 +63,30 @@ struct TagContent: View {
     }
 }
 
-/// Deleted notes, todos, projects and folders, with Restore. Files are removed for good after 30 days.
+/// Deleted notes, todos, projects and folders, with Restore and Delete Now.
+/// Files are removed for good after 30 days, or right away when you delete them here.
 struct TrashContent: View {
     @Environment(AppModel.self) private var model
-    @Query(filter: #Predicate<NoteItem> { $0.deletedAt != nil }, sort: \NoteItem.deletedAt, order: .reverse) private var notes: [NoteItem]
-    @Query(filter: #Predicate<TodoItem> { $0.deletedAt != nil }, sort: \TodoItem.deletedAt, order: .reverse) private var todos: [TodoItem]
-    @Query(filter: #Predicate<ProjectItem> { $0.deletedAt != nil }) private var projects: [ProjectItem]
-    @Query(filter: #Predicate<FolderItem> { $0.deletedAt != nil }) private var folders: [FolderItem]
+    @Environment(PromptState.self) private var prompts
+    @Query(filter: #Predicate<NoteItem> { $0.deletedAt != nil }, sort: \NoteItem.deletedAt, order: .reverse) private var allNotes: [NoteItem]
+    @Query(filter: #Predicate<TodoItem> { $0.deletedAt != nil }, sort: \TodoItem.deletedAt, order: .reverse) private var allTodos: [TodoItem]
+    @Query(filter: #Predicate<ProjectItem> { $0.deletedAt != nil }) private var allProjects: [ProjectItem]
+    @Query(filter: #Predicate<FolderItem> { $0.deletedAt != nil }) private var allFolders: [FolderItem]
 
     var body: some View {
+        // Items being removed for good disappear at once, before the sync pass finishes.
+        let gone = model.pendingPurge
+        let notes = allNotes.filter { !gone.contains(RecordPath(.note, $0.recordID)) }
+        let todos = allTodos.filter { !gone.contains(RecordPath(.todo, $0.recordID)) }
+        let projects = allProjects.filter { !gone.contains(RecordPath(.project, $0.recordID)) }
+        let folders = allFolders.filter { !gone.contains(RecordPath(.folder, $0.recordID)) }
+        let total = notes.count + todos.count + projects.count + folders.count
         List {
             if !folders.isEmpty {
                 Section("Folders") {
                     ForEach(folders) { f in
-                        row(Label(f.name.orUntitled(String(localized: "Untitled Folder")), systemImage: "folder"), deleted: f.deletedAt) {
+                        row(Label(f.name.orUntitled(String(localized: "Untitled Folder")), systemImage: "folder"), deleted: f.deletedAt,
+                            path: RecordPath(.folder, f.recordID)) {
                             model.perform { try model.store.restore(Folder.self, id: f.recordID) }
                         }
                     }
@@ -78,7 +95,8 @@ struct TrashContent: View {
             if !projects.isEmpty {
                 Section("Projects") {
                     ForEach(projects) { p in
-                        row(Label(p.title.orUntitled(String(localized: "Untitled Project")), systemImage: "folder.badge.gearshape"), deleted: p.deletedAt) {
+                        row(Label(p.title.orUntitled(String(localized: "Untitled Project")), systemImage: "folder.badge.gearshape"), deleted: p.deletedAt,
+                            path: RecordPath(.project, p.recordID)) {
                             model.perform { try model.store.restore(Project.self, id: p.recordID) }
                         }
                     }
@@ -87,7 +105,7 @@ struct TrashContent: View {
             if !notes.isEmpty {
                 Section("Notes") {
                     ForEach(notes) { n in
-                        row(Label(n.title.orUntitled(), systemImage: "note.text"), deleted: n.deletedAt) {
+                        row(Label(n.title.orUntitled(), systemImage: "note.text"), deleted: n.deletedAt, path: RecordPath(.note, n.recordID)) {
                             model.perform { try model.store.restoreNote(id: n.recordID) }
                         }
                     }
@@ -96,7 +114,7 @@ struct TrashContent: View {
             if !todos.isEmpty {
                 Section("Todos") {
                     ForEach(todos) { t in
-                        row(Label(t.title.orUntitled(), systemImage: "circle"), deleted: t.deletedAt) {
+                        row(Label(t.title.orUntitled(), systemImage: "circle"), deleted: t.deletedAt, path: RecordPath(.todo, t.recordID)) {
                             model.perform { try model.store.restoreTodo(id: t.recordID) }
                         }
                     }
@@ -104,14 +122,29 @@ struct TrashContent: View {
             }
         }
         .overlay {
-            if notes.isEmpty && todos.isEmpty && projects.isEmpty && folders.isEmpty {
-                ContentUnavailableView("Nothing deleted", systemImage: "trash", description: Text("Deleted items stay here for 30 days."))
+            if total == 0 {
+                ContentUnavailableView("Nothing deleted", systemImage: "trash", description: Text("Deleted items stay here for 30 days, so you can restore them."))
             }
         }
         .navigationTitle("Recently Deleted")
+        .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                Button("Empty", systemImage: "trash.slash", role: .destructive) {
+                    prompts.confirm = ConfirmPrompt(
+                        title: String(localized: "Delete \(total) item(s) now?"),
+                        message: String(localized: "They are removed from the folder and from all your devices. This can’t be undone."),
+                        confirm: "Delete Now"
+                    ) {
+                        model.emptyTrash()
+                    }
+                }
+                .disabled(total == 0)
+                .help("Remove everything in Recently Deleted for good")
+            }
+        }
     }
 
-    private func row(_ label: some View, deleted: Date?, restore: @escaping () -> Void) -> some View {
+    private func row(_ label: some View, deleted: Date?, path: RecordPath, restore: @escaping () -> Void) -> some View {
         HStack {
             VStack(alignment: .leading, spacing: 2) {
                 label
@@ -125,45 +158,153 @@ struct TrashContent: View {
             Spacer()
             Button("Restore", action: restore).buttonStyle(.borderless)
         }
-        .swipeActions { Button("Restore", systemImage: "arrow.uturn.backward", action: restore).tint(.blue) }
-        .contextMenu { Button("Restore", systemImage: "arrow.uturn.backward", action: restore) }
+        .swipeActions(edge: .leading) { Button("Restore", systemImage: "arrow.uturn.backward", action: restore).tint(.blue) }
+        .swipeActions(edge: .trailing) {
+            // Not `role: .destructive`: that hides the row at once, before the confirmation is answered.
+            Button("Delete Now", systemImage: "trash") { confirmDelete(path) }
+                .tint(.red)
+        }
+        .contextMenu {
+            Button("Restore", systemImage: "arrow.uturn.backward", action: restore)
+            Divider()
+            Button("Delete Now…", systemImage: "trash", role: .destructive) { confirmDelete(path) }
+        }
+    }
+
+    private func confirmDelete(_ path: RecordPath) {
+        prompts.confirm = ConfirmPrompt(
+            title: String(localized: "Delete it now?"),
+            message: String(localized: "It is removed from the folder and from all your devices. This can’t be undone."),
+            confirm: "Delete Now"
+        ) {
+            model.deleteForever([path])
+        }
     }
 }
 
-/// Matching todos and notes for a search (titles, note text, todo notes).
+/// Matching projects, todos and notes for a search, with the matched words highlighted.
+///
+/// Words must all occur (in any order); "quoted phrases" stay together; `#tag` narrows to a tag.
+/// Archived notes are included and labelled; trashed records are not.
 struct SearchResults: View {
-    let text: String
-    @Query private var todos: [TodoItem]
+    let query: SearchQuery
     @Query private var notes: [NoteItem]
+    @Query private var todos: [TodoItem]
+    @Query private var projects: [ProjectItem]
+    @Query(filter: #Predicate<ProjectItem> { $0.deletedAt == nil }) private var allProjects: [ProjectItem]
 
     init(text: String) {
-        self.text = text
-        _todos = Query(filter: #Predicate<TodoItem> {
-            $0.deletedAt == nil && ($0.title.localizedStandardContains(text) || $0.notes.localizedStandardContains(text))
-        }, sort: \TodoItem.updated, order: .reverse)
-        _notes = Query(filter: #Predicate<NoteItem> {
-            $0.deletedAt == nil && ($0.title.localizedStandardContains(text) || $0.plainText.localizedStandardContains(text))
-        }, sort: \NoteItem.updated, order: .reverse)
+        let query = SearchQuery(text)
+        self.query = query
+        _notes = Query(filter: query.notePredicate, sort: \NoteItem.updated, order: .reverse)
+        _todos = Query(filter: query.todoPredicate, sort: \TodoItem.updated, order: .reverse)
+        _projects = Query(filter: query.projectPredicate, sort: \ProjectItem.updated, order: .reverse)
     }
 
     var body: some View {
+        let m = SearchMatches(query: query, notes: notes, todos: todos, projects: projects)
         let today = LocalDate.today()
         ItemList {
-            if !todos.isEmpty {
-                Section("Todos") {
-                    ForEach(todos) { TodoLinkRow(todo: $0, projectTitle: nil, today: today) }
+            if !m.projects.isEmpty {
+                Section("Projects") {
+                    ForEach(m.projects) { ProjectSearchRow(project: $0, query: query) }
                 }
             }
-            if !notes.isEmpty {
+            if !m.todos.isEmpty {
+                Section("Todos") {
+                    ForEach(m.todos) { todo in
+                        TodoLinkRow(todo: todo, projectTitle: projectTitle(todo), today: today, highlight: query)
+                    }
+                }
+            }
+            if !m.notes.isEmpty {
                 Section("Notes") {
-                    ForEach(notes) { NoteLinkRow(note: $0) }
+                    ForEach(m.notes) { NoteLinkRow(note: $0, highlight: query) }
                 }
             }
         }
         .overlay {
-            if todos.isEmpty && notes.isEmpty {
-                ContentUnavailableView.search(text: text)
+            if m.isEmpty {
+                ContentUnavailableView {
+                    Label("No Results", systemImage: "magnifyingglass")
+                } description: {
+                    Text(noResultsText)
+                }
             }
         }
+    }
+
+    private func projectTitle(_ todo: TodoItem) -> String? {
+        todo.projectID.flatMap { id in allProjects.first { $0.recordID == id }?.title }
+    }
+
+    private var noResultsText: String {
+        let words = query.terms.map { "“\($0)”" } + query.tags.map { "#\($0)" }
+        return String(localized: "Nothing matches \(words.joined(separator: " ")). Every word has to appear; try fewer words.")
+    }
+}
+
+/// A project found by search: opens the project.
+private struct ProjectSearchRow: View {
+    let project: ProjectItem
+    let query: SearchQuery
+    @Environment(ShellState.self) private var shell
+
+    var body: some View {
+        #if os(macOS)
+        Button {
+            shell.searchText = ""
+            shell.selection = .project(project.recordID)
+        } label: {
+            label.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        #else
+        NavigationLink(value: Route.list(.project(project.recordID))) { label }
+        #endif
+    }
+
+    private var label: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Label {
+                HighlightedText(project.title.orUntitled(String(localized: "Untitled Project")), query: query).font(.headline)
+            } icon: {
+                Image(systemName: "folder")
+            }
+            if !query.hasMatch(in: project.title), let snippet = query.snippet(in: project.notes) {
+                HighlightedText(segments: snippet).font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
+            }
+        }
+    }
+}
+
+/// Text with the search words highlighted.
+struct HighlightedText: View {
+    let segments: [SearchSegment]
+
+    init(segments: [SearchSegment]) {
+        self.segments = segments
+    }
+
+    /// Highlights `query`'s words in `text` (plain text when there is no query).
+    init(_ text: String, query: SearchQuery?) {
+        segments = query?.segments(of: text) ?? [SearchSegment(text: text, isMatch: false)]
+    }
+
+    var body: some View {
+        Text(Self.attributed(segments))
+    }
+
+    static func attributed(_ segments: [SearchSegment]) -> AttributedString {
+        var out = AttributedString()
+        for s in segments {
+            var piece = AttributedString(s.text)
+            if s.isMatch {
+                piece.backgroundColor = Color.yellow.opacity(0.35)
+                piece.inlinePresentationIntent = .stronglyEmphasized
+            }
+            out += piece
+        }
+        return out
     }
 }

@@ -61,6 +61,15 @@ final class AppModel {
     var completionToast: CompletionToast?
     /// Notifications are turned off for the app in System Settings.
     private(set) var notificationsDenied = false
+    /// Records ("note/<id>", …) merged after a conflict, whose other version the user has not looked at.
+    private(set) var unseenConflicts: Set<String> = []
+    /// Trashed records to remove for good in the next sync pass ("Delete Now", "Empty").
+    private(set) var pendingPurge: Set<RecordPath> = []
+    /// A sync pass stopped because this many records vanished from the folder at once; waits for the user.
+    var massDeletion: Int?
+    /// The user chose to keep records that vanished from the folder: automatic passes stop until
+    /// they sync by hand.
+    private(set) var syncPaused = false
 
     let notifications = ReminderNotifications()
 
@@ -86,6 +95,8 @@ final class AppModel {
             store = IndexStore(container: try! IndexStore.makeContainer(name: AppConfig.indexName, inMemory: true))
             status = .failed("Could not open the local index: \(error.localizedDescription)")
         }
+        // Derived fields (plain text for search, previews) made by an older version are recomputed once.
+        try? store.reprojectIfNeeded(key: "projectionVersion.\(AppConfig.indexName)")
         store.onLocalChange = { [weak self] in
             guard let self else { return }
             pendingChanges = store.dirtyCount
@@ -97,6 +108,7 @@ final class AppModel {
         }
         openSavedFolder()
         scheduleReminderUpdate(after: .zero)
+        refreshConflicts()
     }
 
     var hasFolder: Bool { engine != nil }
@@ -170,27 +182,45 @@ final class AppModel {
         debounce = Task { [weak self] in
             try? await Task.sleep(for: delay)
             guard !Task.isCancelled else { return }
-            await self?.syncNow()
+            await self?.syncNow(automatic: true)
         }
     }
 
-    func syncNow() async {
+    /// - Parameter allowMassDeletion: the user confirmed that records missing from the folder were really deleted.
+    /// - Parameter automatic: started by a timer, the folder watcher or the app moving to the background,
+    ///   rather than by the user.
+    func syncNow(allowMassDeletion: Bool = false, automatic: Bool = false) async {
         guard let engine else { return }
+        if automatic && syncPaused { return }
+        if !automatic { syncPaused = false }
         if status == .syncing {
             syncRequestedWhileRunning = true
             return
         }
+        // Waiting for the user to decide about records that vanished; don't ask again every 30 s.
+        if massDeletion != nil && !allowMassDeletion { return }
         status = .syncing
         do {
-            let report = try await engine.sync()
+            let report = try await engine.sync(allowMassDeletion: allowMassDeletion, purging: pendingPurge)
             lastReport = report
+            massDeletion = nil
+            for path in report.purged {
+                try? store.deleteHistory(of: path)
+            }
+            pendingPurge.subtract(report.purged)
+            // Anything no longer in the trash (restored, or removed elsewhere) is not to be purged.
+            pendingPurge = pendingPurge.filter { (try? store.isTrashed($0)) == true }
             status = report.failures.isEmpty
                 ? .idle(lastSync: .now)
-                : .failed("\(report.failures.count) file(s) could not be synced")
+                : .failed(String(localized: "\(report.failures.count) file(s) could not be synced. They are retried on every pass."))
+        } catch SyncError.massDeletion(let count) {
+            massDeletion = count
+            status = .failed(String(localized: "\(count) items disappeared from the folder. Waiting for you to confirm."))
         } catch {
-            status = .failed(String(describing: error))
+            status = .failed(Self.describe(error))
         }
         pendingChanges = store.dirtyCount
+        refreshConflicts()
         // Remote changes may have added, moved or completed reminders.
         if lastReport?.changedLocalIndex == true {
             scheduleReminderUpdate()
@@ -198,6 +228,22 @@ final class AppModel {
         if syncRequestedWhileRunning {
             syncRequestedWhileRunning = false
             scheduleSync(after: .milliseconds(200))
+        }
+    }
+
+    /// A sentence for the sync status instead of a Swift error dump.
+    static func describe(_ error: any Error) -> String {
+        switch error {
+        case SyncError.unsupportedFormat(let format):
+            return String(localized: "The folder was written by a newer version of Notebook (format \(format)). Update this app to keep syncing.")
+        case SyncError.manifestMissing:
+            return String(localized: "The folder has no notebook.json, so it may be the wrong folder or not available right now. Nothing was changed. Check the folder or choose it again.")
+        case SyncError.massDeletion(let count):
+            return String(localized: "\(count) items disappeared from the folder at once.")
+        case let error as CocoaError where error.code == .fileReadNoPermission || error.code == .fileWriteNoPermission:
+            return String(localized: "Notebook lost access to the folder. Choose it again.")
+        default:
+            return error.localizedDescription
         }
     }
 
@@ -210,7 +256,7 @@ final class AppModel {
         periodic = Task { [weak self] in
             while !Task.isCancelled {
                 try? await Task.sleep(for: AppConfig.periodicSync)
-                await self?.syncNow()
+                await self?.syncNow(automatic: true)
             }
         }
     }
@@ -222,7 +268,7 @@ final class AppModel {
         periodic?.cancel()
         #endif
         debounce?.cancel()
-        Task { await syncNow() }
+        Task { await syncNow(automatic: true) }
     }
 }
 
@@ -281,7 +327,7 @@ extension AppModel {
         // The app may be running in the background only for this: write the file and reschedule now.
         reminderUpdate?.cancel()
         await updateReminders()
-        await syncNow()
+        await syncNow(automatic: true)
     }
 }
 
@@ -327,5 +373,80 @@ extension AppModel {
         update(Todo.self, id: id) { $0.setStatus(.todo) }
         lingering.remove(id)
         if completionToast?.todoID == id { completionToast = nil }
+    }
+}
+
+// MARK: - History, conflicts, trash, index
+
+extension AppModel {
+    func refreshConflicts() {
+        let keys = (try? store.unseenConflictKeys()) ?? []
+        if keys != unseenConflicts { unseenConflicts = keys }
+    }
+
+    /// The record was merged after a conflict and the user has not looked at the other version yet.
+    func hasUnseenConflict(_ path: RecordPath) -> Bool {
+        unseenConflicts.contains("\(path.kind.rawValue)/\(path.id)")
+    }
+
+    func markConflictsSeen(_ path: RecordPath) {
+        perform { try store.markConflictsSeen(path) }
+        refreshConflicts()
+    }
+
+    func restoreVersion(_ version: VersionInfo) {
+        perform { try store.restoreVersion(version.id) }
+        markConflictsSeen(version.path)
+    }
+
+    /// Removes trashed records for good, on every device, in the next sync pass (started now).
+    func deleteForever(_ paths: [RecordPath]) {
+        guard !paths.isEmpty else { return }
+        pendingPurge.formUnion(paths)
+        scheduleSync(after: .zero)
+    }
+
+    /// Removes everything in Recently Deleted for good.
+    func emptyTrash() {
+        deleteForever((try? store.trashedPaths()) ?? [])
+    }
+
+    /// The user confirmed that the records missing from the folder were deleted on purpose.
+    func confirmMassDeletion() {
+        // Cleared now, so the alert closing doesn't read as "keep them".
+        massDeletion = nil
+        Task { await syncNow(allowMassDeletion: true) }
+    }
+
+    /// The user does not trust the folder right now: keep the records here and stop syncing until
+    /// they sync by hand (or choose another folder).
+    func keepMissingRecords() {
+        if let count = massDeletion {
+            status = .failed(String(localized: "Syncing is paused: \(count) items are missing from the folder. Check the folder, then choose Sync Now."))
+        }
+        massDeletion = nil
+        syncPaused = true
+    }
+
+    /// Deletes the local index and reads everything back from the folder (PLAN.md 7.6).
+    /// Edits not yet written are written first; if that fails, nothing is deleted.
+    func rebuildIndex() async {
+        await syncNow()
+        guard store.dirtyCount == 0 else {
+            errorMessage = String(localized: "Some changes could not be written to the folder yet, so the index was not rebuilt. Try again once syncing works.")
+            return
+        }
+        do {
+            try store.eraseIndex()
+        } catch {
+            report(error)
+            return
+        }
+        await syncNow()
+        scheduleReminderUpdate()
+    }
+
+    func setArchived(_ noteID: String, _ archived: Bool) {
+        update(Note.self, id: noteID) { $0.archived = archived }
     }
 }

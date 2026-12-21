@@ -11,6 +11,7 @@ enum ListSelection: Hashable {
     case folder(String)
     case project(String)
     case tag(String)
+    case archive
     case trash
 
     /// New todos created while this list is shown land in it.
@@ -23,7 +24,7 @@ enum ListSelection: Hashable {
 
     var showsNotes: Bool {
         switch self {
-        case .allNotes, .folder: true
+        case .allNotes, .folder, .archive: true
         default: false
         }
     }
@@ -61,6 +62,8 @@ final class ShellState {
 
     /// Bumped to move keyboard focus to the "New todo" field of the visible todo list.
     var focusNewTodo = 0
+    /// Mac: bumped to put the cursor in the search field (⌘F).
+    var focusSearch = 0
 
     /// Mac: the todo expanded for editing inside its list.
     var expandedTodo: String?

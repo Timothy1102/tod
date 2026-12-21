@@ -154,7 +154,7 @@ final class QuickCaptureController {
         state.ignoring = []
         hide()
         // The app is usually in the background here: write the file now rather than after the idle delay.
-        Task { await model.syncNow() }
+        Task { await model.syncNow(automatic: true) }
         if openAfter { MacIntegration.shared.showMainWindow(opening: item) }
     }
 }

@@ -3,19 +3,20 @@ import NotebookData
 import SwiftData
 import SwiftUI
 
-/// Notes in a folder, or all notes. Pinned notes first, then the chosen sort.
+/// Notes in a folder, all notes, or the archive. Pinned notes first, then the chosen sort.
 struct NoteListContent: View {
     let selection: ListSelection
 
     @Environment(AppModel.self) private var model
     @Environment(ShellState.self) private var shell
-    @Query(filter: #Predicate<NoteItem> { $0.deletedAt == nil && !$0.archived }) private var notes: [NoteItem]
+    @Query(filter: #Predicate<NoteItem> { $0.deletedAt == nil }) private var notes: [NoteItem]
     @Query(filter: #Predicate<FolderItem> { $0.deletedAt == nil }) private var folders: [FolderItem]
     @AppStorage("noteSort") private var sort: NoteSort = .edited
 
     var body: some View {
         let shown = sorted(notes.filter(belongs))
-        let pinned = shown.filter(\.pinned), rest = shown.filter { !$0.pinned }
+        let isArchive = selection == .archive
+        let pinned = isArchive ? [] : shown.filter(\.pinned), rest = isArchive ? shown : shown.filter { !$0.pinned }
         ItemList {
             if !pinned.isEmpty {
                 Section("Pinned") {
@@ -28,8 +29,7 @@ struct NoteListContent: View {
         }
         .overlay {
             if shown.isEmpty {
-                ContentUnavailableView("No Notes", systemImage: "note.text", description: Text("Create one with the New Note button."))
-                    .allowsHitTesting(false)
+                emptyState.allowsHitTesting(false)
             }
         }
         .navigationTitle(title)
@@ -42,17 +42,35 @@ struct NoteListContent: View {
                     .pickerStyle(.inline)
                 }
             }
-            ToolbarItem(placement: .primaryAction) {
-                Button("New Note", systemImage: "square.and.pencil") {
-                    if let id = model.createNote(in: selection) { shell.open(.note(id)) }
+            if !isArchive {
+                ToolbarItem(placement: .primaryAction) {
+                    Button("New Note", systemImage: "square.and.pencil") {
+                        if let id = model.createNote(in: selection) { shell.open(.note(id)) }
+                    }
                 }
             }
         }
     }
 
     private func belongs(_ note: NoteItem) -> Bool {
-        if case .folder(let id) = selection { return note.folderID == id }
-        return true
+        switch selection {
+        case .archive: return note.archived
+        case .folder(let id): return !note.archived && note.folderID == id
+        default: return !note.archived
+        }
+    }
+
+    @ViewBuilder private var emptyState: some View {
+        switch selection {
+        case .archive:
+            ContentUnavailableView("Archive is empty", systemImage: "archivebox",
+                                   description: Text("Archived notes leave your lists but stay searchable. Archive a note from its menu."))
+        case .folder:
+            ContentUnavailableView("Empty folder", systemImage: "folder",
+                                   description: Text("Create a note here with the New Note button, or drag notes onto the folder."))
+        default:
+            ContentUnavailableView("No Notes", systemImage: "note.text", description: Text("Create one with the New Note button."))
+        }
     }
 
     private func sorted(_ notes: [NoteItem]) -> [NoteItem] {
@@ -64,38 +82,55 @@ struct NoteListContent: View {
     }
 
     private var title: String {
-        if case .folder(let id) = selection {
-            return folders.first { $0.recordID == id }?.name.orUntitled(String(localized: "Untitled Folder")) ?? ""
+        switch selection {
+        case .folder(let id): return folders.first { $0.recordID == id }?.name.orUntitled(String(localized: "Untitled Folder")) ?? ""
+        case .archive: return String(localized: "Archive")
+        default: return String(localized: "All Notes")
         }
-        return String(localized: "All Notes")
     }
 }
 
-/// A note row that opens the note, with pin/move/duplicate/delete actions and drag to folders.
+/// A note row that opens the note, with pin/archive/move/duplicate/delete actions and drag to folders.
 struct NoteLinkRow: View {
     let note: NoteItem
+    /// Search words to highlight; the snippet then shows where they matched.
+    var highlight: SearchQuery?
     @Environment(AppModel.self) private var model
     @Environment(ShellState.self) private var shell
 
     var body: some View {
         ItemLink(item: .note(note.recordID)) {
-            NoteRow(note: note)
+            NoteRow(note: note, highlight: highlight)
         }
         .draggable(DragPayload.note(note.recordID))
         .swipeActions(edge: .leading) {
-            Button(note.pinned ? "Unpin" : "Pin", systemImage: note.pinned ? "pin.slash" : "pin") { togglePin() }
-                .tint(.orange)
+            if !note.archived {
+                Button(note.pinned ? "Unpin" : "Pin", systemImage: note.pinned ? "pin.slash" : "pin") { togglePin() }
+                    .tint(.orange)
+            }
         }
         .swipeActions(edge: .trailing) {
             Button("Delete", systemImage: "trash", role: .destructive, action: delete)
+            Button(note.archived ? "Unarchive" : "Archive", systemImage: note.archived ? "tray.and.arrow.up" : "archivebox") { toggleArchive() }
+                .tint(.indigo)
         }
         .contextMenu {
-            Button(note.pinned ? "Unpin" : "Pin", systemImage: note.pinned ? "pin.slash" : "pin") { togglePin() }
+            if !note.archived {
+                Button(note.pinned ? "Unpin" : "Pin", systemImage: note.pinned ? "pin.slash" : "pin") { togglePin() }
+            }
             MoveToFolderMenu(noteID: note.recordID, current: note.folderID)
             Button("Duplicate", systemImage: "plus.square.on.square") { duplicate() }
+            Button(note.archived ? "Unarchive" : "Archive", systemImage: note.archived ? "tray.and.arrow.up" : "archivebox") { toggleArchive() }
             Divider()
             Button("Delete", systemImage: "trash", role: .destructive, action: delete)
         }
+    }
+
+    private func toggleArchive() {
+        let archiving = !note.archived
+        // An archived note leaves the list it was in; close it if it was open there.
+        if archiving, highlight == nil, shell.detail == .note(note.recordID) { shell.detail = nil }
+        model.setArchived(note.recordID, archiving)
     }
 
     private func togglePin() {
@@ -121,22 +156,41 @@ struct NoteLinkRow: View {
 /// Title, snippet and date of one note.
 struct NoteRow: View {
     let note: NoteItem
+    var highlight: SearchQuery?
+    @Environment(AppModel.self) private var model
 
     var body: some View {
         VStack(alignment: .leading, spacing: 3) {
             HStack(spacing: 4) {
-                if note.pinned {
+                if note.pinned && !note.archived {
                     Image(systemName: "pin.fill").font(.caption2).foregroundStyle(.orange)
                 }
-                Text(note.title.orUntitled()).font(.headline).lineLimit(1)
+                HighlightedText(note.title.orUntitled(), query: highlight).font(.headline).lineLimit(1)
+                if model.hasUnseenConflict(RecordPath(.note, note.recordID)) {
+                    ConflictBadge()
+                }
+                if note.archived && highlight != nil {
+                    Text("Archived")
+                        .font(.caption2.weight(.medium))
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 1)
+                        .background(.quaternary, in: Capsule())
+                        .foregroundStyle(.secondary)
+                }
             }
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 Text(note.updated, format: .relative(presentation: .named))
                     .foregroundStyle(.tertiary)
                     .fixedSize()
-                Text(note.preview.isEmpty ? String(localized: "No additional text") : note.preview)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
+                if let snippet = highlight?.snippet(in: note.plainText) {
+                    HighlightedText(segments: snippet)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(2)
+                } else {
+                    Text(note.preview.isEmpty ? String(localized: "No additional text") : note.preview)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
             }
             .font(.subheadline)
             if !note.tags.isEmpty {

@@ -46,7 +46,8 @@ public struct SyncReport: Sendable, Equatable {
 /// 2. writes dirty local records (three-way merging when the file changed underneath),
 /// 3. reads files that changed on disk,
 /// 4. drops records whose files are gone,
-/// 5. physically removes tombstones older than the retention period.
+/// 5. physically removes tombstones older than the retention period, and any the caller asks to
+///    remove now (emptying the trash).
 ///
 /// Passes are serialized by the actor. Call it after local edits (debounced), when the
 /// app becomes active, and when the folder reports changes.
@@ -67,7 +68,11 @@ public actor SyncEngine {
     public func setMassDeletionThreshold(_ n: Int) { massDeletionThreshold = n }
 
     @discardableResult
-    public func sync(allowMassDeletion: Bool = false) async throws -> SyncReport {
+    /// - Parameters:
+    ///   - allowMassDeletion: the user confirmed that many records really were deleted elsewhere.
+    ///   - purging: trashed records to remove for good in this pass, without waiting for the retention
+    ///     period. Records that are not in the trash are left alone.
+    public func sync(allowMassDeletion: Bool = false, purging: Set<RecordPath> = []) async throws -> SyncReport {
         var report = SyncReport()
         var states = try await store.syncStates()
         try await prepareFolder(hasSyncedRecords: states.values.contains { $0.hash != nil })
@@ -127,9 +132,14 @@ public actor SyncEngine {
             report.removed.append(path)
         }
 
-        // 6. Purge old tombstones
+        // 6. Purge old tombstones (and those the user removed for good)
         let cutoff = now().addingTimeInterval(-tombstoneRetention)
-        for path in try await store.tombstones(olderThan: cutoff) {
+        var toPurge = Set(try await store.tombstones(olderThan: cutoff))
+        if !purging.isEmpty {
+            // Everything in the trash is a tombstone; written in step 3, so clean by now.
+            toPurge.formUnion(try await store.tombstones(olderThan: .distantFuture).filter(purging.contains))
+        }
+        for path in toPurge.sorted() {
             do {
                 try folder.remove(path)
                 if try await store.removeIfClean(path) { report.purged.append(path) }

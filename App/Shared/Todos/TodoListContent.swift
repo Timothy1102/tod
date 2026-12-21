@@ -16,7 +16,7 @@ struct TodoListContent: View {
     @Query(filter: #Predicate<TodoItem> { $0.deletedAt == nil && $0.parentID != nil })
     private var subtasks: [TodoItem]
     @Query(filter: #Predicate<ProjectItem> { $0.deletedAt == nil }) private var projects: [ProjectItem]
-    @Query(filter: #Predicate<NoteItem> { $0.deletedAt == nil && $0.pinned }, sort: \NoteItem.updated, order: .reverse)
+    @Query(filter: #Predicate<NoteItem> { $0.deletedAt == nil && $0.pinned && !$0.archived }, sort: \NoteItem.updated, order: .reverse)
     private var pinnedNotes: [NoteItem]
     @State private var showCompleted = false
 
@@ -246,13 +246,15 @@ struct TodoLinkRow: View {
     let projectTitle: String?
     let today: LocalDate
     var subtasks: (done: Int, total: Int)?
+    /// Search words to highlight.
+    var highlight: SearchQuery?
     @Environment(AppModel.self) private var model
     @Environment(ShellState.self) private var shell
     @Environment(\.undoManager) private var undoManager
 
     var body: some View {
         ItemLink(item: .todo(todo.recordID)) {
-            TodoRow(todo: todo, projectTitle: projectTitle, today: today, subtasks: subtasks)
+            TodoRow(todo: todo, projectTitle: projectTitle, today: today, subtasks: subtasks, highlight: highlight)
         }
         #if os(macOS)
         // Dragging reorders within the list and can drop on a project or smart list in the sidebar.
@@ -348,6 +350,7 @@ struct TodoRow: View {
     var projectTitle: String?
     var today = LocalDate.today()
     var subtasks: (done: Int, total: Int)?
+    var highlight: SearchQuery?
     @Environment(AppModel.self) private var model
     @Environment(\.undoManager) private var undoManager
 
@@ -373,9 +376,18 @@ struct TodoRow: View {
                     if todo.priority != .none {
                         Text(todo.priority.marks).foregroundStyle(todo.priority.color).fontWeight(.bold)
                     }
-                    Text(todo.title.orUntitled())
+                    HighlightedText(todo.title.orUntitled(), query: highlight)
                         .strikethrough(done)
                         .foregroundStyle(done ? .secondary : .primary)
+                    if model.hasUnseenConflict(RecordPath(.todo, todo.recordID)) {
+                        ConflictBadge()
+                    }
+                }
+                if let highlight, !highlight.hasMatch(in: todo.title), let snippet = highlight.snippet(in: todo.notes) {
+                    HighlightedText(segments: snippet)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(2)
                 }
                 if !details.isEmpty {
                     HStack(spacing: 10) { ForEach(details.indices, id: \.self) { details[$0] } }

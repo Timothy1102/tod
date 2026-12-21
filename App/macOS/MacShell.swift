@@ -1,3 +1,4 @@
+import NotebookCore
 import NotebookData
 import SwiftUI
 
@@ -5,6 +6,7 @@ import SwiftUI
 struct MacShell: View {
     @State private var shell = ShellState()
     @State private var prompts = PromptState()
+    @FocusState private var searchFocused: Bool
 
     var body: some View {
         NavigationSplitView {
@@ -22,7 +24,7 @@ struct MacShell: View {
             }
         } content: {
             Group {
-                if !shell.searchText.isEmpty {
+                if !SearchQuery(shell.searchText).isEmpty {
                     SearchResults(text: shell.searchText)
                         .navigationTitle("Search")
                 } else if let selection = shell.selection {
@@ -39,7 +41,9 @@ struct MacShell: View {
             case nil: ContentUnavailableView("No Selection", systemImage: "square.dashed", description: Text("Select a note or todo."))
             }
         }
-        .searchable(text: $shell.searchText, prompt: "Search notes and todos")
+        .searchable(text: $shell.searchText, placement: .toolbar, prompt: "Search notes and todos")
+        .searchFocused($searchFocused)
+        .onChange(of: shell.focusSearch) { searchFocused = true }
         .overlay(alignment: .bottom) { CompletionToastView() }
         .modifier(OpensRequestedItems())
         .environment(shell)

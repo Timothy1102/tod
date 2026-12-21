@@ -133,11 +133,22 @@ struct LibrarySections: View {
 
     private var notesSection: some View {
         Section {
+            let archived = notes.count(where: \.archived)
             ListLink(selection: .allNotes) {
-                Label("All Notes", systemImage: "note.text").badge(notes.count)
+                Label("All Notes", systemImage: "note.text").badge(notes.count - archived)
             }
             .dropDestination(for: String.self) { items, _ in move(notes: DragPayload.noteIDs(items), to: nil) }
             FolderTree(parent: nil, folders: folders, collapsed: $collapsed, row: folderRow)
+            if archived > 0 {
+                ListLink(selection: .archive) {
+                    Label("Archive", systemImage: "archivebox").badge(archived)
+                }
+                .dropDestination(for: String.self) { items, _ in
+                    let ids = DragPayload.noteIDs(items)
+                    for id in ids { model.setArchived(id, true) }
+                    return !ids.isEmpty
+                }
+            }
         } header: {
             HStack {
                 Text("Notes")
@@ -152,7 +163,7 @@ struct LibrarySections: View {
     private func folderRow(_ folder: FolderItem) -> some View {
         ListLink(selection: .folder(folder.recordID)) {
             Label(folder.name.isEmpty ? String(localized: "Untitled Folder") : folder.name, systemImage: "folder")
-                .badge(notes.lazy.filter { $0.folderID == folder.recordID }.count)
+                .badge(notes.lazy.filter { $0.folderID == folder.recordID && !$0.archived }.count)
         }
         .dropDestination(for: String.self) { items, _ in move(notes: DragPayload.noteIDs(items), to: folder.recordID) }
         .contextMenu {
@@ -182,7 +193,8 @@ struct LibrarySections: View {
 
     private func move(notes ids: [String], to folder: String?) -> Bool {
         guard !ids.isEmpty else { return false }
-        for id in ids { model.update(Note.self, id: id) { $0.folder = folder } }
+        // Moving a note into a folder also takes it out of the archive.
+        for id in ids { model.update(Note.self, id: id) { $0.folder = folder; $0.archived = false } }
         return true
     }
 

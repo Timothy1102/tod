@@ -40,6 +40,8 @@ public enum VersionReason: String, Sendable, Codable {
     case conflict
     /// Periodic snapshot (version history).
     case snapshot
+    /// What the record held just before an older version was restored over it.
+    case restore
 }
 
 /// The local index from the sync engine's point of view. Implemented by the SwiftData

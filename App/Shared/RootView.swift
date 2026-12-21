@@ -28,6 +28,16 @@ struct RootView: View {
         } message: {
             Text(model.errorMessage ?? "")
         }
+        // A sync pass found many records gone from the folder at once: ask before removing them here.
+        .alert(
+            "\(model.massDeletion ?? 0) items are missing from the folder",
+            isPresented: Binding(get: { model.massDeletion != nil }, set: { if !$0 && model.massDeletion != nil { model.keepMissingRecords() } })
+        ) {
+            Button("Keep Them Here", role: .cancel) { model.keepMissingRecords() }
+            Button("Remove Them Here", role: .destructive) { model.confirmMassDeletion() }
+        } message: {
+            Text("They were deleted on another device, or the folder is incomplete (still downloading, moved, or a different folder). If you didn’t delete them, keep them: syncing pauses until you choose Sync Now.")
+        }
     }
 }
 
