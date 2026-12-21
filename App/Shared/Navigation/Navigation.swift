@@ -1,6 +1,7 @@
 import NotebookCore
 import NotebookData
 import NotebookEditor
+import SwiftData
 import SwiftUI
 
 /// What the sidebar (Mac) or a home screen (iPhone) points at.
@@ -61,16 +62,27 @@ final class ShellState {
     /// Bumped to move keyboard focus to the "New todo" field of the visible todo list.
     var focusNewTodo = 0
 
+    /// Mac: the todo expanded for editing inside its list.
+    var expandedTodo: String?
+    /// iPhone: the todo shown in the detail sheet.
+    var todoSheet: String?
+    /// iPhone: the todo whose "When" is being chosen (from a swipe action).
+    var scheduling: String?
+
     func path(_ tab: PhoneTab) -> Binding<[Route]> {
         Binding(get: { self.paths[tab] ?? [] }, set: { self.paths[tab] = $0 })
     }
 
-    /// Opens a record: in the detail column on the Mac, pushed onto the current tab on iPhone.
+    /// Opens a record: in the detail column on the Mac; on iPhone a note is pushed onto the current tab
+    /// and a todo opens in a sheet.
     func open(_ item: DetailItem) {
         #if os(macOS)
         detail = item
         #else
-        paths[tab, default: []].append(.item(item))
+        switch item {
+        case .note: paths[tab, default: []].append(.item(item))
+        case .todo(let id): todoSheet = id
+        }
         #endif
     }
 }
@@ -103,13 +115,14 @@ extension AppModel {
         }
     }
 
-    /// A new todo placed in the list being shown (Today gets today's date, a project gets the project, …).
+    /// A new todo from quick-add text, placed in the list being shown (Today gets today's date,
+    /// a project gets the project, …). Dates, priority, tags and project typed in the text win.
     @discardableResult
-    func createTodo(title: String, in context: ListSelection?) -> String? {
-        let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !title.isEmpty else { return nil }
+    func createTodo(title text: String, in context: ListSelection?, parse: QuickAddResult? = nil) -> String? {
+        let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return nil }
         do {
-            var todo = Todo(title: title, order: try store.orderAfterLast(TodoItem.self, key: \.order))
+            var todo = Todo(title: text, order: try store.orderAfterLast(TodoItem.self, key: \.order))
             switch context {
             case .smart(.today): todo.start = PlanDate(.today())
             case .smart(.someday): todo.someday = true
@@ -117,12 +130,19 @@ extension AppModel {
             case .tag(let tag): todo.tags = [tag]
             default: break
             }
+            (parse ?? quickAddParser().parse(text)).apply(to: &todo)
             try store.save(todo)
             return todo.id
         } catch {
             report(error)
             return nil
         }
+    }
+
+    /// A parser that knows the current projects.
+    func quickAddParser(ignoring: Set<String> = []) -> QuickAddParser {
+        let projects = (try? store.context.fetch(FetchDescriptor<ProjectItem>(predicate: #Predicate { $0.deletedAt == nil }))) ?? []
+        return QuickAddParser(projects: projects.sortedByOrder().map { .init(id: $0.recordID, title: $0.title) }, ignoring: ignoring)
     }
 
     func createFolder(named name: String, parent: String?) {
@@ -152,5 +172,62 @@ extension AppModel {
 
     func setTodoDone(_ id: String, _ done: Bool) {
         update(Todo.self, id: id) { $0.setStatus(done ? .done : .todo) }
+    }
+
+    /// Sets "when": a day (keeping the time of day it had), Someday, or nothing.
+    func schedule(_ id: String, _ when: ScheduleChoice) {
+        update(Todo.self, id: id) { t in
+            switch when {
+            case .day(let day):
+                t.start = PlanDate(day, time: t.start?.time)
+                t.someday = false
+            case .someday:
+                t.start = nil
+                t.someday = true
+            case .clear:
+                t.start = nil
+                t.someday = false
+            }
+        }
+    }
+
+    func trashTodo(_ id: String) {
+        perform { try store.trashTodo(id: id) }
+    }
+}
+
+/// A choice in the "When" menus and the schedule sheet.
+enum ScheduleChoice: Hashable {
+    case day(LocalDate)
+    case someday
+    case clear
+
+    static var today: ScheduleChoice { .day(.today()) }
+    static var tomorrow: ScheduleChoice { .day(LocalDate.today().adding(days: 1)) }
+    /// The coming Saturday (today if it is Saturday or Sunday).
+    static var weekend: ScheduleChoice {
+        let today = LocalDate.today()
+        let wd = Calendar.current.component(.weekday, from: today.startOfDay())
+        return .day(wd == 1 ? today : today.adding(days: 7 - wd))
+    }
+    /// Monday of next week.
+    static var nextWeek: ScheduleChoice {
+        let today = LocalDate.today()
+        let wd = Calendar.current.component(.weekday, from: today.startOfDay())
+        return .day(today.adding(days: (9 - wd) % 7 == 0 ? 7 : (9 - wd) % 7))
+    }
+}
+
+/// Opens what a tapped reminder notification asked for, in this window.
+struct OpensRequestedItems: ViewModifier {
+    @Environment(AppModel.self) private var model
+    @Environment(ShellState.self) private var shell
+
+    func body(content: Content) -> some View {
+        content.onChange(of: model.pendingOpen, initial: true) { _, item in
+            guard let item else { return }
+            model.pendingOpen = nil
+            shell.open(item)
+        }
     }
 }

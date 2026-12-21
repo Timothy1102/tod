@@ -206,7 +206,7 @@ struct LibrarySections: View {
 
     private var projectsSection: some View {
         Section {
-            ForEach(projects) { project in
+            ForEach(projects.sortedByOrder()) { project in
                 let mine = todos.filter { $0.projectID == project.recordID && $0.parentID == nil }
                 ListLink(selection: .project(project.recordID)) {
                     Label {
@@ -315,7 +315,7 @@ struct FolderTree<Row: View>: View {
     let row: (FolderItem) -> Row
 
     var body: some View {
-        ForEach(folders.filter { $0.parentID == parent }) { folder in
+        ForEach(folders.filter { $0.parentID == parent }.sortedByOrder()) { folder in
             if folders.contains(where: { $0.parentID == folder.recordID }) {
                 DisclosureGroup(isExpanded: Binding(
                     get: { !collapsed.contains(folder.recordID) },

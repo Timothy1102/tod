@@ -9,6 +9,7 @@ let package = Package(
         .library(name: "NotebookSync", targets: ["NotebookSync"]),
         .library(name: "NotebookData", targets: ["NotebookData"]),
         .library(name: "NotebookEditor", targets: ["NotebookEditor"]),
+        .library(name: "NotebookServices", targets: ["NotebookServices"]),
     ],
     dependencies: [
         .package(url: "https://github.com/jpsim/Yams.git", from: "6.0.0"),
@@ -22,6 +23,8 @@ let package = Package(
         .target(name: "NotebookData", dependencies: ["NotebookCore", "NotebookSync"]),
         // The TextKit 2 rich text editor (UIKit on iOS, AppKit on the Mac).
         .target(name: "NotebookEditor", dependencies: ["NotebookCore"]),
+        // System services: local notifications for reminders (later Spotlight, backup mirror, AI).
+        .target(name: "NotebookServices", dependencies: ["NotebookCore"]),
 
         .testTarget(name: "NotebookCoreTests", dependencies: ["NotebookCore"]),
         .testTarget(name: "NotebookSyncTests", dependencies: ["NotebookSync", "NotebookCore"]),

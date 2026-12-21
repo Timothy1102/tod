@@ -1,6 +1,7 @@
 import Foundation
 import NotebookCore
 import NotebookData
+import NotebookServices
 import NotebookSync
 import Observation
 
@@ -22,6 +23,12 @@ enum AppConfig {
     static let writeDebounce: Duration = .milliseconds(1500)
     /// Rescan interval while the app is in the foreground.
     static let periodicSync: Duration = .seconds(30)
+    /// When reminders on date-only todos fire.
+    static let defaultReminderTime = LocalTime(hour: 9, minute: 0)
+    /// How long a just-completed todo stays in its list before it leaves.
+    static let completionLinger: Duration = .milliseconds(1400)
+    /// How long "Completed … Undo" stays up.
+    static let toastDuration: Duration = .seconds(5)
 }
 
 enum SyncStatus: Equatable {
@@ -46,6 +53,16 @@ final class AppModel {
     var folderError: String?
     /// The last edit that failed, shown as an alert.
     var errorMessage: String?
+    /// A record to open, requested from outside a window (a tapped notification).
+    var pendingOpen: DetailItem?
+    /// Todos completed a moment ago: they stay in their list briefly, checked, before leaving.
+    private(set) var lingering: Set<String> = []
+    /// "Completed … Undo", shown after completing a todo.
+    var completionToast: CompletionToast?
+    /// Notifications are turned off for the app in System Settings.
+    private(set) var notificationsDenied = false
+
+    let notifications = ReminderNotifications()
 
     func report(_ error: any Error) {
         errorMessage = error.localizedDescription
@@ -58,6 +75,7 @@ final class AppModel {
     @ObservationIgnored private var debounce: Task<Void, Never>?
     @ObservationIgnored private var periodic: Task<Void, Never>?
     @ObservationIgnored private var syncRequestedWhileRunning = false
+    @ObservationIgnored private var reminderUpdate: Task<Void, Never>?
 
     init() {
         do {
@@ -72,8 +90,13 @@ final class AppModel {
             guard let self else { return }
             pendingChanges = store.dirtyCount
             scheduleSync(after: AppConfig.writeDebounce)
+            scheduleReminderUpdate()
+        }
+        notifications.onAction = { [weak self] action, todoID, rule in
+            await self?.handleNotification(action, todoID: todoID, rule: rule)
         }
         openSavedFolder()
+        scheduleReminderUpdate(after: .zero)
     }
 
     var hasFolder: Bool { engine != nil }
@@ -168,6 +191,10 @@ final class AppModel {
             status = .failed(String(describing: error))
         }
         pendingChanges = store.dirtyCount
+        // Remote changes may have added, moved or completed reminders.
+        if lastReport?.changedLocalIndex == true {
+            scheduleReminderUpdate()
+        }
         if syncRequestedWhileRunning {
             syncRequestedWhileRunning = false
             scheduleSync(after: .milliseconds(200))
@@ -177,6 +204,7 @@ final class AppModel {
     /// App came to the foreground: rescan now and keep rescanning while active.
     func becameActive() {
         watcher?.start()
+        scheduleReminderUpdate(after: .zero)
         scheduleSync(after: .zero)
         periodic?.cancel()
         periodic = Task { [weak self] in
@@ -195,5 +223,109 @@ final class AppModel {
         #endif
         debounce?.cancel()
         Task { await syncNow() }
+    }
+}
+
+// MARK: - Reminders
+
+extension AppModel {
+    /// Recomputes the pending reminder notifications shortly (coalescing bursts of edits).
+    func scheduleReminderUpdate(after delay: Duration = .milliseconds(800)) {
+        reminderUpdate?.cancel()
+        reminderUpdate = Task { [weak self] in
+            try? await Task.sleep(for: delay)
+            guard !Task.isCancelled else { return }
+            await self?.updateReminders()
+        }
+    }
+
+    /// Schedules the 64 soonest reminders of open todos (the iOS limit), and only those.
+    func updateReminders() async {
+        guard let todos = try? store.todosWithReminders() else { return }
+        let plan = ReminderPlanner.plan(todos, defaultTime: AppConfig.defaultReminderTime)
+        let byID = Dictionary(todos.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        let items = plan.compactMap { p in byID[p.todoID].map { (p, notificationContent(for: $0)) } }
+        await notifications.update(items, liveTodoIDs: Set(byID.keys))
+        notificationsDenied = await notifications.isDenied
+    }
+
+    private func notificationContent(for todo: Todo) -> ReminderNotifications.Content {
+        var parts: [String] = []
+        if let deadline = todo.deadline {
+            parts.append(String(localized: "Due \(deadline.displayText)"))
+        } else if let start = todo.start {
+            parts.append(start.displayText)
+        }
+        if let p = todo.project, let project = try? store.record(Project.self, id: p), !project.title.isEmpty {
+            parts.append(project.title)
+        }
+        if parts.isEmpty, let line = todo.body.split(separator: "\n").first {
+            parts.append(String(line.prefix(120)))
+        }
+        return .init(title: todo.title.orUntitled(), body: parts.joined(separator: " · "))
+    }
+
+    private func handleNotification(_ action: ReminderNotifications.Action, todoID: String, rule: Int) async {
+        let t = AppConfig.defaultReminderTime
+        switch action {
+        case .open:
+            pendingOpen = .todo(todoID)
+            return
+        case .complete:
+            update(Todo.self, id: todoID) { $0.setStatus(.done) }
+        case .snooze:
+            update(Todo.self, id: todoID) { $0.snooze(until: .now.addingTimeInterval(3600), defaultTime: t) }
+        case .tomorrow:
+            update(Todo.self, id: todoID) { $0.postponeToTomorrow(firedRule: rule, defaultTime: t) }
+        }
+        // The app may be running in the background only for this: write the file and reschedule now.
+        reminderUpdate?.cancel()
+        await updateReminders()
+        await syncNow()
+    }
+}
+
+// MARK: - Completing todos
+
+/// "Completed “…” — Undo" after completing a todo.
+struct CompletionToast: Identifiable, Equatable {
+    let id = UUID()
+    let todoID: String
+    let title: String
+}
+
+extension AppModel {
+    /// Completes or reopens a todo. A completed todo lingers in its list for a moment and can be undone
+    /// from the toast or with ⌘Z.
+    func toggleDone(_ id: String, undoManager: UndoManager? = nil) {
+        guard let todo = try? store.record(Todo.self, id: id) else { return }
+        if todo.status.isOpen {
+            complete(id, title: todo.title, undoManager: undoManager)
+        } else {
+            reopen(id)
+        }
+    }
+
+    func complete(_ id: String, title: String, undoManager: UndoManager? = nil) {
+        update(Todo.self, id: id) { $0.setStatus(.done) }
+        lingering.insert(id)
+        completionToast = CompletionToast(todoID: id, title: title.orUntitled())
+        undoManager?.registerUndo(withTarget: self) { model in
+            MainActor.assumeIsolated { model.reopen(id) }
+        }
+        undoManager?.setActionName(String(localized: "Complete Todo"))
+        let toastID = completionToast?.id
+        Task { [weak self] in
+            try? await Task.sleep(for: AppConfig.completionLinger)
+            self?.lingering.remove(id)
+            try? await Task.sleep(for: AppConfig.toastDuration - AppConfig.completionLinger)
+            if let self, completionToast?.id == toastID { completionToast = nil }
+        }
+    }
+
+    func reopen(_ id: String) {
+        update(Todo.self, id: id) { $0.setStatus(.todo) }
+        lingering.remove(id)
+        if completionToast?.todoID == id { completionToast = nil }
     }
 }

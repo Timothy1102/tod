@@ -176,6 +176,6 @@ struct MoveToFolderMenu: View {
 
     private func flattened(parent: String?, depth: Int) -> [(FolderItem, Int)] {
         guard depth < 20 else { return [] }
-        return folders.filter { $0.parentID == parent }.flatMap { [($0, depth)] + flattened(parent: $0.recordID, depth: depth + 1) }
+        return folders.filter { $0.parentID == parent }.sortedByOrder().flatMap { [($0, depth)] + flattened(parent: $0.recordID, depth: depth + 1) }
     }
 }

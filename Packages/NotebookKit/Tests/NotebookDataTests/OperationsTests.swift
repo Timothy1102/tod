@@ -119,4 +119,62 @@ struct OperationsTests {
         #expect(titles(.someday) == ["someday"])
         #expect(titles(.logbook) == ["done"])
     }
+
+    @Test func subtasksAreTrashedAndRestoredWithTheirTodo() throws {
+        let store = try makeStore()
+        let parent = Todo(title: "Trip", project: "p")
+        try store.save(parent)
+        let a = try #require(try store.addSubtask(to: parent.id, title: "Passport"))
+        let b = try #require(try store.addSubtask(to: parent.id, title: "Tickets"))
+        #expect(a.project == "p")
+        #expect(try store.subtaskIDs(of: parent.id) == [a.id, b.id])
+        #expect(try store.addSubtask(to: parent.id, title: "  ") == nil)
+
+        try store.trashTodo(id: parent.id)
+        #expect(try store.subtaskIDs(of: parent.id).isEmpty)
+        // Restoring a subtask brings back its parent and the siblings trashed with it.
+        try store.restoreTodo(id: b.id)
+        #expect(try store.record(Todo.self, id: parent.id)?.isDeleted == false)
+        #expect(try store.subtaskIDs(of: parent.id) == [a.id, b.id])
+
+        // A subtask deleted on its own earlier stays deleted when the parent comes back.
+        try store.trash(Todo.self, id: a.id, now: .now.addingTimeInterval(-60))
+        try store.trashTodo(id: parent.id)
+        try store.restoreTodo(id: parent.id)
+        #expect(try store.subtaskIDs(of: parent.id) == [b.id])
+    }
+
+    @Test func moveTodosRewritesOneOrder() throws {
+        let store = try makeStore()
+        let keys = FractionalIndex.sequence(4)
+        let todos = keys.enumerated().map { Todo(title: "\($0.offset)", order: $0.element) }
+        for t in todos { try store.save(t) }
+        var changes = 0
+        store.onLocalChange = { changes += 1 }
+        try store.moveTodos(todos.map(\.id), fromOffsets: [3], toOffset: 1)
+        #expect(changes == 1)
+        let order = try self.todos(store).sorted { $0.order < $1.order }.map(\.title)
+        #expect(order == ["0", "3", "1", "2"])
+    }
+
+    @Test func justCompletedTodosLingerInTheirList() throws {
+        let store = try makeStore()
+        let today = LocalDate.today()
+        let t = Todo(title: "x", status: .done, start: PlanDate(today))
+        try store.save(t)
+        let items = try todos(store)
+        #expect(SmartList.today.filter(items, today: today).isEmpty)
+        #expect(SmartList.today.filter(items, today: today, lingering: [t.id]).map(\.recordID) == [t.id])
+        #expect(SmartList.logbook.filter(items, today: today, lingering: [t.id]).isEmpty)
+        #expect(SmartList.logbook.filter(items, today: today).count == 1)
+    }
+
+    @Test func todosWithRemindersSkipsClosedAndDeleted() throws {
+        let store = try makeStore()
+        let open = Todo(title: "a", reminders: [.at(PlanDate(.today()))])
+        let done = Todo(title: "b", status: .done, reminders: [.at(PlanDate(.today()))])
+        let none = Todo(title: "c")
+        for t in [open, done, none] { try store.save(t) }
+        #expect(try store.todosWithReminders().map(\.id) == [open.id])
+    }
 }

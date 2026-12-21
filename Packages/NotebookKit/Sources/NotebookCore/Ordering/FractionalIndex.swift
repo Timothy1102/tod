@@ -55,3 +55,45 @@ public enum FractionalIndex {
         return String(digits[da]) + midpoint(Array(a.dropFirst()), nil)
     }
 }
+
+extension FractionalIndex {
+    /// New keys for a displayed list after some items moved, as `index → key` for the items that need one.
+    ///
+    /// `keys` is the list in its new order and `moved` the positions of the items that were dragged.
+    /// Moved items always get a key between their new neighbours. An unmoved item keeps its key unless it
+    /// is out of order with the item before it (lists sorted by something else first, such as overdue
+    /// todos at the top of Today, or equal keys made on two devices), so usually one file changes.
+    public static func rekey(_ keys: [String], moved: Set<Int>) -> [Int: String] {
+        var out: [Int: String] = [:]
+        var prev: String?
+        for i in keys.indices {
+            let fine = !moved.contains(i) && prev.map { $0 < keys[i] } ?? true
+            if fine {
+                prev = keys[i]
+                continue
+            }
+            // The next unmoved key above `prev`, as the upper bound.
+            let upper = keys.indices.dropFirst(i + 1).first { j in
+                !moved.contains(j) && prev.map { $0 < keys[j] } ?? true
+            }.map { keys[$0] }
+            let key = between(prev, upper)
+            out[i] = key
+            prev = key
+        }
+        return out
+    }
+
+    /// `items` after moving the elements at `offsets` to before `destination` (as `List.onMove` reports it).
+    /// Returns the new order and the new positions of the moved elements.
+    public static func move<T>(_ items: [T], fromOffsets offsets: IndexSet, toOffset destination: Int) -> (items: [T], moved: Set<Int>) {
+        let moving = offsets.map { items[$0] }
+        var rest: [T] = []
+        var insertAt = 0
+        for (i, item) in items.enumerated() where !offsets.contains(i) {
+            if i < destination { insertAt += 1 }
+            rest.append(item)
+        }
+        rest.insert(contentsOf: moving, at: insertAt)
+        return (rest, Set(insertAt..<(insertAt + moving.count)))
+    }
+}

@@ -40,6 +40,8 @@ struct MacShell: View {
             }
         }
         .searchable(text: $shell.searchText, prompt: "Search notes and todos")
+        .overlay(alignment: .bottom) { CompletionToastView() }
+        .modifier(OpensRequestedItems())
         .environment(shell)
         .prompts(prompts)
         .focusedSceneValue(\.shell, shell)

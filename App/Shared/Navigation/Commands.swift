@@ -28,6 +28,7 @@ struct NotebookCommands: Commands {
                 .keyboardShortcut("0")
             Button("Recently Deleted") { go(.trash) }
         }
+        CommandGroup(replacing: .textFormatting) {}
         CommandMenu("Format") {
             let off = editor?.isFocused != true
             Group {
@@ -59,11 +60,46 @@ struct NotebookCommands: Commands {
             }
             .disabled(off)
         }
+        CommandMenu("Todo") {
+            let todoID: String? = if case .todo(let id)? = shell?.detail { id } else { nil }
+            Group {
+                Button("Complete") { if let todoID { model.toggleDone(todoID, undoManager: undoManager) } }
+                    .keyboardShortcut(.return, modifiers: .command)
+                Button("Edit in List") { if let todoID { shell?.expandedTodo = todoID } }
+                    .keyboardShortcut("e", modifiers: [.command, .option])
+                Divider()
+                Button("Start Today") { if let todoID { model.schedule(todoID, .today) } }
+                    .keyboardShortcut("t")
+                Button("Start Tomorrow") { if let todoID { model.schedule(todoID, .tomorrow) } }
+                    .keyboardShortcut("t", modifiers: [.command, .option])
+                Button("Start This Weekend") { if let todoID { model.schedule(todoID, .weekend) } }
+                Button("Start Next Week") { if let todoID { model.schedule(todoID, .nextWeek) } }
+                Button("Someday") { if let todoID { model.schedule(todoID, .someday) } }
+                    .keyboardShortcut("s", modifiers: [.command, .option])
+                Button("Clear Date") { if let todoID { model.schedule(todoID, .clear) } }
+                Divider()
+                Menu("Priority") {
+                    ForEach(Priority.allCases.reversed(), id: \.self) { p in
+                        Button(p.title) { if let todoID { model.update(Todo.self, id: todoID) { $0.priority = p } } }
+                    }
+                }
+            }
+            .disabled(todoID == nil || editor?.isFocused == true)
+        }
         CommandGroup(after: .toolbar) {
             Button("Sync Now") { Task { await model.syncNow() } }
                 .keyboardShortcut("r", modifiers: [.command, .shift])
                 .disabled(!model.hasFolder)
         }
+    }
+
+    /// The key window's undo manager, so ⌘Z can undo a completion made from the menu.
+    private var undoManager: UndoManager? {
+        #if os(macOS)
+        NSApp.keyWindow?.undoManager
+        #else
+        nil
+        #endif
     }
 
     private func go(_ selection: ListSelection) {

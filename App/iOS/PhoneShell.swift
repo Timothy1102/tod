@@ -1,4 +1,6 @@
+import NotebookCore
 import NotebookData
+import SwiftData
 import SwiftUI
 
 /// The iPhone app: Today · Notes · Todos · Search, with a floating + for quick add.
@@ -39,10 +41,34 @@ struct PhoneShell: View {
         .sheet(isPresented: $shell.isQuickAddPresented) {
             QuickAddSheet()
         }
+        // One presenter for both todo sheets: sibling `.sheet`s on one view don't present reliably.
+        .sheet(item: Binding(get: { TodoSheetKind(shell) }, set: { if $0 == nil { shell.todoSheet = nil; shell.scheduling = nil } })) { sheet in
+            switch sheet {
+            case .detail(let id): TodoSheet(todoID: id)
+            case .schedule(let id): ScheduleSheet(todoID: id)
+            }
+        }
+        .overlay(alignment: .bottom) {
+            // Above the tab bar and the floating +.
+            CompletionToastView().padding(.bottom, 170)
+        }
+        .modifier(OpensRequestedItems())
         .environment(shell)
         .prompts(prompts)
         .focusedSceneValue(\.shell, shell)
     }
+}
+
+/// The todo sheet being shown on iPhone, if any.
+enum TodoSheetKind: Identifiable, Hashable {
+    case detail(String)
+    case schedule(String)
+
+    @MainActor init?(_ shell: ShellState) {
+        if let id = shell.scheduling { self = .schedule(id) } else if let id = shell.todoSheet { self = .detail(id) } else { return nil }
+    }
+
+    var id: Self { self }
 }
 
 private struct HomeScreenChrome: ViewModifier {
@@ -116,19 +142,29 @@ struct SearchScreen: View {
 }
 
 /// Half-height sheet with the keyboard up: type, Return, done.
+/// Todo text is parsed as you type (`tomorrow 5pm !high #tag @project`); recognised parts show as chips,
+/// and one-tap chips below set the date, priority, project and a reminder by hand.
 struct QuickAddSheet: View {
     enum Kind: Hashable { case todo, note }
 
     @Environment(AppModel.self) private var model
     @Environment(ShellState.self) private var shell
     @Environment(\.dismiss) private var dismiss
+    @Query(filter: #Predicate<ProjectItem> { $0.deletedAt == nil }) private var projects: [ProjectItem]
     @State private var kind: Kind = .todo
     @State private var text = ""
+    @State private var ignoring: Set<String> = []
+    /// Choices made with the chips; they win over the text.
+    @State private var when: ScheduleChoice?
+    @State private var priority: Priority?
+    @State private var projectID: String??
+    @State private var remind: ReminderRule?
     @FocusState private var focused: Bool
 
     var body: some View {
+        let parse = model.quickAddParser(ignoring: ignoring).parse(text)
         NavigationStack {
-            VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: 14) {
                 Picker("Kind", selection: $kind) {
                     Text("Todo").tag(Kind.todo)
                     Text("Note").tag(Kind.note)
@@ -139,21 +175,97 @@ struct QuickAddSheet: View {
                     .font(.title3)
                     .focused($focused)
                     .submitLabel(.done)
-                    .onSubmit(add)
+                    .onSubmit { add(parse) }
 
+                if kind == .todo {
+                    if !parse.tokens.isEmpty {
+                        QuickAddChips(result: parse) { ignoring.formUnion($0.map { $0.lowercased() }) }
+                    }
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) { manualChips(parse) }
+                    }
+                    .scrollClipDisabled()
+                }
                 Text(hint).font(.footnote).foregroundStyle(.secondary)
                 Spacer(minLength: 0)
             }
             .padding()
+            .animation(.snappy(duration: 0.15), value: parse.tokens.count)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel", role: .cancel) { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Add", action: add).disabled(kind == .todo && text.trimmingCharacters(in: .whitespaces).isEmpty)
+                    Button("Add") { add(parse) }.disabled(kind == .todo && text.trimmingCharacters(in: .whitespaces).isEmpty)
                 }
             }
         }
-        .presentationDetents([.height(230)])
+        .presentationDetents([.height(kind == .todo ? 300 : 230)])
         .onAppear { focused = true }
+        .onChange(of: text) { if text.isEmpty { ignoring = [] } }
+    }
+
+    @ViewBuilder
+    private func manualChips(_ parse: QuickAddResult) -> some View {
+        if parse.start == nil && !parse.someday {
+            Menu {
+                WhenMenuItems { when = $0 }
+            } label: {
+                chip("calendar", whenText(parse), set: when != nil)
+            }
+        }
+        if parse.priority == nil {
+            Menu {
+                Picker("Priority", selection: Binding(get: { priority ?? Priority.none }, set: { priority = $0 })) {
+                    ForEach(Priority.allCases.reversed(), id: \.self) { Text($0.label).tag($0) }
+                }
+            } label: {
+                let p = priority ?? Priority.none
+                chip("exclamationmark", p == .none ? String(localized: "Priority") : p.title, set: p != .none)
+            }
+        }
+        if parse.projectID == nil {
+            Menu {
+                Picker("Project", selection: Binding(get: { projectID ?? contextProject }, set: { projectID = .some($0) })) {
+                    Text("None").tag(String?.none)
+                    ForEach(projects.sortedByOrder()) { Text($0.title.orUntitled(String(localized: "Untitled Project"))).tag(Optional($0.recordID)) }
+                }
+            } label: {
+                let id = projectID ?? contextProject
+                let title = projects.first { $0.recordID == id }?.title.orUntitled(String(localized: "Untitled Project"))
+                chip("folder", title ?? String(localized: "Project"), set: title != nil)
+            }
+        }
+        Menu {
+            Button("In 1 Hour") { remind = .at(PlanDate(instant: .now.addingTimeInterval(3600))) }
+            Button("This Evening") { remind = .at(PlanDate(.today(), time: LocalTime(hour: 18, minute: 0))) }
+            Button("Tomorrow Morning") { remind = .at(PlanDate(LocalDate.today().adding(days: 1), time: AppConfig.defaultReminderTime)) }
+            if remind != nil {
+                Divider()
+                Button("No Reminder", role: .destructive) { remind = nil }
+            }
+        } label: {
+            chip("bell", remind?.label ?? String(localized: "Remind"), set: remind != nil)
+        }
+    }
+
+    private func chip(_ symbol: String, _ text: String, set: Bool) -> some View {
+        Label(text, systemImage: symbol)
+            .font(.callout)
+            .lineLimit(1)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .foregroundStyle(set ? Color.accentColor : Color.secondary)
+            .background(set ? Color.accentColor.opacity(0.14) : Color.secondary.opacity(0.12), in: Capsule())
+    }
+
+    private func whenText(_: QuickAddResult) -> String {
+        switch when {
+        case .day(let d)?: return PlanDate(d).displayText
+        case .someday?: return String(localized: "Someday")
+        case .clear?: return String(localized: "When")
+        case nil: break
+        }
+        if context == .smart(.today) { return String(localized: "Today") }
+        return String(localized: "When")
     }
 
     private var context: ListSelection {
@@ -162,25 +274,31 @@ struct QuickAddSheet: View {
         return .smart(.inbox)
     }
 
+    private var contextProject: String? {
+        if case .project(let id) = context { id } else { nil }
+    }
+
     private var hint: String {
         switch kind {
         case .todo:
-            switch context {
-            case .smart(.today): String(localized: "Adds to Today.")
-            case .project: String(localized: "Adds to this project.")
-            case .smart(.someday): String(localized: "Adds to Someday.")
-            case .tag(let t): String(localized: "Adds with #\(t).")
-            default: String(localized: "Adds to the Inbox.")
-            }
+            String(localized: "Try “tomorrow 5pm”, “due fri”, !high, #tag, @project.")
         case .note:
             String(localized: "Opens the new note so you can keep writing.")
         }
     }
 
-    private func add() {
+    private func add(_ parse: QuickAddResult) {
         switch kind {
         case .todo:
-            guard model.createTodo(title: text, in: context) != nil else { return }
+            guard let id = model.createTodo(title: text, in: context, parse: parse) else { return }
+            if when != nil || priority != nil || projectID != nil || remind != nil {
+                if let when { model.schedule(id, when) }
+                model.update(Todo.self, id: id) { t in
+                    if let priority { t.priority = priority }
+                    if let projectID { t.project = projectID }
+                    if let remind, !t.reminders.contains(remind) { t.reminders.append(remind) }
+                }
+            }
             dismiss()
         case .note:
             let title = text.trimmingCharacters(in: .whitespacesAndNewlines)

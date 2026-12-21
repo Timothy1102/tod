@@ -146,17 +146,21 @@ struct TagsField: View {
 }
 
 /// An optional date: "Add" when empty, a date picker with a remove button when set.
-/// Editing the day keeps any time of day the value already had.
+/// Editing the day keeps any time of day the value already had. With `allowsTime`, a time of day
+/// can be added (and removed) too.
 struct PlanDateField: View {
     let label: LocalizedStringKey
     let systemImage: String
     let value: PlanDate?
+    var allowsTime = false
     let onChange: (PlanDate?) -> Void
 
     var body: some View {
         HStack {
             Label(label, systemImage: systemImage)
-            Spacer()
+                .lineLimit(1)
+                .fixedSize()
+            Spacer(minLength: 4)
             if let value {
                 DatePicker(
                     label,
@@ -168,26 +172,58 @@ struct PlanDateField: View {
                 )
                 .labelsHidden()
                 if let time = value.time {
-                    Text(time.description).foregroundStyle(.secondary).monospacedDigit()
+                    if allowsTime {
+                        DatePicker(
+                            "Time",
+                            selection: Binding(
+                                get: { PlanDate(value.day, time: time).instant() },
+                                set: { onChange(PlanDate(instant: $0).withDay(value.day)) }
+                            ),
+                            displayedComponents: .hourAndMinute
+                        )
+                        .labelsHidden()
+                    } else {
+                        Text(time.description).foregroundStyle(.secondary).monospacedDigit()
+                    }
+                } else if allowsTime {
+                    Button {
+                        onChange(PlanDate(value.day, time: LocalTime(hour: 9, minute: 0)))
+                    } label: {
+                        Image(systemName: "clock.badge.plus")
+                    }
+                    .buttonStyle(.borderless)
+                    .accessibilityLabel(Text("Add a time"))
                 }
-                Button {
-                    onChange(nil)
+                Menu {
+                    if allowsTime && value.time != nil {
+                        Button("Remove Time", systemImage: "clock.badge.xmark") { onChange(PlanDate(value.day)) }
+                    }
+                    Button("Remove Date", systemImage: "xmark.circle", role: .destructive) { onChange(nil) }
                 } label: {
                     Image(systemName: "xmark.circle.fill")
+                } primaryAction: {
+                    onChange(nil)
                 }
+                .menuIndicator(.hidden)
                 .buttonStyle(.borderless)
+                .fixedSize()
                 .foregroundStyle(.secondary)
                 .accessibilityLabel(Text("Remove date"))
             } else {
                 Menu("Add") {
                     Button("Today") { onChange(PlanDate(.today())) }
                     Button("Tomorrow") { onChange(PlanDate(LocalDate.today().adding(days: 1))) }
-                    Button("Next Week") { onChange(PlanDate(LocalDate.today().adding(days: 7))) }
+                    if case .day(let d) = ScheduleChoice.weekend { Button("This Weekend") { onChange(PlanDate(d)) } }
+                    if case .day(let d) = ScheduleChoice.nextWeek { Button("Next Week") { onChange(PlanDate(d)) } }
                 }
                 .fixedSize()
             }
         }
     }
+}
+
+extension PlanDate {
+    func withDay(_ day: LocalDate) -> PlanDate { PlanDate(day, time: time) }
 }
 
 /// Lays children out in rows, wrapping like text.

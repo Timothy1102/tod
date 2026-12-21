@@ -91,13 +91,66 @@ extension IndexStore {
         try trash(Project.self, id: id, now: now)
     }
 
-    /// Restores a todo, and its project if it is in the trash.
+    /// Restores a todo, its parent if it is a subtask of a trashed todo, and its project if that is in the trash.
+    /// Restoring a todo also restores the subtasks that were trashed with it.
     public func restoreTodo(id: String, now: Date = .now) throws {
         guard let todo = try record(Todo.self, id: id) else { return }
+        if let parent = todo.parent, let p = try record(Todo.self, id: parent), p.isDeleted {
+            try restoreTodo(id: parent, now: now)
+            return
+        }
         if let p = todo.project, let project = try record(Project.self, id: p), project.isDeleted {
             try restore(Project.self, id: p, now: now)
         }
+        let trashedAt = todo.deleted
         try restore(Todo.self, id: id, now: now)
+        for child in try subtaskIDs(of: id, includingDeleted: true) {
+            if let c = try record(Todo.self, id: child), let d = c.deleted, let trashedAt, abs(d.timeIntervalSince(trashedAt)) < 2 {
+                try restore(Todo.self, id: child, now: now)
+            }
+        }
+    }
+
+    // MARK: Todos and subtasks
+
+    /// A todo's subtasks, in manual order.
+    public func subtaskIDs(of id: String, includingDeleted: Bool = false) throws -> [String] {
+        let d = FetchDescriptor<TodoItem>(predicate: #Predicate { $0.parentID == id })
+        return try context.fetch(d).filter { includingDeleted || $0.deletedAt == nil }.sortedByOrder().map(\.recordID)
+    }
+
+    /// Moves a todo and its subtasks to the trash.
+    public func trashTodo(id: String, now: Date = .now) throws {
+        for child in try subtaskIDs(of: id) { try trash(Todo.self, id: child, now: now) }
+        try trash(Todo.self, id: id, now: now)
+    }
+
+    /// Adds a subtask at the end of the todo's checklist.
+    @discardableResult
+    public func addSubtask(to parent: String, title: String, now: Date = .now) throws -> Todo? {
+        let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !title.isEmpty, let p = try record(Todo.self, id: parent) else { return nil }
+        let last = try subtaskIDs(of: parent).last.flatMap { try record(Todo.self, id: $0)?.order }
+        var sub = Todo(title: title, parent: parent, order: last.map(FractionalIndex.after) ?? FractionalIndex.first, now: now)
+        sub.project = p.project
+        try save(sub, now: now)
+        return sub
+    }
+
+    /// Rearranges a displayed list of todos (`List.onMove`), rewriting as few `order` keys as possible.
+    public func moveTodos(_ displayed: [String], fromOffsets offsets: IndexSet, toOffset destination: Int, now: Date = .now) throws {
+        let (ids, moved) = FractionalIndex.move(displayed, fromOffsets: offsets, toOffset: destination)
+        var keys: [String] = []
+        for id in ids { keys.append(try record(Todo.self, id: id)?.order ?? FractionalIndex.first) }
+        for (i, key) in FractionalIndex.rekey(keys, moved: moved) {
+            try update(Todo.self, id: ids[i], now: now) { $0.order = key }
+        }
+    }
+
+    /// Open, live todos that have reminders (the input for the notification scheduler).
+    public func todosWithReminders() throws -> [Todo] {
+        let d = FetchDescriptor<TodoItem>(predicate: #Predicate { $0.hasReminders && $0.isOpen && $0.deletedAt == nil })
+        return try context.fetch(d).compactMap { try record(Todo.self, id: $0.recordID) }
     }
 
     // MARK: Ordering

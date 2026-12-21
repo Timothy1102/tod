@@ -15,15 +15,27 @@ struct ListLink<Label: View>: View {
 }
 
 /// A row that opens a note or todo: selects it into the detail column on Mac, pushes it on iPhone.
+/// On iPhone a todo opens in a sheet rather than being pushed.
 struct ItemLink<Label: View>: View {
     let item: DetailItem
     @ViewBuilder let label: () -> Label
+    @Environment(ShellState.self) private var shell
 
     var body: some View {
         #if os(macOS)
         label().tag(item)
         #else
-        NavigationLink(value: Route.item(item), label: label)
+        switch item {
+        case .note:
+            NavigationLink(value: Route.item(item), label: label)
+        case .todo:
+            label()
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+                .onTapGesture { shell.open(item) }
+                .accessibilityAddTraits(.isButton)
+                .accessibilityAction { shell.open(item) }
+        }
         #endif
     }
 }

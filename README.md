@@ -11,7 +11,8 @@ See [PLAN.md](PLAN.md) for the full product and technical plan.
 | 1 — File formats and sync engine | Done: formats, three-way merge, sync engine, SwiftData index, 50 tests. Debug UI for sync checks. |
 | 2 — App shell and basic CRUD | Built: Mac three-column shell + menu commands, iPhone tab shell with quick add, CRUD for notes (plain text), todos, folders, projects, tags; Recently Deleted; search; sync status indicator. Needs a run on real devices. |
 | 3 — Editor v1 | Built: block model ↔ Markdown (tolerant parser, minimal-escape writer, round-trip + property tests); TextKit 2 editor with inline marks, headings, lists (nesting, numbering), checklists, quote, code, divider, links; Markdown shortcuts as you type; Mac Format menu/toolbar, iPhone keyboard bar; autosave. Tested on the iPhone 13 simulator (autocorrect, auto-caps, Telex, fast typing) and with Mac editor tests. Needs a long-note feel check on real devices. |
-| 4+ | Not started. |
+| 4 — Todos and reminders | Built: quick-add parser (`Call the bank tomorrow 5pm !high #finance @Errands due fri`) with removable chips; times on start/deadline; subtasks; drag-to-reorder (one file rewritten per move); Upcoming grouped by day; complete with a short linger + Undo toast (and ⌘Z on the Mac); swipe Complete / When / Delete; Mac inline editing (double-click or Return), Todo menu (⌘↩ complete, ⌘T today, ⌥⌘T tomorrow); iPhone detail and "When" sheets; local notifications (64 soonest, Complete / Snooze 1 Hour / Tomorrow actions). Tested on the iPhone 13 simulator, including a reminder firing and Snooze from the notification. Mac UI not yet tried by hand. |
+| 5+ | Not started. |
 
 ## Layout
 
@@ -26,6 +27,7 @@ Packages/NotebookKit/
   NotebookSync              folder access (coordinated, iCloud-aware), sync engine, bookmarks, watcher
   NotebookData              SwiftData index, the engine's local store, multi-record edits, smart lists
   NotebookEditor            the note editor: Markdown ↔ TextKit 2 text, input rules, toolbars, autosave
+  NotebookServices          local notifications for reminders
 scripts/install-iphone.sh   weekly iPhone refresh
 ```
 

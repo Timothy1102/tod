@@ -11,8 +11,10 @@ struct TodoListContent: View {
 
     @Environment(AppModel.self) private var model
     @Environment(ShellState.self) private var shell
-    @Query(filter: #Predicate<TodoItem> { $0.deletedAt == nil && $0.parentID == nil }, sort: \TodoItem.order)
+    @Query(filter: #Predicate<TodoItem> { $0.deletedAt == nil && $0.parentID == nil })
     private var todos: [TodoItem]
+    @Query(filter: #Predicate<TodoItem> { $0.deletedAt == nil && $0.parentID != nil })
+    private var subtasks: [TodoItem]
     @Query(filter: #Predicate<ProjectItem> { $0.deletedAt == nil }) private var projects: [ProjectItem]
     @Query(filter: #Predicate<NoteItem> { $0.deletedAt == nil && $0.pinned }, sort: \NoteItem.updated, order: .reverse)
     private var pinnedNotes: [NoteItem]
@@ -21,6 +23,7 @@ struct TodoListContent: View {
     var body: some View {
         let today = LocalDate.today()
         let (open, completed) = rows(today: today)
+        let progress = SubtaskProgress(subtasks)
         ItemList {
             if case .project(let id) = selection {
                 ProjectHeader(projectID: id)
@@ -30,17 +33,22 @@ struct TodoListContent: View {
                     NewTodoField(context: selection)
                 }
             }
-            Section {
-                ForEach(open) { todo in
-                    TodoLinkRow(todo: todo, projectTitle: projectTitle(todo), today: today)
+            if selection == .smart(.upcoming) {
+                ForEach(upcomingGroups(open, today: today), id: \.day) { group in
+                    Section(group.day.startOfDay().formatted(.dateTime.weekday(.wide).day().month(.wide))) {
+                        ForEach(group.todos) { row($0, today: today, progress: progress) }
+                    }
+                }
+            } else {
+                Section {
+                    ForEach(open) { row($0, today: today, progress: progress) }
+                        .onMove(perform: isReorderable ? { move(open, $0, $1) } : nil)
                 }
             }
             if !completed.isEmpty {
                 Section {
                     if showCompleted {
-                        ForEach(completed) { todo in
-                            TodoLinkRow(todo: todo, projectTitle: nil, today: today)
-                        }
+                        ForEach(completed) { row($0, today: today, progress: progress, showsProject: false) }
                     }
                 } header: {
                     Button {
@@ -60,6 +68,19 @@ struct TodoListContent: View {
                 }
             }
         }
+        #if os(macOS)
+        // Return expands the selected todo for editing in place; Escape (in the editor) closes it.
+        .onKeyPress(.return) {
+            guard case .todo(let id) = shell.detail, shell.expandedTodo != id else { return .ignored }
+            withAnimation(.snappy(duration: 0.2)) { shell.expandedTodo = id }
+            return .handled
+        }
+        .onChange(of: shell.detail) { _, new in
+            if let expanded = shell.expandedTodo, new != .todo(expanded) {
+                withAnimation(.snappy(duration: 0.2)) { shell.expandedTodo = nil }
+            }
+        }
+        #endif
         .overlay {
             if open.isEmpty && completed.isEmpty && !(showsPinnedNotes && !pinnedNotes.isEmpty) && !isProject {
                 emptyState.allowsHitTesting(false)
@@ -73,17 +94,56 @@ struct TodoListContent: View {
         .animation(.snappy(duration: 0.25), value: open.map(\.recordID))
     }
 
+    @ViewBuilder
+    private func row(_ todo: TodoItem, today: LocalDate, progress: SubtaskProgress, showsProject: Bool = true) -> some View {
+        #if os(macOS)
+        if shell.expandedTodo == todo.recordID {
+            TodoInlineEditor(todoID: todo.recordID)
+                .tag(DetailItem.todo(todo.recordID))
+        } else {
+            TodoLinkRow(todo: todo, projectTitle: showsProject ? projectTitle(todo) : nil, today: today, subtasks: progress[todo.recordID])
+        }
+        #else
+        TodoLinkRow(todo: todo, projectTitle: showsProject ? projectTitle(todo) : nil, today: today, subtasks: progress[todo.recordID])
+        #endif
+    }
+
     /// Open todos in the list's order, and (for projects) the completed ones separately.
     private func rows(today: LocalDate) -> ([TodoItem], [TodoItem]) {
+        let lingering = model.lingering
         switch selection {
         case .smart(let list):
-            return (list.filter(todos, today: today), [])
+            return (list.filter(todos, today: today, lingering: lingering), [])
         case .project(let id):
             let mine = todos.filter { $0.projectID == id }
-            return (mine.filter(\.isOpen), mine.filter { !$0.isOpen }.sorted { ($0.completedAt ?? .distantPast) > ($1.completedAt ?? .distantPast) })
+            let open = mine.filter { $0.isOpen || lingering.contains($0.recordID) }.sortedByOrder()
+            let done = mine.filter { !$0.isOpen && !lingering.contains($0.recordID) }
+                .sorted { ($0.completedAt ?? .distantPast) > ($1.completedAt ?? .distantPast) }
+            return (open, done)
         default:
             return ([], [])
         }
+    }
+
+    private func upcomingGroups(_ todos: [TodoItem], today: LocalDate) -> [(day: LocalDate, todos: [TodoItem])] {
+        var groups: [(day: LocalDate, todos: [TodoItem])] = []
+        for t in todos {
+            let day = t.nextDate(after: today).day
+            if groups.last?.day == day { groups[groups.count - 1].todos.append(t) } else { groups.append((day, [t])) }
+        }
+        return groups
+    }
+
+    private var isReorderable: Bool {
+        switch selection {
+        case .smart(let list): list.isReorderable
+        case .project: true
+        default: false
+        }
+    }
+
+    private func move(_ shown: [TodoItem], _ offsets: IndexSet, _ destination: Int) {
+        model.perform { try model.store.moveTodos(shown.map(\.recordID), fromOffsets: offsets, toOffset: destination) }
     }
 
     private var isProject: Bool {
@@ -114,28 +174,63 @@ struct TodoListContent: View {
     }
 }
 
-/// The "New todo" field. Return adds the todo and keeps the field focused for the next one.
+/// Done/total subtasks per parent todo.
+struct SubtaskProgress {
+    private var counts: [String: (done: Int, total: Int)] = [:]
+
+    init(_ subtasks: [TodoItem]) {
+        for s in subtasks {
+            guard let p = s.parentID else { continue }
+            var c = counts[p] ?? (0, 0)
+            c.total += 1
+            if !s.isOpen { c.done += 1 }
+            counts[p] = c
+        }
+    }
+
+    subscript(_ id: String) -> (done: Int, total: Int)? { counts[id] }
+}
+
+/// The "New todo" field. Understands quick-add text (`tomorrow 5pm !high #tag @project`) and shows
+/// what it recognised as chips; tapping a chip's × keeps those words in the title instead.
+/// Return adds the todo and keeps the field focused for the next one.
 struct NewTodoField: View {
     let context: ListSelection
     @Environment(AppModel.self) private var model
     @Environment(ShellState.self) private var shell
     @State private var title = ""
+    @State private var ignoring: Set<String> = []
     @FocusState private var focused: Bool
 
     var body: some View {
-        HStack {
-            Image(systemName: "plus.circle.fill").foregroundStyle(.tint).imageScale(.large)
-            TextField("New todo", text: $title)
-                .focused($focused)
-                .onSubmit {
-                    // Keep the keyboard up for the next todo; Return on an empty field lets it go.
-                    if model.createTodo(title: title, in: context) != nil {
-                        title = ""
-                        focused = true
+        let parse = model.quickAddParser(ignoring: ignoring).parse(title)
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Image(systemName: "plus.circle.fill").foregroundStyle(.tint).imageScale(.large)
+                TextField("New todo", text: $title)
+                    .focused($focused)
+                    .onSubmit {
+                        // Keep the keyboard up for the next todo; Return on an empty field lets it go.
+                        if model.createTodo(title: title, in: context, parse: parse) != nil {
+                            title = ""
+                            ignoring = []
+                            focused = true
+                        } else {
+                            focused = false
+                        }
                     }
+                    .submitLabel(.done)
+            }
+            if !parse.tokens.isEmpty {
+                QuickAddChips(result: parse) { texts in
+                    ignoring.formUnion(texts.map { $0.lowercased() })
                 }
-                .submitLabel(.done)
+                .padding(.leading, 30)
+                .transition(.opacity)
+            }
         }
+        .animation(.snappy(duration: 0.15), value: parse.tokens.isEmpty)
+        .onChange(of: title) { if title.isEmpty { ignoring = [] } }
         .onChange(of: shell.focusNewTodo) { focused = true }
         // Opening a todo pushes a screen without making this list disappear, and the field
         // would take focus back (keyboard up) on return. Let go of focus on any navigation.
@@ -150,74 +245,128 @@ struct TodoLinkRow: View {
     let todo: TodoItem
     let projectTitle: String?
     let today: LocalDate
+    var subtasks: (done: Int, total: Int)?
     @Environment(AppModel.self) private var model
     @Environment(ShellState.self) private var shell
-    @Query(filter: #Predicate<ProjectItem> { $0.deletedAt == nil }, sort: \ProjectItem.order) private var projects: [ProjectItem]
+    @Environment(\.undoManager) private var undoManager
 
     var body: some View {
         ItemLink(item: .todo(todo.recordID)) {
-            TodoRow(todo: todo, projectTitle: projectTitle, today: today)
+            TodoRow(todo: todo, projectTitle: projectTitle, today: today, subtasks: subtasks)
         }
-        .draggable(DragPayload.todo(todo.recordID))
+        #if os(macOS)
+        // Dragging reorders within the list and can drop on a project or smart list in the sidebar.
+        .itemProvider { NSItemProvider(object: DragPayload.todo(todo.recordID) as NSString) }
+        .simultaneousGesture(TapGesture(count: 2).onEnded {
+            withAnimation(.snappy(duration: 0.2)) { shell.expandedTodo = todo.recordID }
+        })
+        #endif
         .swipeActions(edge: .leading) {
             Button(todo.isOpen ? "Complete" : "Reopen", systemImage: todo.isOpen ? "checkmark" : "arrow.uturn.backward") {
-                model.setTodoDone(todo.recordID, todo.isOpen)
+                model.toggleDone(todo.recordID, undoManager: undoManager)
             }
             .tint(.green)
         }
         .swipeActions(edge: .trailing) {
             Button("Delete", systemImage: "trash", role: .destructive, action: delete)
-            Button("Today", systemImage: "star") {
-                model.update(Todo.self, id: todo.recordID) { $0.start = PlanDate(.today()); $0.someday = false }
-            }
-            .tint(.yellow)
+            Button("When", systemImage: "calendar") { shell.scheduling = todo.recordID }
+                .tint(.orange)
         }
-        .contextMenu {
-            Button(todo.isOpen ? "Complete" : "Reopen", systemImage: todo.isOpen ? "checkmark.circle" : "circle") {
-                model.setTodoDone(todo.recordID, todo.isOpen)
-            }
-            Button("Start Today", systemImage: "star") {
-                model.update(Todo.self, id: todo.recordID) { $0.start = PlanDate(.today()); $0.someday = false }
-            }
-            Menu("Move to Project", systemImage: "folder") {
-                Button("No Project") { model.update(Todo.self, id: todo.recordID) { $0.project = nil } }
-                ForEach(projects) { p in
-                    Button(p.title.orUntitled(String(localized: "Untitled Project"))) {
-                        model.update(Todo.self, id: todo.recordID) { $0.project = p.recordID }
-                    }
-                }
-            }
-            Divider()
-            Button("Delete", systemImage: "trash", role: .destructive, action: delete)
-        }
+        .contextMenu { TodoMenuItems(todoID: todo.recordID, onDelete: delete) }
     }
 
     private func delete() {
         if shell.detail == .todo(todo.recordID) { shell.detail = nil }
-        model.perform { try model.store.trash(Todo.self, id: todo.recordID) }
+        if shell.expandedTodo == todo.recordID { shell.expandedTodo = nil }
+        model.trashTodo(todo.recordID)
     }
 }
 
-/// One todo: checkbox, title, and a line of details (project, dates, priority, tags).
+/// The todo actions shared by the context menu and the Mac "Todo" menu.
+struct TodoMenuItems: View {
+    let todoID: String
+    var onDelete: (() -> Void)?
+    @Environment(AppModel.self) private var model
+    @Environment(\.undoManager) private var undoManager
+    @Query(filter: #Predicate<ProjectItem> { $0.deletedAt == nil }) private var projects: [ProjectItem]
+    @Query private var items: [TodoItem]
+
+    init(todoID: String, onDelete: (() -> Void)? = nil) {
+        self.todoID = todoID
+        self.onDelete = onDelete
+        _items = Query(filter: #Predicate<TodoItem> { $0.recordID == todoID })
+    }
+
+    var body: some View {
+        let isOpen = items.first?.isOpen ?? true
+        Button(isOpen ? "Complete" : "Reopen", systemImage: isOpen ? "checkmark.circle" : "circle") {
+            model.toggleDone(todoID, undoManager: undoManager)
+        }
+        Menu("When", systemImage: "calendar") {
+            WhenMenuItems { model.schedule(todoID, $0) }
+        }
+        Menu("Priority", systemImage: "exclamationmark") {
+            ForEach(Priority.allCases.reversed(), id: \.self) { p in
+                Toggle(isOn: Binding(get: { items.first?.priority == p }, set: { _ in model.update(Todo.self, id: todoID) { $0.priority = p } })) {
+                    Text(p.label)
+                }
+            }
+        }
+        Menu("Move to Project", systemImage: "folder") {
+            Button("No Project") { model.update(Todo.self, id: todoID) { $0.project = nil } }
+            ForEach(projects.sortedByOrder()) { p in
+                Button(p.title.orUntitled(String(localized: "Untitled Project"))) {
+                    model.update(Todo.self, id: todoID) { $0.project = p.recordID }
+                }
+            }
+        }
+        if let onDelete {
+            Divider()
+            Button("Delete", systemImage: "trash", role: .destructive, action: onDelete)
+        }
+    }
+}
+
+/// Today · Tomorrow · This Weekend · Next Week · Someday · Clear.
+struct WhenMenuItems: View {
+    let choose: (ScheduleChoice) -> Void
+
+    var body: some View {
+        Button("Today", systemImage: "star") { choose(.today) }
+        Button("Tomorrow", systemImage: "sunrise") { choose(.tomorrow) }
+        Button("This Weekend", systemImage: "sofa") { choose(.weekend) }
+        Button("Next Week", systemImage: "calendar.badge.clock") { choose(.nextWeek) }
+        Button("Someday", systemImage: "archivebox") { choose(.someday) }
+        Divider()
+        Button("Clear Date", systemImage: "xmark.circle") { choose(.clear) }
+    }
+}
+
+/// One todo: checkbox, title, and a line of details (project, dates, priority, subtasks, tags).
 struct TodoRow: View {
     let todo: TodoItem
     var projectTitle: String?
     var today = LocalDate.today()
+    var subtasks: (done: Int, total: Int)?
     @Environment(AppModel.self) private var model
+    @Environment(\.undoManager) private var undoManager
 
     var body: some View {
+        // A todo completed a moment ago shows as done while it lingers.
+        let done = !todo.isOpen
         HStack(alignment: .firstTextBaseline, spacing: 10) {
             Button {
-                model.setTodoDone(todo.recordID, todo.isOpen)
+                model.toggleDone(todo.recordID, undoManager: undoManager)
             } label: {
-                Image(systemName: todo.isOpen ? "circle" : "checkmark.circle.fill")
+                Image(systemName: checkSymbol)
                     .font(.title3)
-                    .foregroundStyle(todo.isOpen ? (todo.priority == .none ? Color.secondary : todo.priority.color) : Color.accentColor)
+                    .foregroundStyle(done ? Color.accentColor : (todo.priority == .none ? Color.secondary : todo.priority.color))
                     .contentTransition(.symbolEffect(.replace))
+                    .symbolEffect(.bounce, value: done)
             }
             .buttonStyle(.borderless)
-            .accessibilityLabel(todo.isOpen ? Text("Mark as done") : Text("Mark as not done"))
-            .sensoryFeedback(.success, trigger: todo.isOpen) { old, new in old && !new }
+            .accessibilityLabel(done ? Text("Mark as not done") : Text("Mark as done"))
+            .sensoryFeedback(.success, trigger: done) { old, new in !old && new }
 
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 4) {
@@ -225,22 +374,38 @@ struct TodoRow: View {
                         Text(todo.priority.marks).foregroundStyle(todo.priority.color).fontWeight(.bold)
                     }
                     Text(todo.title.orUntitled())
-                        .strikethrough(!todo.isOpen)
-                        .foregroundStyle(todo.isOpen ? .primary : .secondary)
+                        .strikethrough(done)
+                        .foregroundStyle(done ? .secondary : .primary)
                 }
                 if !details.isEmpty {
                     HStack(spacing: 10) { ForEach(details.indices, id: \.self) { details[$0] } }
+                        .labelStyle(CompactLabelStyle())
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                 }
             }
             Spacer(minLength: 0)
+            if todo.hasReminders && todo.isOpen {
+                Image(systemName: "bell.fill").font(.caption2).foregroundStyle(.tertiary)
+                    .accessibilityLabel(Text("Has reminders"))
+            }
             if !todo.notes.isEmpty {
                 Image(systemName: "note.text").font(.caption).foregroundStyle(.tertiary)
+                    .accessibilityLabel(Text("Has notes"))
             }
         }
-        .animation(.snappy(duration: 0.25), value: todo.isOpen)
+        .opacity(done && model.lingering.contains(todo.recordID) ? 0.6 : 1)
+        .animation(.snappy(duration: 0.25), value: done)
+    }
+
+    private var checkSymbol: String {
+        switch todo.status {
+        case .todo: "circle"
+        case .inProgress: "circle.lefthalf.filled"
+        case .done: "checkmark.circle.fill"
+        case .cancelled: "xmark.circle.fill"
+        }
     }
 
     private var details: [AnyView] {
@@ -248,7 +413,7 @@ struct TodoRow: View {
         if let projectTitle {
             out.append(AnyView(Label(projectTitle.orUntitled(String(localized: "Untitled Project")), systemImage: "folder")))
         }
-        if let start = todo.startDate, start.day > today {
+        if let start = todo.startDate, start.day > today || start.time != nil {
             out.append(AnyView(Label(start.displayText, systemImage: "calendar")))
         }
         if let deadline = todo.deadlineDate {
@@ -259,6 +424,9 @@ struct TodoRow: View {
         }
         if todo.someday && todo.isOpen {
             out.append(AnyView(Label("Someday", systemImage: "archivebox")))
+        }
+        if let subtasks, subtasks.total > 0 {
+            out.append(AnyView(Label("\(subtasks.done)/\(subtasks.total)", systemImage: "checklist")))
         }
         if !todo.tags.isEmpty {
             out.append(AnyView(Text(todo.tags.map { "#\($0)" }.joined(separator: " "))))
@@ -294,6 +462,16 @@ struct ProjectHeader: View {
                 }
             }
             .id(projectID)
+        }
+    }
+}
+
+/// Icon and title close together (a List otherwise aligns label icons in a wide column).
+struct CompactLabelStyle: LabelStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(spacing: 3) {
+            configuration.icon
+            configuration.title
         }
     }
 }

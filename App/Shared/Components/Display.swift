@@ -45,6 +45,15 @@ extension Priority {
         }
     }
 
+    var title: String {
+        switch self {
+        case .none: String(localized: "No Priority")
+        case .low: String(localized: "Low Priority")
+        case .medium: String(localized: "Medium Priority")
+        case .high: String(localized: "High Priority")
+        }
+    }
+
     var marks: String {
         switch self {
         case .none: ""
