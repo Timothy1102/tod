@@ -19,6 +19,7 @@ struct NoteEditorView: View {
     @State private var editor = EditorController()
     @State private var showingTags = false
     @State private var showingHistory = false
+    @State private var exporting: NoteExport.Format?
     /// Bumped after a restore: the title field and editor ignore stored text that matches their own
     /// recent saves, so they are rebuilt from the store instead.
     @State private var generation = 0
@@ -107,6 +108,8 @@ struct NoteEditorView: View {
                     }
                     Button("Version History…", systemImage: "clock.arrow.circlepath") { showingHistory = true }
                     Divider()
+                    NoteExportMenu(noteID: noteID, title: note.title, editor: editor, exporting: $exporting)
+                    Divider()
                     Button("Delete Note", systemImage: "trash", role: .destructive) {
                         model.perform { try model.store.trash(Note.self, id: noteID) }
                         #if os(macOS)
@@ -121,6 +124,7 @@ struct NoteEditorView: View {
         .sheet(isPresented: $showingHistory) {
             VersionHistoryView(path: RecordPath(.note, noteID)) { generation += 1 }
         }
+        .noteExporter(noteID: noteID, title: note.title, editor: editor, format: $exporting, model: model)
         .onAppear {
             if note.title.isEmpty && note.body.isEmpty { titleFocused = true }
         }

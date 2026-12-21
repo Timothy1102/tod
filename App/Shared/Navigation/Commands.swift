@@ -18,6 +18,13 @@ struct NotebookCommands: Commands {
                 .keyboardShortcut("n", modifiers: [.command, .shift])
                 .disabled(shell == nil || !model.hasFolder)
         }
+        CommandGroup(replacing: .importExport) {
+            Button("Import Markdown Files…") { model.requestImport() }
+                .keyboardShortcut("i", modifiers: [.command, .shift])
+                .disabled(!model.hasFolder)
+            Button("Export a Tidy Copy…") { model.requestTidyExport() }
+                .disabled(!model.hasFolder)
+        }
         CommandMenu("Go") {
             // In a note, the note's own Find (Edit ▸ Find) gets ⌘F first; everywhere else it searches everything.
             Button("Search Notes and Todos") { shell?.focusSearch += 1 }

@@ -106,6 +106,21 @@ Write the result next to each box (time it took, anything odd).
   still found by search (labelled "Archived").
 - [ ] On the Mac, ⌥⌘F puts the cursor in the search field; ⌘F inside a note still finds in the note.
 
+## 13. Backup, export, import
+
+- [ ] **Mac backup.** Settings ▸ Backup ▸ Choose Backup Folder… opens in Google Drive's My Drive
+  (when Google Drive for desktop is installed). Pick it. Expected: `My Drive/Notebook Dev` appears
+  with the same `notes/`, `todos/`, … and the status says "Backed up …". Edit a note: about 10 s
+  later the copy has the change (and drive.google.com shows it shortly after).
+- [ ] Quit Notebook, delete a file inside the copy, start Notebook. Expected: the file comes back
+  within the hour or at once with Back Up Now.
+- [ ] **Share As PDF** on a long note (iPhone and Mac): several pages, checkboxes shown as ☐ / ☑.
+- [ ] **Export a Tidy Copy…** into a folder: titles as file names, folders as in the sidebar,
+  projects with their todos. Open a note file in another Markdown app.
+- [ ] **Import Markdown Files…** with a folder of your old notes (or an Obsidian vault). Expected:
+  one new folder with the same subfolders; titles from the first heading or the file name; tags
+  from front matter. On the other device the notes arrive like any new note.
+
 ---
 
 ## Switching to your real notebook
@@ -118,7 +133,8 @@ Do this once every box above is ticked (or its problem understood).
    in Settings, and set the quick-capture hotkey.
 3. **iPhone:** `./scripts/install-iphone.sh` — installs the Release app ("Notebook") next to
    "Notebook Dev". Pick the same `Notebook` folder.
-4. Move your notes and todos in by hand (or wait for Markdown import, Phase 7). Anything you drop
-   into the folder's `notes/` as `.md` becomes a note.
-5. Keep the Dev apps for trying new builds; they can never open the real folder.
-6. Keep your old notes app for a couple of weeks as a fallback (PLAN.md 13).
+4. Bring your old notes in with **Import Markdown Files…** (export them as Markdown from your old
+   app first). Anything you drop into the folder's `notes/` as `.md` also becomes a note.
+5. On the Mac, turn on **Settings ▸ Backup** with a folder in Google Drive.
+6. Keep the Dev apps for trying new builds; they can never open the real folder.
+7. Keep your old notes app for a couple of weeks as a fallback (PLAN.md 13).

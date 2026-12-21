@@ -1,5 +1,8 @@
 import SwiftUI
 import UniformTypeIdentifiers
+#if os(macOS)
+import AppKit
+#endif
 
 struct RootView: View {
     @Environment(AppModel.self) private var model
@@ -18,6 +21,41 @@ struct RootView: View {
             }
         }
         .fileImporter(isPresented: $model.isPickingFolder, allowedContentTypes: [.folder], onCompletion: model.handlePickedFolder)
+        // A second file importer on the same view would not present, so this one sits in the background.
+        .background {
+            Color.clear.fileImporter(
+                isPresented: Binding(get: { model.filePicker != nil }, set: { if !$0 { model.filePicker = nil } }),
+                allowedContentTypes: model.filePickerPurpose == .importSource ? [.folder, .plainText, .markdownText] : [.folder],
+                allowsMultipleSelection: model.filePickerPurpose == .importSource
+            ) { result in
+                // The picker is already marked closed here, so its purpose comes from `filePickerPurpose`.
+                model.handleFilePicker(model.filePickerPurpose, result)
+            }
+        }
+
+        .overlay(alignment: .top) {
+            if let busy = model.busyMessage {
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.small)
+                    Text(busy).font(.callout)
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 8)
+                .glassEffect()
+                .padding(.top, 8)
+                .transition(.opacity)
+            }
+        }
+        .alert(model.notice?.title ?? "", isPresented: Binding(get: { model.notice != nil }, set: { if !$0 { model.notice = nil } }), presenting: model.notice) { notice in
+            #if os(macOS)
+            if let url = notice.reveal {
+                Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([url]) }
+            }
+            #endif
+            Button("OK", role: .cancel) {}
+        } message: { notice in
+            Text(notice.message)
+        }
         .alert("Folder not changed", isPresented: Binding(get: { model.hasFolder && model.folderError != nil }, set: { if !$0 { model.folderError = nil } })) {
             Button("OK") { model.folderError = nil }
         } message: {

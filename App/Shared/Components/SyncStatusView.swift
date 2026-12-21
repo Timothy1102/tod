@@ -41,6 +41,18 @@ struct SyncStatusView: View {
             }
             #endif
             Button("Change Folder…", systemImage: "folder.badge.gearshape") { model.isPickingFolder = true }
+            Section {
+                Button("Import Markdown Files…", systemImage: "square.and.arrow.down.on.square") { model.requestImport() }
+                    .disabled(!model.hasFolder)
+                Button("Export a Tidy Copy…", systemImage: "square.and.arrow.up.on.square") { model.requestTidyExport() }
+                    .disabled(!model.hasFolder)
+                #if os(macOS)
+                if model.backup.isOn {
+                    Button("Back Up Now", systemImage: "externaldrive.badge.icloud") { Task { await model.backUpNow() } }
+                        .disabled(model.backup.isRunning)
+                }
+                #endif
+            }
             Divider()
             Button("Rebuild Index from Folder…", systemImage: "arrow.clockwise") { confirmingRebuild = true }
                 .disabled(!model.hasFolder)

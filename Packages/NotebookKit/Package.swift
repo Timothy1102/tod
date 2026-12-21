@@ -23,12 +23,13 @@ let package = Package(
         .target(name: "NotebookData", dependencies: ["NotebookCore", "NotebookSync"]),
         // The TextKit 2 rich text editor (UIKit on iOS, AppKit on the Mac).
         .target(name: "NotebookEditor", dependencies: ["NotebookCore"]),
-        // System services: local notifications for reminders (later Spotlight, backup mirror, AI).
+        // System services: reminder notifications, backup mirror, export/import files, PDF (later Spotlight, AI).
         .target(name: "NotebookServices", dependencies: ["NotebookCore"]),
 
         .testTarget(name: "NotebookCoreTests", dependencies: ["NotebookCore"]),
         .testTarget(name: "NotebookSyncTests", dependencies: ["NotebookSync", "NotebookCore"]),
         .testTarget(name: "NotebookEditorTests", dependencies: ["NotebookEditor", "NotebookCore"]),
         .testTarget(name: "NotebookDataTests", dependencies: ["NotebookData", "NotebookSync", "NotebookCore"]),
+        .testTarget(name: "NotebookServicesTests", dependencies: ["NotebookServices", "NotebookCore"]),
     ]
 )

@@ -11,11 +11,13 @@ enum AppConfig {
     #if DEBUG
     static let indexName = "Index-Debug"
     static let bookmarkKey = "syncFolderBookmark.debug"
+    static let backupBookmarkKey = "backupFolderBookmark.debug"
     /// Debug builds refuse folders whose name does not end with this.
     static let requiredFolderSuffix: String? = "Dev"
     #else
     static let indexName = "Index"
     static let bookmarkKey = "syncFolderBookmark"
+    static let backupBookmarkKey = "backupFolderBookmark"
     static let requiredFolderSuffix: String? = nil
     #endif
 
@@ -29,6 +31,10 @@ enum AppConfig {
     static let completionLinger: Duration = .milliseconds(1400)
     /// How long "Completed … Undo" stays up.
     static let toastDuration: Duration = .seconds(5)
+    /// Wait after a sync pass that changed files before updating the backup copy (coalesces bursts).
+    static let backupDelay: Duration = .seconds(10)
+    /// Even without changes seen, the backup copy is compared with the folder this often.
+    static let backupInterval: TimeInterval = 3600
 }
 
 enum SyncStatus: Equatable {
@@ -70,6 +76,16 @@ final class AppModel {
     /// The user chose to keep records that vanished from the folder: automatic passes stop until
     /// they sync by hand.
     private(set) var syncPaused = false
+    /// The backup copy in Google Drive or another folder (Mac).
+    var backup = BackupState()
+    /// Something finished that the user should hear about (an export, an import).
+    var notice: Notice?
+    /// A file operation in progress ("Exporting…").
+    var busyMessage: String?
+    /// The iPhone file picker is open to export or import.
+    var filePicker: FilePickerPurpose?
+    /// What the picker was last opened for; unlike `filePicker`, still set when its result arrives.
+    var filePickerPurpose = FilePickerPurpose.importSource
 
     let notifications = ReminderNotifications()
 
@@ -85,6 +101,9 @@ final class AppModel {
     @ObservationIgnored private var periodic: Task<Void, Never>?
     @ObservationIgnored private var syncRequestedWhileRunning = false
     @ObservationIgnored private var reminderUpdate: Task<Void, Never>?
+    @ObservationIgnored let backupBookmark = FolderBookmark(defaultsKey: AppConfig.backupBookmarkKey)
+    @ObservationIgnored var backupAccess: FolderBookmark.Access?
+    @ObservationIgnored var backupTask: Task<Void, Never>?
 
     init() {
         do {
@@ -107,6 +126,7 @@ final class AppModel {
             await self?.handleNotification(action, todoID: todoID, rule: rule)
         }
         openSavedFolder()
+        openBackupFolder()
         scheduleReminderUpdate(after: .zero)
         refreshConflicts()
     }
@@ -224,6 +244,9 @@ final class AppModel {
         // Remote changes may have added, moved or completed reminders.
         if lastReport?.changedLocalIndex == true {
             scheduleReminderUpdate()
+        }
+        if let r = lastReport, r.changedLocalIndex || !r.written.isEmpty || backupIsDue {
+            scheduleBackup()
         }
         if syncRequestedWhileRunning {
             syncRequestedWhileRunning = false
