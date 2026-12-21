@@ -5,14 +5,26 @@ struct NotebookApp: App {
     #if os(macOS)
     @NSApplicationDelegateAdaptor(MacAppDelegate.self) private var appDelegate
     #endif
-    @State private var model = AppModel()
+    @State private var model: AppModel
     @Environment(\.scenePhase) private var scenePhase
 
+    init() {
+        let model = AppModel()
+        _model = State(initialValue: model)
+        #if os(macOS)
+        // Hotkey, quick-capture panel, Dock icon: set up before any window exists.
+        MacIntegration.shared.start(model: model)
+        #endif
+    }
+
     var body: some Scene {
-        WindowGroup {
+        WindowGroup(id: "main") {
             RootView()
                 .environment(model)
                 .modelContainer(model.store.container)
+                #if os(macOS)
+                .modifier(CapturesOpenWindow())
+                #endif
         }
         .onChange(of: scenePhase) { _, phase in
             switch phase {
@@ -24,6 +36,28 @@ struct NotebookApp: App {
         .commands { NotebookCommands(model: model) }
         #if os(macOS)
         .defaultSize(width: 1100, height: 700)
+        // With the Dock icon hidden, Notebook starts in the menu bar only (once a folder is chosen).
+        .defaultLaunchBehavior(model.hasFolder && !MacIntegration.shared.showsDockIcon ? .suppressed : .automatic)
+        #endif
+
+        #if os(macOS)
+        MenuBarExtra {
+            MenuBarContent()
+                .environment(model)
+                .modelContainer(model.store.container)
+        } label: {
+            #if DEBUG
+            Image(systemName: "checklist.unchecked")
+            #else
+            Image(systemName: "checklist")
+            #endif
+        }
+        .menuBarExtraStyle(.window)
+
+        Settings {
+            MacSettingsView()
+                .environment(model)
+        }
         #endif
     }
 }
