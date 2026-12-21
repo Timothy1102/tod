@@ -45,6 +45,8 @@ targets:
         product: NotebookSync
       - package: NotebookKit
         product: NotebookData
+      - package: NotebookKit
+        product: NotebookEditor
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: $(BUNDLE_ID_PREFIX).notebook

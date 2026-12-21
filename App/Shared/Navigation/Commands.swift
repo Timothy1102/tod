@@ -1,10 +1,13 @@
+import NotebookCore
 import NotebookData
+import NotebookEditor
 import SwiftUI
 
 /// Menu bar commands: New Note/Todo, Go to a list, Sync Now.
 struct NotebookCommands: Commands {
     let model: AppModel
     @FocusedValue(\.shell) private var shell
+    @FocusedValue(\.editor) private var editor
 
     var body: some Commands {
         CommandGroup(replacing: .newItem) {
@@ -24,6 +27,37 @@ struct NotebookCommands: Commands {
             Button("All Notes") { go(.allNotes) }
                 .keyboardShortcut("0")
             Button("Recently Deleted") { go(.trash) }
+        }
+        CommandMenu("Format") {
+            let off = editor?.isFocused != true
+            Group {
+                Button("Title") { editor?.setBlock(.heading(1)) }.keyboardShortcut("1", modifiers: [.command, .option])
+                Button("Heading") { editor?.setBlock(.heading(2)) }.keyboardShortcut("2", modifiers: [.command, .option])
+                Button("Subheading") { editor?.setBlock(.heading(3)) }.keyboardShortcut("3", modifiers: [.command, .option])
+                Button("Body") { editor?.setBlock(.paragraph) }.keyboardShortcut("0", modifiers: [.command, .option])
+                Divider()
+                Button("Bulleted List") { editor?.setBlock(.bullet) }.keyboardShortcut("7", modifiers: [.command, .shift])
+                Button("Numbered List") { editor?.setBlock(.numbered) }.keyboardShortcut("9", modifiers: [.command, .shift])
+                Button("Checklist") { editor?.setBlock(.checklist(checked: false)) }.keyboardShortcut("l", modifiers: [.command, .shift])
+                Button("Quote") { editor?.setBlock(.quote) }
+                Button("Code Block") { editor?.setBlock(.code(language: "")) }
+                Button("Divider") { editor?.insertDivider() }
+                Divider()
+                Button("Indent") { editor?.indent() }.keyboardShortcut("]")
+                Button("Outdent") { editor?.outdent() }.keyboardShortcut("[")
+            }
+            .disabled(off)
+            Divider()
+            Group {
+                Button("Bold") { editor?.toggle(.bold) }.keyboardShortcut("b")
+                Button("Italic") { editor?.toggle(.italic) }.keyboardShortcut("i")
+                Button("Underline") { editor?.toggle(.underline) }.keyboardShortcut("u")
+                Button("Strikethrough") { editor?.toggle(.strikethrough) }.keyboardShortcut("x", modifiers: [.command, .shift])
+                Button("Highlight") { editor?.toggle(.highlight) }.keyboardShortcut("h", modifiers: [.command, .shift])
+                Button("Code") { editor?.toggle(.code) }.keyboardShortcut("e")
+                Button("Link…") { editor?.editLink() }.keyboardShortcut("k")
+            }
+            .disabled(off)
         }
         CommandGroup(after: .toolbar) {
             Button("Sync Now") { Task { await model.syncNow() } }

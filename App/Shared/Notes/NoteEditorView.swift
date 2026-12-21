@@ -1,9 +1,10 @@
 import NotebookCore
 import NotebookData
+import NotebookEditor
 import SwiftData
 import SwiftUI
 
-/// Plain-text note editing. The rich editor replaces the body field in Phase 3.
+/// A note: title field, metadata line and the rich text editor (Markdown on disk).
 ///
 /// Title and body are saved after a short pause in typing; only the field you edited is
 /// written, so a change to the same note's tags or folder from another device is kept.
@@ -15,7 +16,7 @@ struct NoteEditorView: View {
     @Query private var items: [NoteItem]
     @Query(filter: #Predicate<FolderItem> { $0.deletedAt == nil }) private var folders: [FolderItem]
     @FocusState private var titleFocused: Bool
-    @FocusState private var bodyFocused: Bool
+    @State private var editor = EditorController()
     @State private var showingTags = false
 
     init(noteID: String) {
@@ -47,7 +48,7 @@ struct NoteEditorView: View {
             DraftText(value: note.title, prompt: "Title", focus: $titleFocused) { new in
                 model.update(Note.self, id: noteID) { $0.title = new }
             }
-            .onSubmit { bodyFocused = true }
+            .onSubmit { editor.focus() }
             .font(.title.bold())
             .textFieldStyle(.plain)
             .padding(.horizontal, 20)
@@ -58,15 +59,29 @@ struct NoteEditorView: View {
                 .padding(.top, 6)
                 .padding(.bottom, 4)
 
-            DraftText(value: note.body, prompt: "Start writing…", style: .editor, focus: $bodyFocused) { new in
+            NotebookTextEditor(markdown: note.body, controller: editor) { new in
                 model.update(Note.self, id: noteID) { $0.body = new }
             }
-            .font(.body)
-            .scrollContentBackground(.hidden)
-            .padding(.horizontal, 15)
+            .overlay(alignment: .topLeading) {
+                if editor.isEmpty {
+                    Text("Start writing…")
+                        .foregroundStyle(.tertiary)
+                        .padding(.leading, 20)
+                        .padding(.top, 8)
+                        .allowsHitTesting(false)
+                }
+            }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .focusedSceneValue(\.editor, editor)
         .toolbar {
+            #if os(macOS)
+            ToolbarItemGroup {
+                FormatMenu(editor: editor)
+                Button("Checklist", systemImage: "checklist") { editor.setBlock(.checklist(checked: false)) }
+                    .help("Checklist (⇧⌘L)")
+            }
+            #endif
             ToolbarItemGroup {
                 Button(note.pinned ? "Unpin" : "Pin", systemImage: note.pinned ? "pin.fill" : "pin") {
                     model.update(Note.self, id: noteID) { $0.pinned.toggle() }
@@ -140,5 +155,48 @@ struct TagsEditorSheet: View {
         }
         .frame(minWidth: 320, minHeight: 200)
         .presentationDetents([.medium])
+    }
+}
+
+/// Text styles and formatting, as a toolbar menu (Mac). The same commands are in the Format
+/// menu with their keyboard shortcuts; on iPhone they are in the bar above the keyboard.
+struct FormatMenu: View {
+    let editor: EditorController
+
+    var body: some View {
+        Menu("Format", systemImage: "textformat") {
+            Section {
+                styleButton("Title", .heading(1))
+                styleButton("Heading", .heading(2))
+                styleButton("Subheading", .heading(3))
+                styleButton("Body", .paragraph)
+            }
+            Section {
+                styleButton("Bulleted List", .bullet)
+                styleButton("Numbered List", .numbered)
+                styleButton("Checklist", .checklist(checked: false))
+                styleButton("Quote", .quote)
+                styleButton("Code Block", .code(language: ""))
+                Button("Divider") { editor.insertDivider() }
+            }
+            Section {
+                markButton("Bold", .bold)
+                markButton("Italic", .italic)
+                markButton("Underline", .underline)
+                markButton("Strikethrough", .strikethrough)
+                markButton("Highlight", .highlight)
+                markButton("Code", .code)
+                Button("Link…") { editor.editLink() }
+            }
+        }
+        .help("Format")
+    }
+
+    private func styleButton(_ title: LocalizedStringKey, _ kind: Block.Kind) -> some View {
+        Toggle(title, isOn: Binding(get: { editor.isActive(kind) }, set: { _ in editor.setBlock(kind) }))
+    }
+
+    private func markButton(_ title: LocalizedStringKey, _ mark: InlineMarks) -> some View {
+        Toggle(title, isOn: Binding(get: { editor.marks.contains(mark) }, set: { _ in editor.toggle(mark) }))
     }
 }

@@ -8,6 +8,7 @@ let package = Package(
         .library(name: "NotebookCore", targets: ["NotebookCore"]),
         .library(name: "NotebookSync", targets: ["NotebookSync"]),
         .library(name: "NotebookData", targets: ["NotebookData"]),
+        .library(name: "NotebookEditor", targets: ["NotebookEditor"]),
     ],
     dependencies: [
         .package(url: "https://github.com/jpsim/Yams.git", from: "6.0.0"),
@@ -19,9 +20,12 @@ let package = Package(
         .target(name: "NotebookSync", dependencies: ["NotebookCore"]),
         // SwiftData index (a rebuildable cache of the folder) + outbox.
         .target(name: "NotebookData", dependencies: ["NotebookCore", "NotebookSync"]),
+        // The TextKit 2 rich text editor (UIKit on iOS, AppKit on the Mac).
+        .target(name: "NotebookEditor", dependencies: ["NotebookCore"]),
 
         .testTarget(name: "NotebookCoreTests", dependencies: ["NotebookCore"]),
         .testTarget(name: "NotebookSyncTests", dependencies: ["NotebookSync", "NotebookCore"]),
+        .testTarget(name: "NotebookEditorTests", dependencies: ["NotebookEditor", "NotebookCore"]),
         .testTarget(name: "NotebookDataTests", dependencies: ["NotebookData", "NotebookSync", "NotebookCore"]),
     ]
 )

@@ -1,5 +1,6 @@
 import NotebookCore
 import NotebookData
+import NotebookEditor
 import SwiftUI
 
 /// What the sidebar (Mac) or a home screen (iPhone) points at.
@@ -77,6 +78,8 @@ final class ShellState {
 extension FocusedValues {
     @Entry var shell: ShellState?
     @Entry var appModel: AppModel?
+    /// The note editor in the focused window, for the Format menu.
+    @Entry var editor: EditorController?
 }
 
 // MARK: - Creating records in context

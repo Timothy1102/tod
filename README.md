@@ -10,7 +10,8 @@ See [PLAN.md](PLAN.md) for the full product and technical plan.
 | 0 — Setup and spikes | Project, packages, install script done. **Device spikes still to run** (see below). |
 | 1 — File formats and sync engine | Done: formats, three-way merge, sync engine, SwiftData index, 50 tests. Debug UI for sync checks. |
 | 2 — App shell and basic CRUD | Built: Mac three-column shell + menu commands, iPhone tab shell with quick add, CRUD for notes (plain text), todos, folders, projects, tags; Recently Deleted; search; sync status indicator. Needs a run on real devices. |
-| 3+ | Not started. |
+| 3 — Editor v1 | Built: block model ↔ Markdown (tolerant parser, minimal-escape writer, round-trip + property tests); TextKit 2 editor with inline marks, headings, lists (nesting, numbering), checklists, quote, code, divider, links; Markdown shortcuts as you type; Mac Format menu/toolbar, iPhone keyboard bar; autosave. Tested on the iPhone 13 simulator (autocorrect, auto-caps, Telex, fast typing) and with Mac editor tests. Needs a long-note feel check on real devices. |
+| 4+ | Not started. |
 
 ## Layout
 
@@ -24,6 +25,7 @@ Packages/NotebookKit/
   NotebookCore              values, YAML/JSON front matter, record types, merge, fractional index
   NotebookSync              folder access (coordinated, iCloud-aware), sync engine, bookmarks, watcher
   NotebookData              SwiftData index, the engine's local store, multi-record edits, smart lists
+  NotebookEditor            the note editor: Markdown ↔ TextKit 2 text, input rules, toolbars, autosave
 scripts/install-iphone.sh   weekly iPhone refresh
 ```
 

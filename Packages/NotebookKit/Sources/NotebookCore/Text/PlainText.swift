@@ -1,36 +1,35 @@
 import Foundation
 
 /// Plain-text projections of Markdown bodies, for search, list previews and (later) AI.
-///
-/// Deliberately simple and line-based; the full block parser arrives with the editor (Phase 3).
 public enum PlainText {
+    /// The text a reader sees: one line per block (code blocks keep their lines), without
+    /// Markdown markers, escapes, anchors, images or HTML.
     public static func from(markdown: String) -> String {
-        var lines: [String] = []
-        var inFence = false
-        for raw in markdown.split(separator: "\n", omittingEmptySubsequences: false) {
-            var line = String(raw)
-            let trimmed = line.trimmingCharacters(in: .whitespaces)
-            if trimmed.hasPrefix("```") || trimmed.hasPrefix("~~~") {
-                inFence.toggle()
-                continue
+        BlockDocument(markdown: markdown).blocks.compactMap { block -> String? in
+            switch block.kind {
+            case .divider:
+                return nil
+            case .code:
+                return block.content.plainText
+            default:
+                let text = block.content.runs.map { $0.marks.contains(.raw) ? readable(raw: $0.text) : $0.text }.joined()
+                    .trimmingCharacters(in: .whitespaces)
+                return text.isEmpty ? nil : text
             }
-            if inFence { lines.append(line); continue }
-            if trimmed == "---" || trimmed == "***" || trimmed == "___" { continue }
-            line = trimmed
-            line = line.replacing(/^#{1,6}\s+/, with: "")
-            line = line.replacing(/^>\s?/, with: "")
-            line = line.replacing(/^([-*+]|\d+[.)])\s+(\[[ xX]\]\s+)?/, with: "")
-            line = line.replacing(/\s\^[A-Za-z0-9-]+$/, with: "")
-            line = line.replacing(/!\[[^\]]*\]\([^)]*\)/, with: "")
-            line = line.replacing(/\[([^\]]*)\]\([^)]*\)/) { String($0.output.1) }
-            line = line.replacing(/\[\[([^\]|]*)(\|[^\]]*)?\]\]/) { String($0.output.1) }
-            line = line.replacing(/<\/?u>/, with: "")
-            for mark in ["**", "__", "==", "~~", "`"] {
-                line = line.replacingOccurrences(of: mark, with: "")
-            }
-            lines.append(line)
         }
-        return lines.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+        .joined(separator: "\n")
+        .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// Text kept as written (images, wiki links, autolinks, HTML) as a reader sees it.
+    static func readable(raw: String) -> String {
+        var s = raw
+        s = s.replacing(/!\[[^\]]*\]\([^)]*\)/, with: "")
+        s = s.replacing(/\[\[([^\]|]*)(?:\|([^\]]*))?\]\]/) { m in String(m.output.2 ?? m.output.1) }
+        s = s.replacing(/<!--[\s\S]*?-->/, with: "")
+        s = s.replacing(/<([A-Za-z][A-Za-z0-9+.-]*:[^<>\s]*)>/) { String($0.output.1) }
+        s = s.replacing(/<\/?[A-Za-z][^<>]*>/, with: "")
+        return s
     }
 
     /// A short single-line snippet, skipping a first line equal to the title.

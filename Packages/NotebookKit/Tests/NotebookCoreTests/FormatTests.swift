@@ -230,7 +230,10 @@ struct FractionalIndexTests {
 struct PlainTextTests {
     @Test func stripsMarkdown() {
         let md = "# Title\n\nSome **bold** and [a link](https://x.y) and ==hi==.\n\n- [ ] task ^t-1\n> quote\n```\ncode **kept**\n```\n"
-        #expect(PlainText.from(markdown: md) == "Title\n\nSome bold and a link and hi.\n\ntask\nquote\ncode **kept**")
+        #expect(PlainText.from(markdown: md) == "Title\nSome bold and a link and hi.\ntask\nquote\ncode **kept**")
         #expect(PlainText.preview(markdown: md, title: "Title").hasPrefix("Some bold and a link"))
+        // Escapes, single-asterisk emphasis and raw Markdown read as a reader sees them.
+        let other = "\\[] buy *milk* 5 \\* 3\n\n![img](a.png) see [[Page|the page]] and <https://x.y> <!-- note -->\n"
+        #expect(PlainText.from(markdown: other) == "[] buy milk 5 * 3\nsee the page and https://x.y")
     }
 }
