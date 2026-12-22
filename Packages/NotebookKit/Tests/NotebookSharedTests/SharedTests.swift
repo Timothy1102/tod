@@ -86,6 +86,13 @@ struct WidgetSnapshotTests {
         #expect(snapshot.today(on: "2026-12-23", hiding: ["a", "due"]).map(\.id) == ["dueToday", "later", "b", "upper", "lower"])
     }
 
+    @Test func upcomingIsSoonestFirstAndLeavesOutToday() {
+        var s = snapshot
+        s.todos.append(.init(id: "soon", title: "Due tomorrow", start: "2026-12-25", deadline: "2026-12-22", order: "a9"))
+        #expect(s.upcoming(after: "2026-12-21").map(\.id) == ["soon", "later"])
+        #expect(s.upcoming(after: "2026-12-21", hiding: ["soon"]).map(\.id) == ["later"])
+    }
+
     @Test func savesOnlyWhenContentChanges() throws {
         let url = FileManager.default.temporaryDirectory.appending(path: "snap-\(UUID().uuidString).json")
         defer { try? FileManager.default.removeItem(at: url) }

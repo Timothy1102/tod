@@ -38,6 +38,11 @@ public struct WidgetSnapshot: Codable, Hashable, Sendable {
             (start.map { $0 <= day } ?? false) || (deadline.map { $0 <= day } ?? false)
         }
 
+        /// The earlier of the start and deadline days.
+        public var firstDay: String? {
+            [start, deadline].compactMap { $0 }.min()
+        }
+
         public func isOverdue(_ day: String) -> Bool {
             deadline.map { $0 < day } ?? false
         }
@@ -79,6 +84,14 @@ public struct WidgetSnapshot: Codable, Hashable, Sendable {
         todos.filter { $0.isToday(day) && !hiding.contains($0.id) }.sorted { a, b in
             let ao = a.isOverdue(day), bo = b.isOverdue(day)
             if ao != bo { return ao }
+            return a.order != b.order ? Array(a.order.utf8).lexicographicallyPrecedes(b.order.utf8) : a.id < b.id
+        }
+    }
+
+    /// Dated todos not yet in Today on `day`, soonest first, then in manual order.
+    public func upcoming(after day: String, hiding: Set<String> = []) -> [Todo] {
+        todos.filter { !$0.isToday(day) && $0.firstDay != nil && !hiding.contains($0.id) }.sorted { a, b in
+            if a.firstDay != b.firstDay { return a.firstDay! < b.firstDay! }
             return a.order != b.order ? Array(a.order.utf8).lexicographicallyPrecedes(b.order.utf8) : a.id < b.id
         }
     }

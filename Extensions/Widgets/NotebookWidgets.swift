@@ -23,8 +23,9 @@ struct TodayWidget: Widget {
                 .containerBackground(for: .widget) { WidgetCanvas() }
         }
         .configurationDisplayName("Today")
-        .description("Today’s todos. Tap a circle to complete one.")
-        .supportedFamilies([.systemSmall, .systemMedium, .systemLarge, .accessoryRectangular, .accessoryInline])
+        .description("Today’s todos. Tap a circle to complete one. The biggest size also shows upcoming ones.")
+        .supportedFamilies([.systemSmall, .systemMedium, .systemLarge, .systemExtraLargePortrait,
+                            .accessoryRectangular, .accessoryInline])
     }
 }
 
@@ -89,6 +90,8 @@ struct TodayWidgetView: View {
             }
             if entry.snapshot?.hasFolder == false {
                 Text("Open Tod and choose your folder.").font(.caption).foregroundStyle(.secondary)
+            } else if family == .systemExtraLargePortrait, !(entry.today.isEmpty && entry.upcoming.isEmpty) {
+                fullPage
             } else if entry.today.isEmpty {
                 Spacer(minLength: 0)
                 Text("Nothing for today.").font(.callout).foregroundStyle(.secondary)
@@ -104,6 +107,37 @@ struct TodayWidgetView: View {
                 }
             }
             Spacer(minLength: 0)
+        }
+    }
+
+    /// The full-page size: today's todos, then upcoming ones, as many rows as fit.
+    private var fullPage: some View {
+        let most = min(entry.today.count + entry.upcoming.count, 24)
+        return ViewThatFits(in: .vertical) {
+            ForEach(Array((1...max(most, 1)).reversed()), id: \.self) { rows(limit: $0) }
+        }
+    }
+
+    private func rows(limit: Int) -> some View {
+        let today = entry.today.prefix(limit)
+        let upcoming = entry.upcoming.prefix(limit - today.count)
+        let more = entry.today.count + entry.upcoming.count - today.count - upcoming.count
+        return VStack(alignment: .leading, spacing: 7) {
+            if entry.today.isEmpty {
+                Text("Nothing for today.").font(.callout).foregroundStyle(.secondary)
+            }
+            ForEach(today) { todo in
+                TodoRow(todo: todo, day: entry.day, compact: false)
+            }
+            if !upcoming.isEmpty {
+                Text("Upcoming").font(.headline).foregroundStyle(.secondary).padding(.top, 6)
+                ForEach(upcoming) { todo in
+                    TodoRow(todo: todo, day: entry.day, compact: false)
+                }
+            }
+            if more > 0 {
+                Text("+\(more) more").font(.caption2).foregroundStyle(.secondary)
+            }
         }
     }
 }
@@ -155,9 +189,19 @@ struct TodoRow: View {
     private var detail: String? {
         var parts: [String] = []
         if todo.isOverdue(day) { parts.append(String(localized: "Overdue")) }
+        if !todo.isToday(day), let date = todo.firstDay.flatMap(Self.date) {
+            parts.append(date.formatted(.dateTime.weekday(.abbreviated).day().month(.abbreviated)))
+        }
         if let time = todo.time { parts.append(time) }
         if let project = todo.project { parts.append(project) }
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+
+    /// `YYYY-MM-DD` in the current calendar.
+    private static func date(_ day: String) -> Date? {
+        let p = day.split(separator: "-").compactMap { Int($0) }
+        guard p.count == 3 else { return nil }
+        return Calendar.current.date(from: DateComponents(year: p[0], month: p[1], day: p[2]))
     }
 }
 
