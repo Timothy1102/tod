@@ -32,12 +32,11 @@ final class MenuBarController: NSObject, NSWindowDelegate {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         super.init()
         guard let button = statusItem.button else { return }
-        #if DEBUG
-        let symbol = "checklist.unchecked"
-        #else
-        let symbol = "checklist"
-        #endif
-        button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: String(localized: "Tod"))
+        // The app icon in its own colours, not a template. Its artwork has a margin, so 22 points draws about 18.
+        let image = NSApp.applicationIconImage.copy() as! NSImage
+        image.size = NSSize(width: 22, height: 22)
+        image.accessibilityDescription = String(localized: "Tod")
+        button.image = image
         button.target = self
         button.action = #selector(iconClicked)
         // Opens on the press, like the system's own menu bar items.
