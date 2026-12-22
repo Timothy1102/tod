@@ -32,8 +32,8 @@ public struct TodoViewOptions: Codable, Hashable, Sendable {
     public var priorities: Set<Priority>
     public var tags: [String]
     public var span: CalendarSpan
-    /// Calendar: the tray with todos that have no date.
-    public var showsUndated: Bool
+    /// Calendar: the tray with todos that have no date. Nil shows it where there is room for it.
+    public var showsUndated: Bool?
 
     public init(layout: Layout = .list) {
         self.layout = layout
@@ -42,7 +42,6 @@ public struct TodoViewOptions: Codable, Hashable, Sendable {
         priorities = []
         tags = []
         span = .month
-        showsUndated = true
     }
 
     // MARK: Quick filters
@@ -97,7 +96,7 @@ public struct TodoViewOptions: Codable, Hashable, Sendable {
         priorities = Set(((try? c.decodeIfPresent([String].self, forKey: .priorities)) ?? []).compactMap(Priority.init(rawValue:)))
         tags = (try? c.decodeIfPresent([String].self, forKey: .tags)) ?? []
         span = value(.span, CalendarSpan.self) ?? span
-        showsUndated = bool(.showsUndated) ?? showsUndated
+        showsUndated = bool(.showsUndated)
     }
 
     public func encode(to encoder: any Encoder) throws {
@@ -112,7 +111,7 @@ public struct TodoViewOptions: Codable, Hashable, Sendable {
         try c.encode(priorities.sorted().map(\.rawValue), forKey: .priorities)
         try c.encode(tags, forKey: .tags)
         try c.encode(span.rawValue, forKey: .span)
-        try c.encode(showsUndated, forKey: .showsUndated)
+        try c.encodeIfPresent(showsUndated, forKey: .showsUndated)
     }
 }
 
@@ -130,6 +129,8 @@ public enum TodoGroupKey: Hashable, Sendable {
     case project(String?)
     case range(DateRange)
     case day(LocalDate)
+    /// The Logbook: completed in this month.
+    case month(CalendarMonth)
 
     /// What putting a todo into this group changes about it. Dates are set in the calendar instead.
     public func apply(to todo: inout Todo) {
@@ -137,7 +138,7 @@ public enum TodoGroupKey: Hashable, Sendable {
         case .status(let s): if todo.status != s { todo.setStatus(s) }
         case .priority(let p): todo.priority = p
         case .project(let id): todo.project = id
-        case .all, .range, .day: break
+        case .all, .range, .day, .month: break
         }
     }
 

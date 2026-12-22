@@ -256,18 +256,22 @@ public struct FolderMirror: Sendable {
 #if os(macOS)
 /// Finds the Google Drive for desktop folder on this Mac, to start the folder picker there.
 public enum GoogleDriveLocation {
-    /// `~/Library/CloudStorage/GoogleDrive-<account>/My Drive` (the first account found), or nil.
-    public static func myDrive(home: URL = FileManager.default.homeDirectoryForCurrentUser) -> URL? {
+    /// `~/Library/CloudStorage/GoogleDrive-<account>` (the first account found), or nil. Only looks at the local
+    /// folder that lists the accounts, not into the drive.
+    public static func account(home: URL = FileManager.default.homeDirectoryForCurrentUser) -> URL? {
         let storage = home.appending(path: "Library/CloudStorage", directoryHint: .isDirectory)
         let names = (try? FileManager.default.contentsOfDirectory(atPath: storage.path(percentEncoded: false))) ?? []
-        for name in names.sorted() where name.hasPrefix("GoogleDrive-") {
-            let account = storage.appending(path: name, directoryHint: .isDirectory)
-            // The folder is called "My Drive" in English and localized in other languages.
-            let children = (try? FileManager.default.contentsOfDirectory(atPath: account.path(percentEncoded: false))) ?? []
-            if children.contains("My Drive") { return account.appending(path: "My Drive", directoryHint: .isDirectory) }
-            return account
-        }
-        return nil
+        return names.sorted().first { $0.hasPrefix("GoogleDrive-") }.map { storage.appending(path: $0, directoryHint: .isDirectory) }
+    }
+
+    /// The account's `My Drive`, or the account's folder where that is called something else.
+    ///
+    /// Google Drive answers this, which can take many seconds: never call it on the main thread.
+    public static func myDrive(home: URL = FileManager.default.homeDirectoryForCurrentUser) -> URL? {
+        guard let account = account(home: home) else { return nil }
+        // The folder is called "My Drive" in English and localized in other languages.
+        let children = (try? FileManager.default.contentsOfDirectory(atPath: account.path(percentEncoded: false))) ?? []
+        return children.contains("My Drive") ? account.appending(path: "My Drive", directoryHint: .isDirectory) : account
     }
 }
 #endif

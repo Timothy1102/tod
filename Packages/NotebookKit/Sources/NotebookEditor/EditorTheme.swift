@@ -199,6 +199,16 @@ final class EditorTheme {
         if let url = c.url { a[.link] = url }
     }
 
+    /// A web address typed as plain text. Without `.link`, so on the Mac a click still puts the cursor into it;
+    /// ⌘-click opens it.
+    func webLinkAttributes(_ url: URL) -> [NSAttributedString.Key: Any] {
+        var a: [NSAttributedString.Key: Any] = [.nbWebLink: url, .foregroundColor: accent, .underlineStyle: NSUnderlineStyle.single.rawValue]
+        #if !canImport(UIKit)
+        a[.toolTip] = String(localized: "⌘-click to open")
+        #endif
+        return a
+    }
+
     /// A paragraph separator: it looks like the end of `paragraph` and carries the block style
     /// of the paragraph after it.
     func separator(_ character: String = "\n", paragraph: BlockStyle, next: BlockStyle) -> NSAttributedString {

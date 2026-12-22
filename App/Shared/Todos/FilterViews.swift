@@ -94,7 +94,7 @@ struct FilterEditor: View {
         NavigationStack {
             CardForm {
                 Section {
-                    TextField("Name", text: $draft.name, prompt: Text("Name"))
+                    TextField("Name", text: $draft.name)
                         .focused($nameFocused)
                 }
                 Section("Tags") {
@@ -117,7 +117,7 @@ struct FilterEditor: View {
                     }
                     if !projects.isEmpty || !draft.filter.projects.isEmpty {
                         choices("Projects", summary: summary(projects.filter { draft.filter.projects.contains($0.recordID) }.map(\.title))) {
-                            ForEach(projects.sortedByOrder()) { p in
+                            ForEach(projects.filter { $0.isOpen || draft.filter.projects.contains($0.recordID) }.sortedByOrder()) { p in
                                 Toggle(p.title.orUntitled(String(localized: "Untitled Project")), isOn: member(p.recordID, of: \.projects))
                             }
                         }
@@ -137,7 +137,7 @@ struct FilterEditor: View {
                     }
                 } footer: {
                     let count = draft.apply(to: todos, projects: projects, today: .today()).count
-                    Text("Shows \(count) todo(s) now.")
+                    Text("Shows \(count) todos now.")
                 }
             }
             .formStyle(.grouped)

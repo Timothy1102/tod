@@ -29,6 +29,27 @@ extension PlanDate {
     }
 }
 
+extension PlanDate {
+    /// "yesterday", "20 Dec": the day without the time, inside a sentence.
+    var dayText: String {
+        day == LocalDate.today().adding(days: -1) ? String(localized: "yesterday") : PlanDate(day).displayText
+    }
+
+    /// "17:00", or nil without a time.
+    var timeText: String? { time == nil ? nil : instant().formatted(date: .omitted, time: .shortened) }
+}
+
+extension LocalDate {
+    /// The header of a day's section: "Today", "Yesterday", "Tomorrow · Wednesday 23 December", "Friday 25 December".
+    var headerText: String {
+        let today = LocalDate.today()
+        if self == today { return String(localized: "Today") }
+        if self == today.adding(days: -1) { return String(localized: "Yesterday") }
+        let text = startOfDay().formatted(year == today.year ? .dateTime.weekday(.wide).day().month(.wide) : .dateTime.weekday(.wide).day().month(.wide).year())
+        return self == today.adding(days: 1) ? String(localized: "Tomorrow · \(text)") : text
+    }
+}
+
 extension TodoStatus {
     var label: LocalizedStringKey {
         switch self {
@@ -111,6 +132,25 @@ struct RelativeDateText: View {
     }
 }
 
+/// When a note was edited, for lists: "2 hours ago", "yesterday", then the date.
+struct NoteDateText: View {
+    let date: Date
+
+    var body: some View {
+        TimelineView(.everyMinute) { _ in
+            Text(verbatim: text)
+        }
+    }
+
+    private var text: String {
+        let calendar = Calendar.current
+        let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: date), to: calendar.startOfDay(for: .now)).day ?? 0
+        if days < 3 { return date.formatted(.relative(presentation: .named)) }
+        return calendar.isDate(date, equalTo: .now, toGranularity: .year)
+            ? date.formatted(.dateTime.day().month(.abbreviated)) : date.formatted(.dateTime.day().month(.abbreviated).year())
+    }
+}
+
 /// A colour that gives way to the row's text colour on a selected row, where it couldn't be read.
 struct ReadableOnSelection<Style: ShapeStyle>: ViewModifier {
     let style: Style
@@ -138,5 +178,27 @@ struct CopyLinkButton: View {
             UIPasteboard.general.url = url
             #endif
         }
+    }
+}
+
+/// The explanation under a section of a list. A Mac list makes it one bold line that is cut off.
+struct ListFooter: View {
+    let text: LocalizedStringKey
+
+    init(_ text: LocalizedStringKey) { self.text = text }
+
+    var body: some View {
+        #if os(macOS)
+        Text(text)
+            .font(.caption)
+            .fontWeight(.regular)
+            .foregroundStyle(.secondary)
+            .lineLimit(nil)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.vertical, 4)
+        #else
+        Text(text)
+        #endif
     }
 }

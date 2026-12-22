@@ -735,7 +735,7 @@ Only if you want it (15.4, question 2). The folder holds readable files in iClou
 | 1 | **Do you use an iPad?** | Assume not. The iPad keeps the iPhone layout, and handwriting is dropped. | If you do, a two- or three-column iPad layout becomes its own phase after 13, and handwriting (PencilKit) one after 16. |
 | 2 | **Do you need locked notes?** | Skip Phase 19. Keep passwords in Apple's Passwords app and the odd private note in Apple Notes, which can lock notes. | If private notes must live here and you accept that a forgotten password loses them. |
 | 3 | **Will you replace the iPhone 13 soon?** | Plan for Mac-only AI. | An iPhone 15 Pro or newer can run Phase 17 too, with no redesign. |
-| 4 | **Publish on the App Store?** | Not now. It costs $99 a year and is a project of its own (section 14). | If you do, the first step is a String Catalog. Section 4.3 promised one, but the project has none yet. |
+| 4 | **Publish on the App Store?** | Not now. It costs $99 a year and is a project of its own (section 14). | If you do, the first step is to fill the String Catalog. So far it only holds the singular and plural of sentences that count. |
 
 ### 15.5 Risks in these phases
 

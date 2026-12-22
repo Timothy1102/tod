@@ -15,6 +15,7 @@ struct MacSettingsView: View {
                     SyncFolderSection()
                     StorageSection()
                     BackupSettingsSection()
+                    AdvancedSection()
                 }
             }
             Tab("Reminders", systemImage: "bell") { SettingsPane { ReminderDeliverySection() } }
@@ -45,10 +46,46 @@ private struct SyncFolderSection: View {
                     .truncationMode(.middle)
                     .textSelection(.enabled)
             }
-            if let url = model.folderURL {
-                Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([url]) }
+            HStack {
+                if let url = model.folderURL {
+                    Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([url]) }
+                }
+                Spacer()
+                Button(model.hasFolder ? "Change Folder…" : "Choose Folder…", action: choose)
+            }
+            if let error = model.folderError {
+                Text(error).font(.caption).foregroundStyle(.red)
             }
         }
+    }
+
+    private func choose() {
+        if let url = MacPanels.chooseFolder(
+            title: String(localized: "Choose Sync Folder"),
+            message: String(localized: "Choose the folder your notes and todos are stored in, the same one on each device."),
+            prompt: String(localized: "Choose"), directory: model.folderURL?.deletingLastPathComponent()
+        ) {
+            model.handlePickedFolder(.success(url))
+        }
+    }
+}
+
+/// What is only needed when something is wrong.
+private struct AdvancedSection: View {
+    @Environment(AppModel.self) private var model
+    @State private var confirming = false
+
+    var body: some View {
+        Section("Advanced") {
+            LabeledContent {
+                Button("Rebuild Index…") { confirming = true }
+                    .disabled(!model.hasFolder)
+            } label: {
+                Text("Search index")
+                Text("Reads every note and todo again from the folder, if something looks out of date.")
+            }
+        }
+        .modifier(ConfirmsRebuild(isPresented: $confirming))
     }
 }
 
@@ -63,7 +100,7 @@ private struct GeneralSettings: View {
         SettingsPane {
             Section {
                 KeyboardShortcuts.Recorder("Quick capture:", name: .quickCapture)
-                Text("Opens a small window over any app. Type a todo (or press Tab for a note) and press Return.")
+                Text("Opens a small window over any app. Type a todo, or press ⌘2 for a note, and press Return.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -111,7 +148,10 @@ private struct GeneralSettings: View {
 /// The backup copy in Google Drive (or any folder), PLAN.md 7.4.
 private struct BackupSettingsSection: View {
     @Environment(AppModel.self) private var model
-    private let googleDrive = GoogleDriveLocation.myDrive()
+    /// Google Drive's folder for the account. What is in it takes Google Drive a while to say, so that is only asked
+    /// once the folder is about to be chosen.
+    @State private var googleDrive: URL?
+    @State private var isLooking = false
 
     var body: some View {
         Section {
@@ -145,7 +185,7 @@ private struct BackupSettingsSection: View {
                         Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([url]) }
                     }
                     Spacer()
-                    Button("Change…", action: choose)
+                    Button("Change…", action: choose).disabled(isLooking)
                     Button("Stop", role: .destructive) { model.stopBackup() }
                 }
             } else {
@@ -153,8 +193,9 @@ private struct BackupSettingsSection: View {
                     Text(googleDrive == nil ? "Not backing up." : "Not backing up. Google Drive was found on this Mac.")
                         .foregroundStyle(.secondary)
                     Spacer()
+                    if isLooking { ProgressView().controlSize(.small) }
                     Button("Choose Backup Folder…", action: choose)
-                        .disabled(!model.hasFolder)
+                        .disabled(!model.hasFolder || isLooking)
                 }
             }
             if let error = model.backup.error {
@@ -167,6 +208,7 @@ private struct BackupSettingsSection: View {
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
+        .task { googleDrive = await Task.detached { GoogleDriveLocation.account() }.value }
     }
 
     private var footer: String {
@@ -193,11 +235,36 @@ private struct BackupSettingsSection: View {
     }
 
     private func choose() {
+        guard !isLooking else { return }
+        guard model.backup.folder == nil, let account = googleDrive else { return choose(in: model.backup.folder) }
+        isLooking = true
+        Task {
+            // Google Drive may be asleep or offline: after three seconds its folder for the account has to do.
+            let drive = await withTaskGroup(of: URL?.self) { group in
+                group.addTask {
+                    await withCheckedContinuation { done in
+                        DispatchQueue.global(qos: .userInitiated).async { done.resume(returning: GoogleDriveLocation.myDrive()) }
+                    }
+                }
+                group.addTask {
+                    try? await Task.sleep(for: .seconds(3))
+                    return nil
+                }
+                let first = await group.next() ?? nil
+                group.cancelAll()
+                return first
+            }
+            isLooking = false
+            choose(in: drive ?? account)
+        }
+    }
+
+    private func choose(in directory: URL?) {
         let message = googleDrive == nil
             ? String(localized: "Choose where to keep the copy. A folder named like your sync folder is made inside it.")
             : String(localized: "Choose where to keep the copy, for example My Drive in Google Drive. A folder named like your sync folder is made inside it.")
         if let url = MacPanels.chooseFolder(title: String(localized: "Choose Backup Folder"), message: message,
-                                            prompt: String(localized: "Back Up Here"), directory: model.backup.folder ?? googleDrive) {
+                                            prompt: String(localized: "Back Up Here"), directory: directory) {
             model.chooseBackupFolder(url)
         }
     }

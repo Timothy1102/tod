@@ -157,4 +157,11 @@ extension NSApplication {
     /// The keys belong to a text field or a note. A list or board around the field hears them first,
     /// so its own shortcuts have to stand back.
     var isTyping: Bool { (currentEvent?.window ?? keyWindow)?.firstResponder is NSText }
+
+    /// Takes the background away from the field being edited.
+    func clearFieldBackground() {
+        guard let text = keyWindow?.firstResponder as? NSTextView, text.isFieldEditor else { return }
+        text.drawsBackground = false
+        text.superview.map { ($0 as? NSClipView)?.drawsBackground = false }
+    }
 }

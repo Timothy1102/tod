@@ -47,7 +47,11 @@ public enum PlainText {
         let start = text.prefix(title.count + 20 * maxLength)
         var parts = start.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
         if let first = parts.first, first == title.trimmingCharacters(in: .whitespaces) { parts.removeFirst() }
-        let joined = parts.joined(separator: " ")
+        // Lines that end a sentence run on; others ("Boxes", "Tape") need something between them.
+        let joined = parts.reduce(into: "") { out, part in
+            if let last = out.last { out += ".,;:!?…".contains(last) ? " " : " · " }
+            out += part
+        }
         return joined.count > maxLength ? String(joined.prefix(maxLength - 1)) + "…" : joined
     }
 }

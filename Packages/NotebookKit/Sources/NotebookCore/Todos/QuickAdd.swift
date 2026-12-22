@@ -4,8 +4,14 @@ import Foundation
 ///
 /// Recognises, anywhere in the text:
 /// - dates: `today`, `tomorrow`/`tmrw`, weekdays (`fri`, `friday`, `next fri`), `this weekend`, `next week`,
-///   `next month`, `in 3 days` / `in a week`, `21 dec` / `dec 21` / `december 21st` (+ optional year), `2026-12-24`
-/// - times: `5pm`, `5:30 pm`, `17:00`, `noon` — with or next to a date, optionally after `at`
+///   `next month`, `in 3 days` / `in a week`, `21 dec` / `dec 21` / `december 21st` (+ optional year), `2026-12-24`,
+///   `12/1` or `12/1/27` (day or month first, as your region writes dates)
+/// - times: `5pm`, `5:30 pm`, `17:00`, `noon`, `at 5` — with or next to a date, optionally after `at`
+///
+/// A lone weekday in the middle of the text describes something ("Buy Saturday newspaper") and is left alone.
+/// It is a date at the start or end, after `on`, `this`, `next`, `due` or `by`, with a time, or before a word like `from`.
+///
+/// Also:
 /// - `due …`, `by …`, `deadline …` for the deadline; otherwise a date is the start date ("when")
 /// - `every day`, `every 2 weeks`, `every mon and thu`, `every weekday`, `every 15th`, `every 24 dec`,
 ///   `every 3 days after completion` (or `every! 3 days`) for repeating todos
@@ -28,12 +34,17 @@ public struct QuickAddParser: Sendable {
     public var projects: [Project]
     /// Lowercased token texts the user dismissed.
     public var ignoring: Set<String>
+    /// `12/1` is 1 December, not 12 January.
+    public var writesMonthFirst: Bool
 
-    public init(today: LocalDate = .today(), calendar: Calendar = .current, projects: [Project] = [], ignoring: Set<String> = []) {
+    public init(today: LocalDate = .today(), calendar: Calendar = .current, projects: [Project] = [], ignoring: Set<String> = [],
+                locale: Locale = .current) {
         self.today = today
         self.calendar = calendar
         self.projects = projects
         self.ignoring = ignoring
+        let order = DateFormatter.dateFormat(fromTemplate: "Md", options: 0, locale: locale) ?? ""
+        writesMonthFirst = (order.firstIndex(of: "M") ?? order.endIndex) < (order.firstIndex(of: "d") ?? order.endIndex)
     }
 
     public func parse(_ text: String) -> QuickAddResult {
@@ -239,6 +250,7 @@ private struct Pass {
             isDeadline = true
             j += 1
         }
+        let isAnnounced = isDeadline || (j < words.count && words[j].key == "on")
         if j < words.count, ["on", "at"].contains(words[j].key) { j += 1 }
         guard j < words.count else { return nil }
 
@@ -246,9 +258,11 @@ private struct Pass {
         var time: LocalTime?
         if let (d, n) = self.day(at: j) {
             day = d
+            let isLoneWeekday = n == 1 && Self.weekdays[words[j].key] != nil
             j += n
             if let (t, n) = timeAfter(j) { time = t; j += n }
-        } else if let (t, n) = self.time(at: j) {
+            if isLoneWeekday, !isAnnounced, time == nil, !saysWhen(i, j) { return nil }
+        } else if let (t, n) = self.time(at: j) ?? bareHour(at: j) {
             time = t
             j += n
             var k = j
@@ -279,9 +293,25 @@ private struct Pass {
     func timeAfter(_ j: Int) -> (LocalTime, Int)? {
         var k = j
         if k < words.count, words[k].key == "at" { k += 1 }
-        guard let (t, n) = time(at: k) else { return nil }
+        guard let (t, n) = time(at: k) ?? bareHour(at: k) else { return nil }
         return (t, k - j + n)
     }
+
+    /// Whether the weekday in words `i..<j` says when, rather than what: it opens or closes the title, or the title
+    /// goes on with something like "from Aldi" ("Buy milk friday from Aldi", but not "Buy Saturday newspaper").
+    func saysWhen(_ i: Int, _ j: Int) -> Bool {
+        if words.indices.prefix(i).allSatisfy({ consumed[$0] }) { return true }
+        if let next = key(j), Self.connectors.contains(next) { return true }
+        // Nothing but other tokens behind it.
+        var rest = self, k = j
+        while k < words.count {
+            guard let n = rest.match(at: k) else { return false }
+            k += n
+        }
+        return true
+    }
+
+    static let connectors: Set<String> = ["after", "and", "at", "before", "for", "from", "in", "or", "to", "with"]
 
     // MARK: Repeating
 
@@ -405,7 +435,28 @@ private struct Pass {
         }
         if w == "in", let (d, n) = relative(at: j + 1) { return (d, n + 1) }
         if let d = LocalDate(w), w.count == 10 { return (d, 1) }
+        if let d = slashed(w) { return (d, 1) }
         return monthDay(at: j)
+    }
+
+    /// `12/1`, `12/1/27`, `12/1/2027`: day or month first, as the region writes dates. Where only the other way round
+    /// is a date (`24/12` in the US), it is that.
+    func slashed(_ w: String) -> LocalDate? {
+        let parts = w.split(separator: "/", omittingEmptySubsequences: false)
+        guard (2...3).contains(parts.count), parts.allSatisfy({ $0.allSatisfy(\.isASCII) }), let a = Int(parts[0]), let b = Int(parts[1]),
+              parts[0].count <= 2, parts[1].count <= 2 else { return nil }
+        var year: Int?
+        if parts.count == 3 {
+            guard let y = Int(parts[2]), parts[2].count == 2 || parts[2].count == 4 else { return nil }
+            year = y < 100 ? 2000 + y : y
+        }
+        func date(_ month: Int, _ day: Int) -> LocalDate? {
+            guard (1...12).contains(month), (1...31).contains(day) else { return nil }
+            if let year { return valid(year, month, day) }
+            guard let this = valid(today.year, month, day) else { return nil }
+            return this >= today ? this : valid(today.year + 1, month, day)
+        }
+        return parser.writesMonthFirst ? date(a, b) ?? date(b, a) : date(b, a) ?? date(a, b)
     }
 
     /// `3 days`, `a week`, `2 weeks`, `a month`.
@@ -492,6 +543,16 @@ private struct Pass {
             return (t, 1)
         }
         return nil
+    }
+
+    /// `at 5`: the hour you are more likely awake, so 1 to 6 are in the afternoon. Only right after `at`, and not when
+    /// something is being counted ("at 5 places").
+    func bareHour(at j: Int) -> (LocalTime, Int)? {
+        guard j > 0, key(j - 1) == "at", let w = key(j), w.count <= 2, let h = Int(w), (1...23).contains(h) else { return nil }
+        if let next = key(j + 1), let first = next.first, first.isLetter, !["on", "every", "due", "by", "deadline"].contains(next), day(at: j + 1) == nil {
+            return nil
+        }
+        return (LocalTime(hour: h <= 6 ? h + 12 : h, minute: 0), 1)
     }
 
     func clock(_ s: String, meridiem: Character) -> LocalTime? {

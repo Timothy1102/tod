@@ -108,11 +108,23 @@ public struct TodoArrangement {
         let grouped = Dictionary(grouping: open) { $0.nextDate(after: today).day }
         return grouped.keys.sorted().map { (.day($0), grouped[$0]!) }
     }
+
+    /// The Logbook, newest first: today, yesterday, then a section per month.
+    public func groupsByCompletion(today: LocalDate) -> [(key: TodoGroupKey, todos: [TodoItem])] {
+        let recent = [today, today.adding(days: -1)]
+        var out: [(key: TodoGroupKey, todos: [TodoItem])] = []
+        for t in open {
+            let day = t.completedDay ?? today
+            let key: TodoGroupKey = recent.contains(day) ? .day(day) : .month(CalendarMonth(day))
+            if out.last?.key == key { out[out.count - 1].todos.append(t) } else { out.append((key, [t])) }
+        }
+        return out
+    }
 }
 
 extension TodoItem {
     /// The day it was completed (or cancelled).
-    var completedDay: LocalDate? { isOpen ? nil : LocalDate(completedAt ?? updated) }
+    public var completedDay: LocalDate? { isOpen ? nil : LocalDate(completedAt ?? updated) }
 
     /// Where it is on a board by status. A todo completed a moment ago stays where it was until it leaves.
     func columnStatus(_ before: [String: TodoStatus]) -> TodoStatus {

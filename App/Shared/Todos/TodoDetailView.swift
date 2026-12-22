@@ -28,11 +28,13 @@ private struct SourceNoteButton: View {
 }
 
 /// Every field of one todo. Each change is saved to the index as you make it.
-/// A dialog in the Mac's main window, beside the list in the menu bar popup; a sheet on iPhone.
+///
+/// On the Mac dates, status and the like are a row of chips: in a dialog in the main window, beside the list in the
+/// menu bar popup. On iPhone it is a sheet with a row for each.
 struct TodoDetailView: View {
     let todoID: String
-    /// The menu bar popup: dates, status and the like are a row of chips, and the actions a bar on top.
-    let isCompact: Bool
+    /// The menu bar popup has the actions in a bar on top; the dialog and the sheet have their own.
+    let showsActionBar: Bool
     @Environment(AppModel.self) private var model
     @Environment(ShellState.self) private var shell
     @Environment(\.dismiss) private var dismiss
@@ -40,13 +42,26 @@ struct TodoDetailView: View {
     @Query private var items: [TodoItem]
     @Query(filter: #Predicate<ProjectItem> { $0.deletedAt == nil }) private var projects: [ProjectItem]
     @FocusState private var titleFocused: Bool
-    @State private var showingHistory = false
+    @State private var ownHistory = false
+    /// The dialog's bar opens it too.
+    private let history: Binding<Bool>?
+    private var showingHistory: Bool {
+        get { history?.wrappedValue ?? ownHistory }
+        nonmutating set { if let history { history.wrappedValue = newValue } else { ownHistory = newValue } }
+    }
     /// Bumped after a restore so the text fields reload from the store (see NoteEditorView).
     @State private var generation = 0
 
-    init(todoID: String, isCompact: Bool = false) {
+    #if os(macOS)
+    private let isCompact = true
+    #else
+    private let isCompact = false
+    #endif
+
+    init(todoID: String, showsActionBar: Bool = false, history: Binding<Bool>? = nil) {
         self.todoID = todoID
-        self.isCompact = isCompact
+        self.showsActionBar = showsActionBar
+        self.history = history
         _items = Query(filter: #Predicate<TodoItem> { $0.recordID == todoID })
     }
 
@@ -55,7 +70,7 @@ struct TodoDetailView: View {
             if let todo = items.first, todo.deletedAt == nil {
                 form(todo)
                     .id(generation)
-                    .sheet(isPresented: $showingHistory) {
+                    .sheet(isPresented: history ?? $ownHistory) {
                         VersionHistoryView(path: RecordPath(.todo, todoID)) { generation += 1 }
                     }
             } else if items.first?.deletedAt != nil {
@@ -75,7 +90,7 @@ struct TodoDetailView: View {
     private func form(_ todo: TodoItem) -> some View {
         VStack(spacing: 0) {
             #if os(macOS)
-            if isCompact { actionBar(todo) }
+            if showsActionBar { actionBar(todo) }
             #endif
             ScrollViewReader { scroll in
                 fields(todo) { id in withAnimation { scroll.scrollTo(id, anchor: .bottom) } }
@@ -109,30 +124,22 @@ struct TodoDetailView: View {
             }
             Section {
                 HStack(alignment: .firstTextBaseline) {
-                    Button {
-                        model.toggleDone(todoID, undoManager: undoManager)
-                    } label: {
-                        Image(systemName: todo.isOpen ? "circle" : "checkmark.circle.fill")
-                            .font(.title2)
-                            .foregroundStyle(todo.isOpen ? Color.secondary : model.appearance.accentColor)
-                            .contentTransition(.symbolEffect(.replace))
-                    }
-                    .buttonStyle(.borderless)
-                    .accessibilityLabel(todo.isOpen ? Text("Mark as done") : Text("Mark as not done"))
-                    DraftText(value: todo.title, prompt: "Title", focus: $titleFocused) { new in
+                    TodoCheckbox(todo: todo, font: .title2)
+                    DraftText(value: todo.title, prompt: "Title", style: .title, focus: $titleFocused) { new in
                         model.update(Todo.self, id: todoID) { $0.title = new }
                     }
-                    .font(.title3.weight(.semibold))
+                    .font(Self.titleFont)
                 }
                 DraftText(value: todo.notes, prompt: "Notes", style: .multiline) { new in
                     model.update(Todo.self, id: todoID) { $0.body = new }
                 }
                 .lineLimit((isCompact ? 1 : 3)...)
+                LinksInText(text: todo.notes)
                 if let noteID = todo.sourceNoteID {
                     SourceNoteButton(noteID: noteID) { openSourceNote(noteID) }
                 }
                 #if os(macOS)
-                if isCompact { TodoChips(todo: todo, projects: projects) }
+                TodoChips(todo: todo, projects: projects.offered(with: todo.projectID))
                 #endif
             }
 
@@ -148,12 +155,15 @@ struct TodoDetailView: View {
                 Section {
                     Button("Version History…", systemImage: "clock.arrow.circlepath") { showingHistory = true }
                     Button("Delete Todo", systemImage: "trash", role: .destructive, action: delete)
+                        .tint(.red)
+                        .listItemTint(.fixed(.red))
                 } footer: {
                     Text("Created \(todo.created.formatted(date: .abbreviated, time: .shortened)) · Edited \(todo.updated.formatted(.relative(presentation: .named)))")
                 }
             }
         }
         .formStyle(.grouped)
+        // A Mac form would show every placeholder as a label beside its field.
         .labelsVisibility(isCompact ? .hidden : .automatic)
         .onAppear { if todo.title.isEmpty { titleFocused = true } }
     }
@@ -168,7 +178,7 @@ struct TodoDetailView: View {
                 model.update(Todo.self, id: todoID) { $0.deadline = new }
             }
             Toggle(isOn: Binding(get: { todo.someday }, set: { v in model.update(Todo.self, id: todoID) { $0.someday = v; if v { $0.start = nil } } })) {
-                Label("Someday", systemImage: "archivebox")
+                Label("Someday", systemImage: SmartList.someday.systemImage)
             }
         }
 
@@ -191,7 +201,7 @@ struct TodoDetailView: View {
             }
             Picker(selection: Binding(get: { todo.projectID }, set: { p in model.update(Todo.self, id: todoID) { $0.project = p } })) {
                 Text("None").tag(String?.none)
-                ForEach(projects.sortedByOrder()) { Text($0.title.orUntitled(String(localized: "Untitled Project"))).tag(Optional($0.recordID)) }
+                ForEach(projects.offered(with: todo.projectID)) { Text($0.displayTitle).tag(Optional($0.recordID)) }
             } label: {
                 Label("Project", systemImage: "folder")
             }
@@ -204,11 +214,20 @@ struct TodoDetailView: View {
         }
     }
 
-    private func delete() {
-        model.trashTodo(todoID)
+    /// On the Mac not `.title3`, as large as it is: two of its lines take 41.67 points, the field gets 41.5, and AppKit
+    /// then leaves out the second line.
+    private static var titleFont: Font {
         #if os(macOS)
-        shell.close(todo: todoID)
+        .system(size: 15, weight: .semibold)
         #else
+        .title3.weight(.semibold)
+        #endif
+    }
+
+    private func delete() {
+        model.trashTodo(todoID, undoManager: undoManager)
+        shell.close([.todo(todoID)])
+        #if os(iOS)
         dismiss()
         #endif
     }
@@ -234,6 +253,8 @@ struct TodoSheet: View {
                     }
                 }
         }
+        // The screen's own message is behind this sheet.
+        .overlay(alignment: .bottom) { ToastView() }
         .presentationDetents([.medium, .large])
         .presentationDragIndicator(.visible)
     }
@@ -249,6 +270,7 @@ struct SubtasksSection: View {
     @State private var newTitle = ""
     @FocusState private var adding: Bool
     @Environment(\.labelsVisibility) private var labels
+    @Environment(\.undoManager) private var undoManager
 
     init(parentID: String) {
         self.parentID = parentID
@@ -275,7 +297,7 @@ struct SubtasksSection: View {
                     .foregroundStyle(sub.isOpen ? .primary : .secondary)
                     #if os(macOS)
                     Button {
-                        model.trashTodo(sub.recordID)
+                        model.trashTodo(sub.recordID, undoManager: undoManager)
                     } label: {
                         Image(systemName: "minus.circle")
                     }
@@ -284,8 +306,9 @@ struct SubtasksSection: View {
                     .accessibilityLabel(Text("Delete subtask"))
                     #endif
                 }
-                .swipeActions {
-                    Button("Delete", systemImage: "trash", role: .destructive) { model.trashTodo(sub.recordID) }
+                .swipeActions(allowsFullSwipe: false) {
+                    Button("Delete", systemImage: "trash", role: .destructive) { model.trashTodo(sub.recordID, undoManager: undoManager) }
+                        .tint(.red)
                 }
             }
             .onMove { offsets, destination in
@@ -423,6 +446,7 @@ struct RemindersSection: View {
 
     private func add(_ rule: ReminderRule) {
         model.update(Todo.self, id: todoID) { if !$0.reminders.contains(rule) { $0.reminders.append(rule) } }
+        model.allowReminders()
     }
 
     private func remove(_ index: Int) {
@@ -462,129 +486,30 @@ extension PlanDate {
     }
 }
 
-// MARK: - Mac inline editor
+// MARK: - Links in the notes
 
-#if os(macOS)
-/// A todo expanded in place in its list (Return): title, notes and the common fields.
-/// Escape or Done closes it.
-struct TodoInlineEditor: View {
-    let todoID: String
-    @Environment(AppModel.self) private var model
-    @Environment(ShellState.self) private var shell
-    @Environment(\.undoManager) private var undoManager
-    @Query private var items: [TodoItem]
-    @Query(filter: #Predicate<ProjectItem> { $0.deletedAt == nil }) private var projects: [ProjectItem]
-    @Query private var subtasks: [TodoItem]
-    @FocusState private var titleFocused: Bool
-
-    init(todoID: String) {
-        self.todoID = todoID
-        _items = Query(filter: #Predicate<TodoItem> { $0.recordID == todoID })
-        _subtasks = Query(filter: #Predicate<TodoItem> { $0.parentID == todoID && $0.deletedAt == nil })
-    }
+/// The web addresses in a todo's notes, to open them: in the text field itself they can only be edited.
+struct LinksInText: View {
+    let text: String
 
     var body: some View {
-        if let todo = items.first {
-            VStack(alignment: .leading, spacing: 8) {
-                HStack(alignment: .firstTextBaseline, spacing: 10) {
-                    Button {
-                        model.toggleDone(todoID, undoManager: undoManager)
-                    } label: {
-                        Image(systemName: todo.isOpen ? "circle" : "checkmark.circle.fill")
-                            .font(.title3)
-                            .foregroundStyle(todo.isOpen ? Color.secondary : model.appearance.accentColor)
-                    }
-                    .buttonStyle(.borderless)
-                    .accessibilityLabel(todo.isOpen ? Text("Mark as done") : Text("Mark as not done"))
-                    DraftText(value: todo.title, prompt: "Title", focus: $titleFocused) { new in
-                        model.update(Todo.self, id: todoID) { $0.title = new }
-                    }
-                    .textFieldStyle(.plain)
-                    .font(.body.weight(.medium))
-                    .onSubmit(close)
-                }
-                DraftText(value: todo.notes, prompt: "Notes", style: .multiline) { new in
-                    model.update(Todo.self, id: todoID) { $0.body = new }
-                }
-                .textFieldStyle(.plain)
-                .foregroundStyle(.secondary)
-                .lineLimit(1...8)
-                .padding(.leading, 30)
-
-                HStack(spacing: 8) {
-                    Menu {
-                        WhenMenuItems { model.schedule(todoID, $0) }
-                    } label: {
-                        Label(todo.someday ? String(localized: "Someday") : todo.startDate?.displayText ?? String(localized: "When"),
-                              systemImage: "calendar")
-                    }
-                    Menu {
-                        deadlineItems
-                    } label: {
-                        Label(todo.deadlineDate.map { String(localized: "Due \($0.displayText)") } ?? String(localized: "Deadline"),
-                              systemImage: "flag")
-                    }
-                    Menu {
-                        RepeatMenuItems(current: model.repeatRule(of: todo)) { model.setRepeat(todoID, $0) }
-                    } label: {
-                        Label(model.repeatRule(of: todo)?.displayText ?? String(localized: "Repeat"), systemImage: "repeat")
-                    }
-                    Menu {
-                        Picker("Priority", selection: Binding(get: { todo.priority }, set: { p in model.update(Todo.self, id: todoID) { $0.priority = p } })) {
-                            ForEach(Priority.allCases.reversed(), id: \.self) { Text($0.label).tag($0) }
+        let links = WebLinks.find(in: text)
+        if !links.isEmpty {
+            VStack(alignment: .leading, spacing: 6) {
+                ForEach(Array(links.prefix(8).enumerated()), id: \.offset) { _, link in
+                    Link(destination: link.url) {
+                        Label {
+                            Text(link.url.shortText).lineLimit(1).truncationMode(.middle)
+                        } icon: {
+                            Image(systemName: link.url.scheme == "mailto" ? "envelope" : "link")
                         }
-                        .pickerStyle(.inline)
-                    } label: {
-                        Label(todo.priority == .none ? String(localized: "Priority") : todo.priority.title, systemImage: "exclamationmark")
+                        .labelStyle(CompactLabelStyle())
                     }
-                    Menu {
-                        Picker("Project", selection: Binding(get: { todo.projectID }, set: { p in model.update(Todo.self, id: todoID) { $0.project = p } })) {
-                            Text("None").tag(String?.none)
-                            ForEach(projects.sortedByOrder()) { Text($0.title.orUntitled(String(localized: "Untitled Project"))).tag(Optional($0.recordID)) }
-                        }
-                        .pickerStyle(.inline)
-                    } label: {
-                        Label(projects.first { $0.recordID == todo.projectID }?.title.orUntitled(String(localized: "Untitled Project")) ?? String(localized: "Project"),
-                              systemImage: "folder")
-                    }
-                    Spacer()
-                    if todo.hasReminders { Image(systemName: "bell.fill").foregroundStyle(.secondary).help("Has reminders") }
-                    if !subtasks.isEmpty {
-                        Text("\(subtasks.filter { !$0.isOpen }.count)/\(subtasks.count)").foregroundStyle(.secondary).monospacedDigit()
-                    }
-                    if todo.commentCount > 0 {
-                        Label("\(todo.commentCount)", systemImage: "text.bubble").foregroundStyle(.secondary).monospacedDigit()
-                            .help("Comments: open Details to read them")
-                    }
-                    Button("Details") { shell.open(.todo(todoID)) }.help("Show every field")
-                    Button("Done", action: close).keyboardShortcut(.defaultAction)
+                    .help(link.url.absoluteString)
                 }
-                .menuStyle(.button)
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-                .padding(.leading, 30)
             }
-            .padding(.vertical, 6)
-            .onAppear { titleFocused = true }
-            .onExitCommand(perform: close)
+            .font(.callout)
+            .buttonStyle(.borderless)
         }
     }
-
-    @ViewBuilder private var deadlineItems: some View {
-        Button("Today") { setDeadline(.today()) }
-        Button("Tomorrow") { setDeadline(LocalDate.today().adding(days: 1)) }
-        if case .day(let d) = ScheduleChoice.weekend { Button("This Weekend") { setDeadline(d) } }
-        if case .day(let d) = ScheduleChoice.nextWeek { Button("Next Week") { setDeadline(d) } }
-        Divider()
-        Button("Clear Deadline") { model.update(Todo.self, id: todoID) { $0.deadline = nil } }
-    }
-
-    private func setDeadline(_ day: LocalDate) {
-        model.update(Todo.self, id: todoID) { $0.deadline = PlanDate(day, time: $0.deadline?.time) }
-    }
-
-    private func close() {
-        withAnimation(.snappy(duration: 0.2)) { shell.expandedTodo = nil }
-    }
 }
-#endif

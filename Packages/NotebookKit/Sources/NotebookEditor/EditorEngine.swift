@@ -272,10 +272,12 @@ final class EditorEngine {
 
     private static let derivedKeys: [NSAttributedString.Key] = {
         var keys: [NSAttributedString.Key] = [
-            .nbLink, .link, .underlineStyle, .strikethroughStyle, .backgroundColor, .nbListNumber, .nbCodeShape,
+            .nbLink, .link, .nbWebLink, .underlineStyle, .strikethroughStyle, .backgroundColor, .nbListNumber, .nbCodeShape,
         ]
         #if canImport(UIKit)
         keys += [.accessibilityTextHeadingLevel, .accessibilityTextCustom]
+        #else
+        keys += [.toolTip]
         #endif
         return keys
     }()
@@ -299,6 +301,24 @@ final class EditorEngine {
             }
             storage.addAttributes(wanted, range: range)
             if marks.contains(.raw) { styleWikiLinks(in: range, block: block, marks: marks, storage: storage) }
+        }
+        if block.kind.hasInlineMarks { styleWebLinks(in: p.contentRange, storage: storage) }
+    }
+
+    /// Web addresses typed as plain text look and open like links.
+    private func styleWebLinks(in paragraph: NSRange, storage: NSTextStorage) {
+        for m in WebLinks.find(in: (storage.string as NSString).substring(with: paragraph)) {
+            let range = NSRange(location: paragraph.location + m.range.location, length: m.range.length)
+            // Not inside code, and not over a link that goes somewhere else.
+            var isPlain = true
+            storage.enumerateAttributes(in: range) { attrs, _, stop in
+                let marks = InlineMarks(rawValue: (attrs[.nbMarks] as? Int) ?? 0)
+                if attrs[.nbLink] != nil || attrs[.link] != nil || marks.contains(.code) {
+                    isPlain = false
+                    stop.pointee = true
+                }
+            }
+            if isPlain { storage.addAttributes(theme.webLinkAttributes(m.url), range: range) }
         }
     }
 
@@ -1220,7 +1240,7 @@ final class EditorEngine {
         updateLinkQuery()
     }
 
-    /// What a link, `[[Title]]`, image or file at a character opens.
+    /// What a link, web address, `[[Title]]`, image or file at a character opens.
     func link(at index: Int) -> EditorLink? {
         guard let storage, index >= 0, index < storage.length else { return nil }
         if let a = attachment(at: index) { return .attachment(a.source) }
@@ -1229,6 +1249,7 @@ final class EditorEngine {
             if let url = URL(string: dest), url.scheme != nil { return .url(url) }
             return nil
         }
+        if let url = storage.attribute(.nbWebLink, at: index, effectiveRange: nil) as? URL { return .url(url) }
         if let url = storage.attribute(.link, at: index, effectiveRange: nil) as? URL, url.scheme == "x-notebook-wiki" {
             return URLComponents(url: url, resolvingAgainstBaseURL: false).map { .wiki($0.path) }
         }

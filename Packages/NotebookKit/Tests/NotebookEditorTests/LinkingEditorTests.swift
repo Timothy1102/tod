@@ -146,6 +146,31 @@ struct LinkingEditorTests {
         #expect(h.markdown == "See [[Project Plan]] now\n")
     }
 
+    @Test func webAddressesLookAndOpenLikeLinks() {
+        let md = "`https://code.example`\n\n[text](https://other.example)\n\nSee https://example.com/plan now\n"
+        let h = Harness(md)
+        func link(_ text: String) -> EditorLink? { h.engine.link(at: (h.text as NSString).range(of: text).location + 2) }
+        #expect(link("https://example.com") == .url(URL(string: "https://example.com/plan")!))
+        #expect(link("text") == .url(URL(string: "https://other.example")!))
+        #expect(link("https://code") == nil)
+        #expect(link("See") == nil)
+        // Only how it looks: the note stays as it was typed.
+        #expect(h.markdown == md)
+        // Typed, then broken again.
+        h.caretAtEnd()
+        h.type("\nwww.example.org")
+        guard case .url(let typed)? = link("www.example") else {
+            Issue.record("no link: \(String(describing: link("www.example"))) in \(h.text)")
+            return
+        }
+        // The system decides between http and https.
+        #expect(typed.host() == "www.example.org")
+        let at = (h.text as NSString).range(of: "www.example.org").location
+        h.caret(at + 2)
+        h.type(" ")
+        #expect(h.engine.link(at: at + 5) == nil)
+    }
+
     @Test func makeTodoFromLine() {
         let controller = EditorController()
         var made: [(String, String, Bool)] = []

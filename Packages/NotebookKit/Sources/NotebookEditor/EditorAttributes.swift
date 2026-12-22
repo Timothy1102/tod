@@ -35,6 +35,8 @@ extension NSAttributedString.Key {
     static let nbRenderBlock = NSAttributedString.Key("nb.renderBlock")
     /// Derived: the number shown for a numbered list item (see `ListNumbering`).
     static let nbListNumber = NSAttributedString.Key("nb.listNumber")
+    /// Derived: the address a web address typed as plain text opens (a URL). It stays plain text in the note.
+    static let nbWebLink = NSAttributedString.Key("nb.webLink")
     /// Derived: `CodeShape` of a code line.
     static let nbCodeShape = NSAttributedString.Key("nb.codeShape")
 }

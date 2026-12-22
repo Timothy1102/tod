@@ -96,11 +96,43 @@ extension IndexStore {
 
     // MARK: Projects
 
+    /// The project's todos that are not deleted; with `open`, only those still to do.
+    public func todoCount(inProject id: String, open: Bool = false) throws -> Int {
+        try context.fetchCount(FetchDescriptor<TodoItem>(predicate: #Predicate {
+            $0.projectID == id && $0.deletedAt == nil && $0.parentID == nil && ($0.isOpen || !open)
+        }))
+    }
+
     /// Moves the project and its todos to the trash.
     public func trashProject(id: String, now: Date = .now) throws {
         let todos = try context.fetch(FetchDescriptor<TodoItem>(predicate: #Predicate { $0.projectID == id && $0.deletedAt == nil }))
         for t in todos.map(\.recordID) { try trash(Todo.self, id: t, now: now) }
         try trash(Project.self, id: id, now: now)
+    }
+
+    /// Completes (`.done`) or archives (`.cancelled`) a project. Its open todos are closed the same way and at the
+    /// same moment, which is how `reopenProject` knows them again. Repeating ones don't come back.
+    public func closeProject(id: String, as status: TodoStatus, now: Date = .now) throws {
+        guard !status.isOpen, let project = try record(Project.self, id: id), project.status.isOpen else { return }
+        isClosingProject = true
+        defer { isClosingProject = false }
+        let todos = try context.fetch(FetchDescriptor<TodoItem>(predicate: #Predicate { $0.projectID == id && $0.deletedAt == nil && $0.isOpen }))
+        for t in todos.map(\.recordID) { try update(Todo.self, id: t, now: now) { $0.setStatus(status, now: now) } }
+        try update(Project.self, id: id, now: now) { $0.setStatus(status, now: now) }
+    }
+
+    /// Opens a completed or archived project again, with the todos that were closed along with it.
+    public func reopenProject(id: String, now: Date = .now) throws {
+        guard let project = try record(Project.self, id: id), !project.status.isOpen else { return }
+        isClosingProject = true
+        defer { isClosingProject = false }
+        if let closed = project.completed {
+            let todos = try context.fetch(FetchDescriptor<TodoItem>(predicate: #Predicate { $0.projectID == id && $0.deletedAt == nil && !$0.isOpen }))
+            for t in todos where t.status == project.status && t.completedAt == closed {
+                try update(Todo.self, id: t.recordID, now: now) { $0.setStatus(.todo) }
+            }
+        }
+        try update(Project.self, id: id, now: now) { $0.setStatus(.todo) }
     }
 
     /// Restores a todo, its parent if it is a subtask of a trashed todo, and its project if that is in the trash.
@@ -135,6 +167,34 @@ extension IndexStore {
     public func trashTodo(id: String, now: Date = .now) throws {
         for child in try subtaskIDs(of: id) { try trash(Todo.self, id: child, now: now) }
         try trash(Todo.self, id: id, now: now)
+    }
+
+    /// A new open todo like this one, right after it, with its subtasks unchecked. Comments and the link to a note stay behind.
+    @discardableResult
+    public func duplicateTodo(id: String, now: Date = .now) throws -> Todo? {
+        guard let original = try record(Todo.self, id: id) else { return nil }
+        let ids = try context.fetch(FetchDescriptor<TodoItem>(predicate: #Predicate { $0.deletedAt == nil && $0.parentID == nil })).sortedByOrder()
+        // Two todos made on different devices can share a key; then there is no room between them.
+        let next = ids.first { $0.order > original.order }?.order
+        func copy(_ t: Todo, parent: String?, order: String) -> Todo {
+            var c = Todo(title: t.title, parent: parent, order: order, now: now)
+            c.body = t.body
+            c.project = t.project
+            c.priority = t.priority
+            c.start = t.start
+            c.deadline = t.deadline
+            c.someday = t.someday
+            c.tags = t.tags
+            c.reminders = t.reminders
+            c.recurrence = t.recurrence
+            return c
+        }
+        let new = copy(original, parent: original.parent, order: FractionalIndex.between(original.order, next))
+        try save(new, now: now)
+        for sub in try subtaskIDs(of: id) {
+            if let s = try record(Todo.self, id: sub) { try save(copy(s, parent: new.id, order: s.order), now: now) }
+        }
+        return new
     }
 
     /// Adds a subtask at the end of the todo's checklist.

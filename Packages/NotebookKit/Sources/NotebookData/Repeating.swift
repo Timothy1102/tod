@@ -14,7 +14,7 @@ extension IndexStore {
     /// so this covers lists, notifications, widgets, Shortcuts, checklist lines and Apple Reminders.
     /// Changes arriving by sync don't: the device that completed the todo also wrote the next one.
     func continueSeries(before: Todo, after todo: Todo, now: Date) throws {
-        guard todo.parent == nil, !todo.isDeleted, before.status.isOpen != todo.status.isOpen else { return }
+        guard !isClosingProject, todo.parent == nil, !todo.isDeleted, before.status.isOpen != todo.status.isOpen else { return }
         if !todo.status.isOpen {
             guard let next = todo.nextOccurrence(completedOn: .today(now: now), now: now) else { return }
             // Already made, by this device or another one.

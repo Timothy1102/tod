@@ -85,7 +85,7 @@ struct InlineComposer: View {
     }
 
     private func add(_ parse: QuickAddResult) {
-        let id = model.createTodo(title: title, in: data.selection, parse: parse, notes: notes) { todo in
+        let id = model.createTodo(title: title, in: data.selection, parse: parse, notes: notes, announces: shell.announcesAdded(to: data.selection)) { todo in
             data.fitQuickFilters(&todo)
             if needsProject, todo.project == nil { todo.project = project }
             place(&todo)

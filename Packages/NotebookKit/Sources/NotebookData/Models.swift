@@ -203,6 +203,7 @@ public final class ProjectItem {
     public var created: Date
     public var updated: Date
     public var notes: String
+    public var completedAt: Date?
 
     init(_ p: Project) {
         recordID = p.id
@@ -221,7 +222,14 @@ public final class ProjectItem {
         created = p.created
         updated = p.updated
         notes = p.body
+        completedAt = p.completed
     }
+
+    public var status: TodoStatus { TodoStatus(rawValue: statusRaw) ?? .todo }
+    /// Neither completed nor archived: it is in the sidebar and todos can be put into it.
+    public var isOpen: Bool { status.isOpen }
+    public var deadlineDate: PlanDate? { deadline.flatMap(PlanDate.init) }
+    public func isOverdue(today: LocalDate) -> Bool { isOpen && (deadlineDate.map { $0.day < today } ?? false) }
 }
 
 @Model

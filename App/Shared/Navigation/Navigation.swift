@@ -60,7 +60,11 @@ final class ShellState {
     /// The main window opens todos in a dialog, and its detail column is for notes. The menu bar popup shows both beside its list.
     let opensTodosInDialog: Bool
     var selection: ListSelection? = .smart(.today) {
-        didSet { if selection != oldValue { focusedTodo = nil } }
+        didSet {
+            guard selection != oldValue else { return }
+            focusedTodo = nil
+            chosen = []
+        }
     }
     var detail: DetailItem? {
         didSet {
@@ -71,7 +75,9 @@ final class ShellState {
         }
     }
     /// The search field's text (Mac toolbar, iPhone Search tab).
-    var searchText = ""
+    var searchText = "" {
+        didSet { if searchText != oldValue { chosen = [] } }
+    }
 
     // iPhone
     var tab: PhoneTab = .today
@@ -85,12 +91,20 @@ final class ShellState {
         didSet { todoSheet = nil }
     }
 
+    /// Mac: the note last read in each list, to open it again there.
+    @ObservationIgnored var lastNotes: [ListSelection: DetailItem] = [:]
+    /// Mac: what the search found, in order, and bumped to move the keyboard into it (↓ in the search field).
+    var searchResults: [DetailItem] = []
+    /// The first project it found, for when there is nothing else.
+    @ObservationIgnored var foundProject: String?
+    var focusResults = 0
+
     /// Mac: the row or card that is highlighted, by a click or the arrow keys, while its todo is not open.
     var focusedTodo: String?
     /// Mac: the cursor is in a board's or calendar's "New todo" field, which Escape closes.
     var isComposing = false
-    /// Mac: the todo expanded for editing inside its list.
-    var expandedTodo: String?
+    /// Mac: the rows chosen together with ⇧- or ⌘-click. Empty while it is only one: that is `focusedTodo` or `detail`.
+    private(set) var chosen: Set<DetailItem> = []
     /// The todo shown in the detail sheet (iPhone) or dialog (the Mac's main window).
     var todoSheet: String?
     /// Mac: the command palette (⌘K) is open.
@@ -98,8 +112,14 @@ final class ShellState {
         // It would appear behind the dialog.
         didSet { if isPaletteShown { todoSheet = nil } }
     }
-    /// iPhone: the todo whose "When" is being chosen (from a swipe action).
-    var scheduling: String?
+    /// The todos whose "When" is being chosen: a sheet on iPhone, a popover at one of them on the Mac.
+    var scheduling: Scheduling?
+
+    struct Scheduling: Hashable {
+        let todos: [String]
+        /// The one the popover points at.
+        let anchor: String
+    }
 
     /// The list on screen, for the menus and quick add.
     var visibleList: ListSelection? {
@@ -127,26 +147,91 @@ final class ShellState {
         return focusedTodo
     }
 
-    /// Mac: the highlighted row of a list. Where todos open in a dialog, highlighting one doesn't open it,
-    /// so the arrow keys can go through them.
-    var listSelection: DetailItem? {
-        get { opensTodosInDialog ? currentTodo.map(DetailItem.todo) ?? detail : detail }
+    /// Mac: the highlighted rows of a list. Where todos open in a dialog, highlighting one doesn't open it,
+    /// so the arrow keys can go through them. Nothing opens while several are highlighted.
+    var listSelection: Set<DetailItem> {
+        get {
+            guard chosen.isEmpty else { return chosen }
+            let one = opensTodosInDialog ? currentTodo.map(DetailItem.todo) ?? detail : detail
+            return one.map { [$0] } ?? []
+        }
         set {
-            if opensTodosInDialog, case .todo(let id)? = newValue {
-                focusedTodo = id
-            } else {
-                focusedTodo = nil
-                detail = newValue
-            }
+            chosen = newValue.count > 1 ? newValue : []
+            guard newValue.count < 2 else { return }
+            highlight(newValue.first)
         }
     }
 
-    /// Lets go of a todo that is being deleted, wherever it is open or chosen.
-    func close(todo id: String) {
-        if detail == .todo(id) { detail = nil }
-        if todoSheet == id { todoSheet = nil }
-        if focusedTodo == id { focusedTodo = nil }
-        if expandedTodo == id { expandedTodo = nil }
+    private func highlight(_ item: DetailItem?) {
+        if opensTodosInDialog, case .todo(let id)? = item {
+            focusedTodo = id
+        } else {
+            focusedTodo = nil
+            detail = item
+        }
+    }
+
+    /// Return in the search field opens the first result.
+    func openFirstResult() {
+        guard let first = searchResults.first else {
+            if let project = foundProject { show(.project(project)) }
+            return
+        }
+        listSelection = [first]
+        open(first)
+        focusResults += 1
+    }
+
+    /// Lets go of chosen rows that have left the list: completed, moved away.
+    func keepChosen(in list: [DetailItem]) {
+        guard !chosen.isEmpty else { return }
+        let left = chosen.intersection(list)
+        if left.count != chosen.count { listSelection = left }
+    }
+
+    /// Back to one highlighted row, or none.
+    func clearChosen() { chosen = [] }
+
+    /// What a command acts on: everything chosen together, or what is open or highlighted.
+    var targets: [DetailItem] { chosen.isEmpty ? Array(listSelection) : Array(chosen) }
+
+    /// The todos among them.
+    var targetTodos: [String] {
+        chosen.isEmpty ? currentTodo.map { [$0] } ?? [] : chosen.compactMap { if case .todo(let id) = $0 { id } else { nil } }
+    }
+
+    /// What the menu of one row acts on: everything chosen, if the row is part of that.
+    func targets(at item: DetailItem) -> [DetailItem] { chosen.contains(item) ? Array(chosen) : [item] }
+
+    /// Whether adding a todo to a list says where it went, if that is somewhere else. The popup's list has every todo.
+    func announcesAdded(to list: ListSelection) -> Bool {
+        #if os(macOS)
+        opensTodosInDialog || list != .smart(.inbox)
+        #else
+        true
+        #endif
+    }
+
+    func opensInDialog(_ item: DetailItem) -> Bool {
+        if case .todo = item { opensTodosInDialog } else { false }
+    }
+
+    /// Lets go of what is being deleted, wherever it is open or chosen.
+    /// - Parameter list: the rows in their order: the one after the last takes over the highlight, for the next Delete.
+    func close(_ items: [DetailItem], in list: [DetailItem] = []) {
+        let gone = Set(items)
+        let next = listSelection.isSubset(of: gone) ? list.lastIndex(where: gone.contains).flatMap { last in
+            list[(last + 1)...].first ?? list.last { !gone.contains($0) }
+        } : nil
+        chosen.subtract(gone)
+        if let only = chosen.first, chosen.count == 1 {
+            chosen = []
+            highlight(only)
+        }
+        if let detail, gone.contains(detail) { self.detail = nil }
+        if let id = todoSheet, gone.contains(.todo(id)) { todoSheet = nil }
+        if let id = focusedTodo, gone.contains(.todo(id)) { focusedTodo = nil }
+        if let next { highlight(next) }
     }
 
     func path(_ tab: PhoneTab) -> Binding<[Route]> {
@@ -179,8 +264,8 @@ extension FocusedValues {
 extension AppModel {
     /// A new empty note in the folder (or with the tag) being shown. Returns its ID.
     @discardableResult
-    func createNote(in context: ListSelection?, title: String = "") -> String? {
-        var note = Note(title: title)
+    func createNote(in context: ListSelection?, title: String = "", body: String = "") -> String? {
+        var note = Note(title: title, body: body)
         switch context {
         case .folder(let id): note.folder = id
         case .tag(let tag): note.tags = [tag]
@@ -199,10 +284,11 @@ extension AppModel {
     /// a project gets the project, …). Dates, priority, tags and project typed in the text win.
     ///
     /// - Parameter notes: the description typed beside the title.
+    /// - Parameter announces: says where the todo went when it is not in the list being shown.
     /// - Parameter finish: what the place it was added in still asks for (a board's column, a day, quick filters).
     @discardableResult
     func createTodo(title text: String, in context: ListSelection?, parse: QuickAddResult? = nil,
-                    notes: String = "", finish: (inout Todo) -> Void = { _ in }) -> String? {
+                    notes: String = "", announces: Bool = false, finish: (inout Todo) -> Void = { _ in }) -> String? {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return nil }
         do {
@@ -221,6 +307,8 @@ extension AppModel {
             if case .filter(let id) = context { try store.record(SavedFilter.self, id: id)?.filter.prefill(&todo) }
             finish(&todo)
             try store.save(todo)
+            if !todo.reminders.isEmpty { allowReminders() }
+            if announces { announce(added: todo.id, in: context) }
             return todo.id
         } catch {
             report(error)
@@ -228,9 +316,41 @@ extension AppModel {
         }
     }
 
+    /// "Added to Upcoming · Show": a todo with a date or project of its own may not belong to the list it was added in.
+    private func announce(added id: String, in context: ListSelection?) {
+        guard let item = try? store.context.fetch(FetchDescriptor<TodoItem>(predicate: #Predicate { $0.recordID == id })).first else { return }
+        let today = LocalDate.today()
+        let isShown: Bool = switch context {
+        case .smart(let list): list.includes(item, today: today)
+        case .project(let project): item.projectID == project
+        case .area(let area): item.projectID.flatMap { try? store.record(Project.self, id: $0) }?.area == area
+        case .tag(let tag): item.tagNames.contains { $0.lowercased() == tag.lowercased() }
+        // Filled in so that the filter shows it.
+        case .filter: true
+        default: false
+        }
+        guard !isShown else { return }
+        let lists: [SmartList] = [.today, .upcoming, .someday, .inbox]
+        let home: ListSelection
+        var name: String
+        if let list = lists.first(where: { $0.includes(item, today: today) }) {
+            (home, name) = (.smart(list), list.titleText)
+        } else if let project = item.projectID {
+            (home, name) = (.project(project), ((try? store.record(Project.self, id: project))?.title ?? "").orUntitled(String(localized: "Untitled Project")))
+        } else {
+            (home, name) = (.smart(.anytime), SmartList.anytime.titleText)
+        }
+        show(Toast(symbol: "checklist", text: String(localized: "Added to \(name)"), button: "Show") { shell in
+            shell.show(home)
+            #if os(macOS)
+            shell.focusedTodo = id
+            #endif
+        })
+    }
+
     /// A parser that knows the current projects.
     func quickAddParser(ignoring: Set<String> = []) -> QuickAddParser {
-        let projects = (try? store.context.fetch(FetchDescriptor<ProjectItem>(predicate: #Predicate { $0.deletedAt == nil }))) ?? []
+        let projects = ((try? store.context.fetch(FetchDescriptor<ProjectItem>(predicate: #Predicate { $0.deletedAt == nil }))) ?? []).filter(\.isOpen)
         return QuickAddParser(projects: projects.sortedByOrder().map { .init(id: $0.recordID, title: $0.title) }, ignoring: ignoring)
     }
 
@@ -262,23 +382,6 @@ extension AppModel {
 
     func setTodoDone(_ id: String, _ done: Bool) {
         update(Todo.self, id: id) { $0.setStatus(done ? .done : .todo) }
-    }
-
-    /// Sets "when": a day (keeping the time of day it had), Someday, or nothing.
-    func schedule(_ id: String, _ when: ScheduleChoice) {
-        update(Todo.self, id: id) { t in
-            switch when {
-            case .day(let day):
-                t.start = PlanDate(day, time: t.start?.time)
-                t.someday = false
-            case .someday:
-                t.start = nil
-                t.someday = true
-            case .clear:
-                t.start = nil
-                t.someday = false
-            }
-        }
     }
 }
 

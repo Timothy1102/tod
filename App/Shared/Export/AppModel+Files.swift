@@ -123,7 +123,7 @@ extension AppModel {
             backup.lastReport = report
             backup.error = report.failures.isEmpty
                 ? nil
-                : String(localized: "\(report.failures.count) file(s) could not be copied. They are retried on the next backup.")
+                : String(localized: "\(report.failures.count) files could not be copied. They are retried on the next backup.")
             backup.lastRun = .now
             UserDefaults.standard.set(backup.lastRun, forKey: Self.lastBackupKey)
         case .failure(let error):

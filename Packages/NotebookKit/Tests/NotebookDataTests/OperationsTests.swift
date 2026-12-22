@@ -33,6 +33,99 @@ struct OperationsTests {
         #expect(changes == 2)
     }
 
+    @Test func closingAProjectClosesItsTodosAndReopeningBringsThemBack() throws {
+        let store = try makeStore()
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let project = Project(title: "Move")
+        try store.save(project)
+        var open = Todo(title: "Pack"), done = Todo(title: "Order boxes"), daily = Todo(title: "Water plants")
+        let other = Todo(title: "Elsewhere")
+        open.project = project.id
+        done.project = project.id
+        done.setStatus(.done, now: now.addingTimeInterval(-86400))
+        daily.project = project.id
+        daily.start = PlanDate(.today())
+        daily.setRepeat(Recurrence(.day))
+        for t in [open, done, daily, other] { try store.save(t) }
+
+        try store.closeProject(id: project.id, as: .done, now: now)
+        #expect(try store.record(Project.self, id: project.id)?.status == .done)
+        #expect(try store.record(Project.self, id: project.id)?.completed == now)
+        // Nothing of it is left open, and a repeating todo doesn't start again.
+        #expect(try todos(store).filter { $0.projectID == project.id && $0.isOpen }.isEmpty)
+        #expect(try todos(store).count == 4)
+        #expect(try store.record(Todo.self, id: other.id)?.status == .todo)
+
+        try store.reopenProject(id: project.id)
+        #expect(try store.record(Project.self, id: project.id)?.status == .todo)
+        #expect(try store.record(Project.self, id: project.id)?.completed == nil)
+        #expect(try store.record(Todo.self, id: open.id)?.status == .todo)
+        #expect(try store.record(Todo.self, id: daily.id)?.status == .todo)
+        // Completed before the project was.
+        #expect(try store.record(Todo.self, id: done.id)?.status == .done)
+    }
+
+    @Test func aDuplicateIsOpenAndComesRightAfter() throws {
+        let store = try makeStore()
+        var a = Todo(title: "A", order: "V")
+        a.tags = ["x"]
+        a.body = "Notes\n"
+        a.priority = .high
+        a.addComment("Said something")
+        a.setStatus(.inProgress)
+        let b = Todo(title: "B", order: "k"), same = Todo(title: "Same key", order: "V")
+        for t in [a, b, same] { try store.save(t) }
+        let sub = try #require(try store.addSubtask(to: a.id, title: "Step"))
+        try store.update(Todo.self, id: sub.id) { $0.setStatus(.done) }
+
+        let copy = try #require(try store.duplicateTodo(id: a.id))
+        #expect(copy.title == "A" && copy.tags == ["x"] && copy.body == "Notes\n" && copy.priority == .high)
+        #expect(copy.status == .todo && copy.comments.isEmpty)
+        #expect(copy.order > "V" && copy.order < "k")
+        let subs = try store.subtaskIDs(of: copy.id).compactMap { try store.record(Todo.self, id: $0) }
+        #expect(subs.map(\.title) == ["Step"] && subs[0].status == .todo)
+        #expect(try store.subtaskIDs(of: a.id) == [sub.id])
+    }
+
+    @Test func theLogbookIsGroupedByDayThenMonth() throws {
+        let store = try makeStore()
+        let today = LocalDate.today()
+        func add(_ title: String, daysAgo: Int) throws {
+            var t = Todo(title: title)
+            t.setStatus(.done, now: today.adding(days: -daysAgo).startOfDay().addingTimeInterval(3600))
+            try store.save(t)
+        }
+        for (title, days) in [("a", 0), ("b", 0), ("c", 1), ("d", 70), ("e", 200)] { try add(title, daysAgo: days) }
+        let log = TodoArrangement(try todos(store), scope: .smart(.logbook), options: TodoViewOptions(), today: today)
+        let groups = log.groupsByCompletion(today: today)
+        #expect(groups.map(\.key) == [.day(today), .day(today.adding(days: -1)), .month(CalendarMonth(today.adding(days: -70))),
+                                      .month(CalendarMonth(today.adding(days: -200)))])
+        #expect(groups.map { $0.todos.count } == [2, 1, 1, 1])
+    }
+
+    @Test func theDatabaseMovesInOneStep() throws {
+        let files = FileManager.default
+        let base = files.temporaryDirectory.appending(path: "move-\(UUID().uuidString)", directoryHint: .isDirectory)
+        let new = base.appending(path: "com.example/Database", directoryHint: .isDirectory)
+        try files.createDirectory(at: base, withIntermediateDirectories: true)
+        defer { try? files.removeItem(at: base) }
+        // Nothing there yet: nothing happens.
+        try IndexStore.moveDatabase(name: "Index", from: base, to: new)
+        #expect(!files.fileExists(atPath: new.path))
+
+        let note = Note(title: "Kept")
+        do {
+            let store = IndexStore(container: try IndexStore.makeContainer(name: "Index", folder: base))
+            try store.save(note)
+        }
+        try Data("other app".utf8).write(to: base.appending(path: "Other.store"))
+        try IndexStore.moveDatabase(name: "Index", from: base, to: new)
+        #expect(try files.contentsOfDirectory(atPath: base.path).sorted() == ["Other.store", "com.example"])
+        #expect(try files.contentsOfDirectory(atPath: base.appending(path: "com.example").path) == ["Database"])
+        let moved = IndexStore(container: try IndexStore.makeContainer(name: "Index", folder: new))
+        #expect(try moved.record(Note.self, id: note.id)?.title == "Kept")
+    }
+
     @Test func trashFolderTakesSubfoldersAndNotesAndRestoreBringsThemBack() throws {
         let store = try makeStore()
         let top = Folder(name: "Work"), sub = Folder(name: "Meetings", parent: top.id), other = Folder(name: "Home")

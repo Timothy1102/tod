@@ -231,8 +231,9 @@ final class MenuBarController: NSObject, NSWindowDelegate {
         case ([.command, .shift], "n"): state.newTodo()
         case (.command, "f") where !isInNote, ([.command, .option], "f"): state.focusSearch += 1
         case (.command, "\r"):
-            guard let id = state.shell.currentTodo else { return false }
-            model.toggleDone(id, undoManager: panel.undoManager)
+            let ids = state.shell.targetTodos
+            guard !ids.isEmpty else { return false }
+            model.toggleDone(ids, undoManager: panel.undoManager)
         case (.command, "o"): openMainWindow()
         case (.command, ","): openSettings()
         case (.command, "w"): hide()

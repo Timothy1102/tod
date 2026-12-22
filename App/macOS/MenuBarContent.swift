@@ -147,7 +147,7 @@ struct MenuBarContent: View {
                 Divider()
                 GeometryReader { geo in panes(width: geo.size.width) }
                     .onGeometryChange(for: MenuBarState.Room.self) { .init(width: $0.size.width) } action: { state.room = $0 }
-                    .overlay(alignment: .bottom) { toasts }
+                    .overlay(alignment: .bottom) { ToastView() }
                 if let error = model.errorMessage { errorBar(error) }
             } else {
                 ContentUnavailableView {
@@ -298,7 +298,7 @@ struct MenuBarContent: View {
     @ViewBuilder private var detail: some View {
         switch state.shell.detail {
         case .note(let id): NoteEditorView(noteID: id, showsActionBar: true).id(id)
-        case .todo(let id): TodoDetailView(todoID: id, isCompact: true).scrollContentBackground(.hidden).id(id)
+        case .todo(let id): TodoDetailView(todoID: id, showsActionBar: true).scrollContentBackground(.hidden).id(id)
         case nil:
             Group {
                 switch state.tab {
@@ -311,32 +311,6 @@ struct MenuBarContent: View {
     }
 
     // MARK: Messages
-
-    private var toasts: some View {
-        ZStack {
-            if let toast = model.deletionToast {
-                HStack(spacing: 12) {
-                    Image(systemName: "trash").foregroundStyle(.secondary)
-                    Text("Deleted “\(toast.title)”").lineLimit(1)
-                    Button("Undo") {
-                        model.undoDeletion(toast)
-                        state.shell.detail = toast.item
-                    }
-                    .fontWeight(.semibold)
-                    .buttonStyle(.borderless)
-                }
-                .font(.callout)
-                .padding(.horizontal, 16)
-                .padding(.vertical, 10)
-                .glassEffect(.regular, in: Capsule())
-                .padding(12)
-                .transition(.opacity)
-            } else {
-                CompletionToastView()
-            }
-        }
-        .animation(.snappy(duration: 0.2), value: model.deletionToast)
-    }
 
     /// The main window shows errors as alerts; it may not be open.
     private func errorBar(_ message: String) -> some View {

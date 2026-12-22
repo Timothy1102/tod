@@ -28,7 +28,7 @@ extension AppModel {
 
 extension Int64 {
     /// "12.4 MB", as Finder and Files count.
-    var fileSizeText: String { formatted(.byteCount(style: .file)) }
+    var fileSizeText: String { formatted(.byteCount(style: .file, spellsOutZero: false)) }
 }
 
 /// The total, and what it is made of. A section of a Form: the Mac's Settings and an iPhone sheet.

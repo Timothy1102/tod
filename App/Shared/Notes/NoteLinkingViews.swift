@@ -30,7 +30,7 @@ struct DailyNoteHeader: View {
                 Button {
                     withAnimation(.snappy(duration: 0.2)) { expanded.toggle() }
                 } label: {
-                    Label(shown.isEmpty ? String(localized: "No todos") : String(localized: "\(shown.count) todo(s)"),
+                    Label(shown.isEmpty ? String(localized: "No todos") : String(localized: "\(shown.count) todos"),
                           systemImage: expanded ? "chevron.down" : "chevron.right")
                         .font(.subheadline)
                 }
@@ -265,7 +265,7 @@ struct BacklinksBar: View {
                 .padding(.vertical, 8)
             }
             .accessibilityElement(children: .contain)
-            .accessibilityLabel(Text("Linked from \(links.count) note(s)"))
+            .accessibilityLabel(Text("Linked from \(links.count) notes"))
         }
     }
 }

@@ -29,7 +29,7 @@ struct TodoScreenData {
     /// Projects of the area being shown.
     var areaProjects: [ProjectItem] {
         guard case .area(let id) = selection else { return [] }
-        return projects.filter { $0.areaID == id }
+        return projects.filter { $0.areaID == id && $0.isOpen }
     }
 
     /// The todo's project, where that is not already clear from the list.
@@ -96,14 +96,14 @@ struct TodoScreen: View {
         .navigationSubtitle(subtitle(data))
         .toolbar { toolbar(data) }
         #if os(iOS)
-        // The project header already shows the name in large type; boards and calendars need the room.
+        // Its subtitle says how far a project is; boards and calendars need the room.
         .navigationBarTitleDisplayMode(isProject || data.options.layout != .list ? .inline : .automatic)
         #endif
     }
 
     @ToolbarContentBuilder
     private func toolbar(_ data: TodoScreenData) -> some ToolbarContent {
-        if case .project(let id) = selection, data.options.layout != .list {
+        if case .project(let id) = selection {
             ToolbarItem(placement: .primaryAction) {
                 Button("Project Details", systemImage: "info.circle") { showsProjectDetails = true }
                     .help("Name, notes, deadline and area")
@@ -163,30 +163,58 @@ struct TodoScreen: View {
         }
     }
 
-    /// On a board or calendar a project shows how far it is, as its header is not there.
+    /// Today says which day it is, a project how far it is and when it is due.
     private func subtitle(_ data: TodoScreenData) -> String {
-        guard case .project(let id) = selection, data.options.layout != .list else { return "" }
+        if selection == .smart(.today) { return data.today.startOfDay().formatted(.dateTime.weekday(.wide).day().month(.wide)) }
+        guard case .project(let id) = selection, let project = projects.first(where: { $0.recordID == id }) else { return "" }
         let mine = todos.filter { $0.projectID == id }
-        return mine.isEmpty ? "" : String(localized: "\(mine.count { !$0.isOpen }) of \(mine.count) done")
+        var parts: [String] = []
+        if !mine.isEmpty { parts.append(String(localized: "\(mine.count { !$0.isOpen }) of \(mine.count) done")) }
+        // Over the list there is a red line for a deadline that has passed.
+        let isOverdue = project.isOverdue(today: data.today)
+        if let deadline = project.deadlineDate, project.isOpen, !isOverdue || data.options.layout != .list {
+            parts.append(isOverdue ? String(localized: "Was due \(deadline.displayText)") : String(localized: "Due \(deadline.displayText)"))
+        }
+        return parts.joined(separator: " · ")
     }
 }
 
-/// The project's fields in a popover, for the layouts without the header.
+/// The project's fields in a popover, and the ways to finish it.
 private struct ProjectDetails: View {
     let projectID: String
+    @Environment(\.dismiss) private var dismiss
+    @Query private var items: [ProjectItem]
+
+    init(projectID: String) {
+        self.projectID = projectID
+        _items = Query(filter: #Predicate<ProjectItem> { $0.recordID == projectID })
+    }
 
     var body: some View {
         #if os(macOS)
-        CardForm { ProjectHeader(projectID: projectID) }
+        form
             .formStyle(.grouped)
             .frame(width: 360)
-            .frame(minHeight: 200, maxHeight: 420)
+            .frame(minHeight: 200, maxHeight: 480)
             .fixedSize(horizontal: false, vertical: true)
         #else
-        SheetFrame(title: "Project Details") {
-            CardForm { ProjectHeader(projectID: projectID) }
-        }
+        SheetFrame(title: "Project Details") { form }
         #endif
+    }
+
+    private var form: some View {
+        CardForm {
+            ProjectFields(projectID: projectID)
+            if let project = items.first {
+                Section {
+                    // The question it may ask is the window's, so this closes first.
+                    CloseProjectItems(project: project, willClose: { dismiss() })
+                }
+                #if os(macOS)
+                .buttonStyle(.borderless)
+                #endif
+            }
+        }
     }
 }
 

@@ -118,7 +118,10 @@ struct ColumnArranger: NSViewRepresentable {
             }
             let hidesDetail = end == nil
             guard animates else {
+                let frame = window?.frame
                 detail.isCollapsed = hidesDetail
+                // The note takes its room from the list. By itself AppKit makes the window wider for it.
+                if let window, let frame, window.frame.width > frame.width { window.setFrame(frame, display: true) }
                 if let end { view.setPosition(end, ofDividerAt: 1) }
                 return
             }
@@ -126,6 +129,7 @@ struct ColumnArranger: NSViewRepresentable {
             NSAnimationContext.runAnimationGroup { context in
                 context.duration = 0.25
                 context.allowsImplicitAnimation = true
+                detail.collapseBehavior = .preferResizingSiblingsWithFixedSplitView
                 detail.animator().isCollapsed = hidesDetail
                 if let end { view.setPosition(end, ofDividerAt: 1) }
                 view.layoutSubtreeIfNeeded()

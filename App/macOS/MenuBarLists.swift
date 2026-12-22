@@ -18,6 +18,7 @@ struct MenuBarTodoList: View {
         let title: String
         var isOverdue = false
         let todos: [TodoItem]
+        var implied = TodoFacts.Implied()
     }
 
     var body: some View {
@@ -27,18 +28,19 @@ struct MenuBarTodoList: View {
         let arrangement = arrange(today)
         let titles = Dictionary(projects.map { ($0.recordID, $0.title) }, uniquingKeysWith: { a, _ in a })
         let progress = SubtaskProgress(subtasks)
-        let row = { (todo: TodoItem) in
+        let row = { (todo: TodoItem, section: TodoSection?) in
             TodoLinkRow(todo: todo, projectTitle: state.project == nil && grouping != .project ? todo.projectID.flatMap { titles[$0] } : nil,
-                        today: today, subtasks: progress[todo.recordID])
+                        today: today, subtasks: progress[todo.recordID], implied: section?.implied ?? .init())
         }
-        ItemList {
+        let sections = sections(arrangement, titles: titles, today: today)
+        ItemList(order: (sections.flatMap(\.todos) + (showsCompleted ? arrangement.completed : [])).map { .todo($0.recordID) }) {
             Section {
                 NewTodoField(context: state.project.map { .project($0) } ?? .smart(.inbox))
                     .textFieldStyle(.plain)
             }
-            ForEach(sections(arrangement, titles: titles, today: today)) { section in
+            ForEach(sections) { section in
                 Section {
-                    ForEach(section.todos) { row($0) }
+                    ForEach(section.todos) { row($0, section) }
                 } header: {
                     HStack {
                         Text(section.title).foregroundStyle(section.isOverdue ? Color.red : Color.secondary)
@@ -49,7 +51,7 @@ struct MenuBarTodoList: View {
             }
             if !arrangement.completed.isEmpty {
                 Section {
-                    if showsCompleted { ForEach(arrangement.completed) { row($0) } }
+                    if showsCompleted { ForEach(arrangement.completed) { row($0, nil) } }
                 } header: {
                     Button {
                         withAnimation(.snappy(duration: 0.2)) { showsCompleted.toggle() }
@@ -89,11 +91,16 @@ struct MenuBarTodoList: View {
             if key == .range(.none) {
                 return [
                     TodoSection(id: "none", title: key.title(projects: titles), todos: todos.filter { !$0.someday }),
-                    TodoSection(id: "someday", title: SmartList.someday.titleText, todos: todos.filter(\.someday)),
+                    TodoSection(id: "someday", title: SmartList.someday.titleText, todos: todos.filter(\.someday), implied: .init(someday: true)),
                 ].filter { !$0.todos.isEmpty }
             }
             let title = key == .all ? String(localized: "Open") : key.title(projects: titles)
-            return [TodoSection(id: "\(key)", title: title, isOverdue: key == .range(.overdue), todos: todos)]
+            let day: LocalDate? = switch key {
+            case .range(.today): today
+            case .range(.tomorrow): today.adding(days: 1)
+            default: nil
+            }
+            return [TodoSection(id: "\(key)", title: title, isOverdue: key == .range(.overdue), todos: todos, implied: .init(day: day))]
         }
     }
 }
@@ -163,7 +170,7 @@ struct MenuBarListOptions: View {
                 if !projects.isEmpty {
                     Picker("Project", selection: $state.project) {
                         Text("All Projects").tag(String?.none)
-                        ForEach(projects.sortedByOrder()) { Text($0.title.orUntitled(String(localized: "Untitled Project"))).tag(Optional($0.recordID)) }
+                        ForEach(projects.offered(with: state.project)) { Text($0.displayTitle).tag(Optional($0.recordID)) }
                     }
                     .pickerStyle(.menu)
                 }

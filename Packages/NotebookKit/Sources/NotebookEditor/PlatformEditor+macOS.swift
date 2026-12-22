@@ -84,7 +84,8 @@ final class EditorTextView: NSTextView, EditorHost {
     var editorStyle = EditorStyle()
 
     override func setFrameSize(_ newSize: NSSize) {
-        let inset = editorStyle.horizontalInset(width: newSize.width)
+        // Of the whole width: beside a scroll bar that is always there, the text would not line up with the title.
+        let inset = editorStyle.horizontalInset(width: enclosingScrollView?.frame.width ?? newSize.width)
         if textContainerInset.width != inset { textContainerInset.width = inset }
         super.setFrameSize(newSize)
     }
@@ -116,6 +117,12 @@ final class EditorTextView: NSTextView, EditorHost {
             }
             if let anchor = engine.linkedTodoBadge(at: p, layoutManager: layout), let open = controller?.openLink {
                 open(.todo(anchor: anchor))
+                return
+            }
+            // A plain click puts the cursor into an address, to change it.
+            if event.modifierFlags.contains(.command), let i = engine.characterIndex(at: p, layoutManager: layout), let open = controller?.openLink,
+               case .url(let url)? = engine.link(at: i) {
+                open(.url(url))
                 return
             }
             // Double-click an image or file to open it.
@@ -329,6 +336,21 @@ final class EditorCoordinator: NSObject, NSTextViewDelegate, NSTextStorageDelega
 
     // MARK: EditorPlatformCommands
 
+    func find(_ action: EditorController.FindAction) {
+        guard let textView else { return }
+        // Text finder actions are told apart by the sender's tag.
+        let sender = NSMenuItem()
+        sender.tag = switch action {
+        case .show: NSTextFinder.Action.showFindInterface.rawValue
+        case .replace: NSTextFinder.Action.showReplaceInterface.rawValue
+        case .next: NSTextFinder.Action.nextMatch.rawValue
+        case .previous: NSTextFinder.Action.previousMatch.rawValue
+        }
+        textView.performTextFinderAction(sender)
+    }
+
+    var isFinding: Bool { textView?.enclosingScrollView?.isFindBarVisible == true }
+
     var canTakePhoto: Bool { false }
     func choosePhotos() { chooseFiles() }
     func takePhoto() {}
@@ -368,6 +390,7 @@ final class EditorCoordinator: NSObject, NSTextViewDelegate, NSTextStorageDelega
         view.usesFontPanel = false
         view.isAutomaticLinkDetectionEnabled = false
         view.isAutomaticDataDetectionEnabled = false
+        TextChecking.shared.apply(to: view)
         view.editorStyle = engine.theme.style
         view.textContainerInset = NSSize(width: engine.theme.style.horizontalInset(width: view.frame.width), height: 10)
         view.setAccessibilityLabel(String(localized: "Note text"))

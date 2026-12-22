@@ -7,7 +7,8 @@ import SwiftUI
 /// its own saves coming back (ignored: you may have typed more since) from changes made
 /// elsewhere, such as sync (adopted, unless you have unsaved typing, which then wins).
 struct DraftText: View {
-    enum Style { case field, multiline, editor }
+    /// `title` wraps like `multiline`, but Return ends it instead of starting a new line.
+    enum Style { case field, title, multiline, editor }
 
     let value: String
     var prompt: LocalizedStringKey = ""
@@ -15,14 +16,25 @@ struct DraftText: View {
     var focus: FocusState<Bool>.Binding?
     let commit: (String) -> Void
 
-    @State private var text = ""
+    @State private var text: String
     /// The value the text was last in agreement with: adopted from the store or committed to it.
-    @State private var base: String?
+    @State private var base: String
     /// Recent commits, so their echoes from the store are not mistaken for outside changes.
     @State private var recentCommits: [String] = []
     @State private var pending: Task<Void, Never>?
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.labelsVisibility) private var labels
+
+    init(value: String, prompt: LocalizedStringKey = "", style: Style = .field, focus: FocusState<Bool>.Binding? = nil,
+         commit: @escaping (String) -> Void) {
+        self.value = value
+        self.prompt = prompt
+        self.style = style
+        self.focus = focus
+        self.commit = commit
+        _text = State(initialValue: value)
+        _base = State(initialValue: value)
+    }
 
     var body: some View {
         // A Mac form shows the label beside the field. Where labels are hidden it has to be the placeholder.
@@ -31,6 +43,9 @@ struct DraftText: View {
             switch style {
             case .field:
                 TextField(prompt, text: $text, prompt: placeholder)
+            case .title:
+                TextField(prompt, text: $text, prompt: placeholder, axis: .vertical)
+                    .submitLabel(.done)
             case .multiline:
                 TextField(prompt, text: $text, prompt: placeholder, axis: .vertical)
             case .editor:
@@ -43,16 +58,20 @@ struct DraftText: View {
             }
         }
         .modifier(OptionalFocus(binding: focus))
-        .onAppear {
-            if base == nil { text = value; base = value }
-        }
         .onChange(of: value) { _, new in
             if recentCommits.contains(new) { return }
             // Changed elsewhere. Adopt it unless there is unsaved typing.
             if text == base { text = new }
             base = new
         }
-        .onChange(of: text) { _, new in
+        .onChange(of: text) { old, new in
+            if style == .title, new.contains(where: \.isNewline) {
+                // Return, in a field that wraps. Pasted lines are joined instead.
+                let typed = new.count == old.count + 1
+                text = typed ? old : new.split(whereSeparator: \.isNewline).joined(separator: " ")
+                if typed { focus?.wrappedValue = false }
+                return
+            }
             guard new != base else { return }
             pending?.cancel()
             pending = Task {

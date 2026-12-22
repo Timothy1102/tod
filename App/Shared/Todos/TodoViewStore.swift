@@ -68,6 +68,8 @@ extension ListSelection {
         switch self {
         // By day.
         case .smart(.upcoming): return .date
+        // What is overdue comes first.
+        case .smart(.today): return .date
         case .area: return .project
         default: return .none
         }
@@ -175,7 +177,9 @@ extension TodoGroupKey {
         case .range(.next7Days): String(localized: "Next 7 Days")
         case .range(.later): String(localized: "Later")
         case .range(.none): String(localized: "No Date")
-        case .day(let day): day.startOfDay().formatted(.dateTime.weekday(.wide).day().month(.wide))
+        case .day(let day): day.headerText
+        case .month(let month):
+            month.firstDay.startOfDay().formatted(month.year == LocalDate.today().year ? .dateTime.month(.wide) : .dateTime.month(.wide).year())
         }
     }
 
@@ -184,7 +188,7 @@ extension TodoGroupKey {
         case .status(let s): s.symbol
         case .priority: "exclamationmark"
         case .project: "folder"
-        case .all, .range, .day: "calendar"
+        case .all, .range, .day, .month: "calendar"
         }
     }
 

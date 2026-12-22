@@ -39,7 +39,7 @@ struct ReminderDeliverySection: View {
 
     var body: some View {
         @Bindable var model = model
-        Section("Reminders") {
+        Section {
             Picker("Alerts on this Mac", selection: $model.reminderDelivery) {
                 ForEach(ReminderDelivery.allCases) { Text($0.title).tag($0) }
             }
@@ -80,6 +80,24 @@ struct ReminderDeliveryMenu: View {
             }
         } label: {
             Label("Reminder Alerts", systemImage: model.mirrorProblem == nil ? "bell" : "bell.badge")
+        }
+    }
+}
+
+/// In Today, while there are reminders (from another device) and this one was never asked whether they may alert.
+struct ReminderPermissionRow: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        Section {
+            HStack(spacing: 10) {
+                Image(systemName: "bell.badge").foregroundStyle(.orange).accessibilityHidden(true)
+                Text("Your reminders can’t alert on this device yet.").font(.callout)
+                Spacer(minLength: 0)
+                Button("Allow…") { model.allowReminders() }
+                    .buttonStyle(.borderless)
+                    .fontWeight(.semibold)
+            }
         }
     }
 }

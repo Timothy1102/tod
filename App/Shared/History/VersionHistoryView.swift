@@ -78,7 +78,7 @@ struct VersionHistoryView: View {
                         }
                     }
                 } footer: {
-                    Text("Versions are kept on this device only. Notes keep an earlier version at most every 10 minutes while you edit; the side that lost a conflict is always kept.")
+                    ListFooter("Versions are kept on this device only. Notes keep an earlier version at most every 10 minutes while you edit; the side that lost a conflict is always kept.")
                 }
             }
             .overlay {

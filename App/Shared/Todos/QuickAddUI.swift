@@ -45,7 +45,7 @@ struct QuickAddChips: View {
         if let start = result.start {
             out.append(Chip(field: .start, symbol: start.time == nil ? "calendar" : "bell", text: start.displayText, color: .orange))
         }
-        if result.someday { out.append(Chip(field: .someday, symbol: "archivebox", text: String(localized: "Someday"), color: .brown)) }
+        if result.someday { out.append(Chip(field: .someday, symbol: SmartList.someday.systemImage, text: String(localized: "Someday"), color: .indigo)) }
         if let deadline = result.deadline {
             out.append(Chip(field: .deadline, symbol: "flag", text: String(localized: "Due \(deadline.displayText)"), color: .red))
         }
@@ -68,15 +68,16 @@ struct QuickAddChips: View {
 
 /// The "When" choices as a sheet (iPhone swipe action): quick picks and a calendar.
 struct ScheduleSheet: View {
-    let todoID: String
+    let todoIDs: [String]
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.undoManager) private var undoManager
     @Query private var items: [TodoItem]
     @State private var day = Date.now
 
-    init(todoID: String) {
-        self.todoID = todoID
-        _items = Query(filter: #Predicate<TodoItem> { $0.recordID == todoID })
+    init(todoIDs: [String]) {
+        self.todoIDs = todoIDs
+        _items = Query(filter: #Predicate<TodoItem> { todoIDs.contains($0.recordID) })
     }
 
     var body: some View {
@@ -87,7 +88,7 @@ struct ScheduleSheet: View {
                     choice("Tomorrow", "sunrise.fill", .orange, .tomorrow)
                     choice("This Weekend", "sofa.fill", .blue, .weekend)
                     choice("Next Week", "calendar.badge.clock", model.appearance.accentColor, .nextWeek)
-                    choice("Someday", "archivebox.fill", .brown, .someday)
+                    choice("Someday", "moon.zzz.fill", .indigo, .someday)
                 }
                 Section {
                     DatePicker("Date", selection: $day, in: Calendar.current.startOfDay(for: .now)..., displayedComponents: .date)
@@ -119,45 +120,8 @@ struct ScheduleSheet: View {
     }
 
     private func pick(_ c: ScheduleChoice) {
-        model.schedule(todoID, c)
+        model.schedule(todoIDs, c, undoManager: undoManager)
         dismiss()
-    }
-}
-
-/// "Completed “…” · Undo", floating at the bottom of the window for a few seconds.
-struct CompletionToastView: View {
-    @Environment(AppModel.self) private var model
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    var body: some View {
-        ZStack {
-            if let toast = model.completionToast {
-                HStack(spacing: 12) {
-                    Image(systemName: "checkmark.circle.fill").foregroundStyle(.tint)
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text("Completed “\(toast.title)”").lineLimit(1)
-                        if let next = toast.next {
-                            Label("Next: \(next)", systemImage: "repeat")
-                                .labelStyle(CompactLabelStyle())
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-                    Button("Undo") { model.reopen(toast.todoID, to: toast.before) }
-                        .fontWeight(.semibold)
-                        .buttonStyle(.borderless)
-                }
-                .font(.callout)
-                .padding(.horizontal, 16)
-                .padding(.vertical, 10)
-                .glassEffect(.regular, in: Capsule())
-                // A long title must not make it touch the edges of the screen.
-                .padding(.horizontal, 16)
-                .padding(.bottom, 12)
-                .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
-            }
-        }
-        .animation(.snappy(duration: 0.25), value: model.completionToast)
     }
 }
 

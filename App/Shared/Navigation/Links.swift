@@ -40,16 +40,48 @@ struct ItemLink<Label: View>: View {
     }
 }
 
-/// A list whose rows are `ItemLink`s: bound to the highlighted or open record on Mac.
+/// A list whose rows are `ItemLink`s. On the Mac it is bound to the highlighted or open records: Return opens a todo,
+/// Delete deletes what is highlighted, and with several rows chosen a bar at the bottom changes them all.
 struct ItemList<Content: View>: View {
+    /// The rows in their order, so that the next one is highlighted after a delete.
+    var order: [DetailItem] = []
     @Environment(ShellState.self) private var shell
+    @Environment(AppModel.self) private var model
+    @Environment(\.undoManager) private var undoManager
     @ViewBuilder let content: () -> Content
+    #if os(macOS)
+    @State private var width: CGFloat = 0
+    private static var maxWidth: CGFloat { 900 }
+    #endif
 
     var body: some View {
         #if os(macOS)
         @Bindable var shell = shell
         List(selection: $shell.listSelection, content: content)
+            // In a wide window the rows stay together in the middle, instead of a title at one end and its icons at the other.
+            .safeAreaPadding(.horizontal, max((width - Self.maxWidth) / 2, 0))
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
             .modifier(OnCanvas())
+            .onKeyPress(.return) {
+                guard !NSApp.isTyping, shell.chosen.isEmpty, let id = shell.currentTodo, shell.openItem != .todo(id) else { return .ignored }
+                shell.open(.todo(id))
+                return .handled
+            }
+            .onKeyPress(.escape) {
+                guard !shell.chosen.isEmpty else { return .ignored }
+                shell.clearChosen()
+                return .handled
+            }
+            .onDeleteCommand(perform: shell.targets.isEmpty ? nil : {
+                let items = shell.targets
+                shell.close(items, in: order)
+                model.trash(items, undoManager: undoManager)
+            })
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                if !shell.chosen.isEmpty { SelectionBar() }
+            }
+            .animation(.snappy(duration: 0.2), value: shell.chosen.isEmpty)
+            .onChange(of: order) { shell.keepChosen(in: order) }
         #else
         CardList(content: content)
         #endif

@@ -3,7 +3,7 @@ import NotebookCore
 import NotebookData
 import SwiftUI
 
-// Moving todos between columns and days, and changing their status. Every change can be undone with ⌘Z.
+// Changing todos from menus, by dragging or several at once. Every change can be undone with ⌘Z.
 
 extension AppModel {
     /// Runs an edit of one todo so that Undo puts back what it changed.
@@ -13,6 +13,7 @@ extension AppModel {
         guard let before, let after = try? store.record(Todo.self, id: id), after != before else { return }
         undoManager?.registerUndo(withTarget: self) { model in
             MainActor.assumeIsolated {
+                model.toast = nil
                 // Undoing registers the way forward again.
                 model.undoable(id, name, undoManager) {
                     try model.store.update(Todo.self, id: id) { t in
@@ -24,6 +25,7 @@ extension AppModel {
                         t.someday = before.someday
                         t.deadline = before.deadline
                         t.order = before.order
+                        t.tags = before.tags
                     }
                 }
             }
@@ -31,11 +33,63 @@ extension AppModel {
         undoManager?.setActionName(name)
     }
 
+    /// Changes todos so that one Undo puts them all back.
+    func edit(_ ids: [String], _ name: String, _ undoManager: UndoManager?, _ change: (inout Todo) -> Void) {
+        for id in ids {
+            undoable(id, name, undoManager) { try store.update(Todo.self, id: id, change) }
+        }
+    }
+
+    /// Several at once; completing them shows one message.
+    func setStatus(_ ids: [String], _ status: TodoStatus, undoManager: UndoManager?) {
+        guard ids.count > 1, status == .done else { return ids.forEach { setStatus($0, status, undoManager: undoManager) } }
+        complete(ids.filter { (try? store.record(Todo.self, id: $0))?.status != .done }, undoManager: undoManager)
+    }
+
+    /// Sets "when": a day (keeping the time of day it had), Someday, or nothing.
+    func schedule(_ ids: [String], _ when: ScheduleChoice, undoManager: UndoManager? = nil) {
+        edit(ids, String(localized: "Change Date"), undoManager) { t in
+            switch when {
+            case .day(let day):
+                t.start = PlanDate(day, time: t.start?.time)
+                t.someday = false
+            case .someday:
+                t.start = nil
+                t.someday = true
+            case .clear:
+                t.start = nil
+                t.someday = false
+            }
+        }
+    }
+
+    /// "Move All to Today": what is overdue is due today, and planned for today if it was planned before.
+    func moveToToday(_ ids: [String], undoManager: UndoManager?) {
+        let today = LocalDate.today()
+        let before = ids.compactMap { try? store.record(Todo.self, id: $0) }
+        edit(ids, String(localized: "Move to Today"), undoManager) { t in
+            if let d = t.deadline, d.day < today { t.deadline = PlanDate(today, time: d.time) }
+            if let s = t.start, s.day < today { t.start = PlanDate(today, time: s.time) }
+        }
+        show(Toast(symbol: "star.fill", text: String(localized: "Moved \(before.count) todos to today")) { [weak self] _ in
+            for old in before { self?.update(Todo.self, id: old.id) { $0.start = old.start; $0.deadline = old.deadline } }
+        })
+    }
+
+    /// Adds the tag to all of them, or takes it away if they all have it.
+    func toggleTag(_ tag: String, on ids: [String], undoManager: UndoManager?) {
+        let key = tag.lowercased()
+        let all = ids.allSatisfy { id in (try? store.record(Todo.self, id: id))?.tags.contains { $0.lowercased() == key } == true }
+        edit(ids, String(localized: "Change Tags"), undoManager) { t in
+            t.tags = all ? t.tags.filter { $0.lowercased() != key } : TagList.normalized(t.tags + [tag])
+        }
+    }
+
     /// Completing goes the same way as the checkbox: the message with Undo, repeats, linked checklist lines.
     func setStatus(_ id: String, _ status: TodoStatus, undoManager: UndoManager?) {
         guard let todo = try? store.record(Todo.self, id: id), todo.status != status else { return }
         if status == .done {
-            complete(id, title: todo.title, undoManager: undoManager)
+            complete([id], undoManager: undoManager)
             return
         }
         undoable(id, String(localized: "Change Status"), undoManager) {
@@ -50,7 +104,7 @@ extension AppModel {
     func moveCard(_ id: String, to group: TodoGroupKey, at index: Int?, among others: [String], undoManager: UndoManager?) {
         guard let todo = try? store.record(Todo.self, id: id) else { return }
         if group == .status(.done) {
-            if todo.status.isOpen { complete(id, title: todo.title, lingers: false, undoManager: undoManager) }
+            if todo.status.isOpen { complete([id], lingers: false, undoManager: undoManager) }
             return
         }
         undoable(id, String(localized: "Move Todo"), undoManager) {
@@ -66,6 +120,28 @@ extension AppModel {
                 t.start = day.map { PlanDate($0, time: t.start?.time) }
                 t.someday = false
             }
+        }
+    }
+
+    func moveDeadline(_ ids: [String], to day: LocalDate?, undoManager: UndoManager?) {
+        for id in ids { moveDeadline(id, to: day, undoManager: undoManager) }
+    }
+
+    /// A second todo like this one, highlighted, or open if the first is.
+    func duplicateTodo(_ id: String, shell: ShellState, undoManager: UndoManager?) {
+        perform {
+            guard let copy = try store.duplicateTodo(id: id) else { return }
+            #if os(macOS)
+            if shell.openItem == .todo(id) { shell.open(.todo(copy.id)) } else { shell.listSelection = [.todo(copy.id)] }
+            #endif
+            show(Toast(symbol: "plus.square.on.square", text: String(localized: "Duplicated “\(copy.title.orUntitled())”")) { [weak self] shell in
+                shell.close([.todo(copy.id)])
+                self?.perform { try self?.store.trashTodo(id: copy.id) }
+            })
+            undoManager?.registerUndo(withTarget: self) { model in
+                MainActor.assumeIsolated { model.trashTodo(copy.id, undoManager: undoManager) }
+            }
+            undoManager?.setActionName(String(localized: "Duplicate Todo"))
         }
     }
 

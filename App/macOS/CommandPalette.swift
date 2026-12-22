@@ -39,6 +39,7 @@ struct CommandPalette: View {
     @Environment(ShellState.self) private var shell
     @Environment(PromptState.self) private var prompts
     @Environment(\.openSettings) private var openSettings
+    @Environment(\.openWindow) private var openWindow
     @Environment(\.undoManager) private var undoManager
     @State private var text = ""
     @State private var chosen = 0
@@ -222,7 +223,7 @@ struct CommandPalette: View {
     }
 
     private var commands: [PaletteEntry] {
-        let model = model, shell = shell, prompts = prompts, openSettings = openSettings, undoManager = undoManager, editor = editor
+        let model = model, shell = shell, prompts = prompts, openSettings = openSettings, openWindow = openWindow, undoManager = undoManager, editor = editor
         var out: [PaletteEntry] = []
         // What is open comes first: its commands are the likeliest.
         switch shell.currentTodo.map(DetailItem.todo) ?? shell.detail {
@@ -238,20 +239,23 @@ struct CommandPalette: View {
                             working ? "circle" : "circle.lefthalf.filled", "status start working doing", shortcut: working ? "" : "⌥⌘P") {
                         model.setStatus(id, working ? .todo : .inProgress, undoManager: undoManager)
                     },
-                    command("today", String(localized: "Start Todo Today"), "star", "schedule when", shortcut: "⌘T") { model.schedule(id, .today) },
-                    command("tomorrow", String(localized: "Start Todo Tomorrow"), "sunrise", "schedule when", shortcut: "⌥⌘T") { model.schedule(id, .tomorrow) },
-                    command("nextweek", String(localized: "Start Todo Next Week"), "calendar.badge.clock", "schedule when") { model.schedule(id, .nextWeek) },
-                    command("someday", String(localized: "Move Todo to Someday"), "archivebox", "schedule later", shortcut: "⌥⌘S") { model.schedule(id, .someday) },
-                    command("cleardate", String(localized: "Clear Todo’s Date"), "xmark.circle", "schedule when") { model.schedule(id, .clear) },
+                    command("today", String(localized: "Start Todo Today"), "star", "schedule when", shortcut: "⌘T") { model.schedule([id], .today, undoManager: undoManager) },
+                    command("tomorrow", String(localized: "Start Todo Tomorrow"), "sunrise", "schedule when", shortcut: "⌥⌘T") { model.schedule([id], .tomorrow, undoManager: undoManager) },
+                    command("nextweek", String(localized: "Start Todo Next Week"), "calendar.badge.clock", "schedule when") { model.schedule([id], .nextWeek, undoManager: undoManager) },
+                    command("someday", String(localized: "Move Todo to Someday"), SmartList.someday.systemImage, "schedule later", shortcut: "⌥⌘S") { model.schedule([id], .someday, undoManager: undoManager) },
+                    command("cleardate", String(localized: "Clear Todo’s Date"), "xmark.circle", "schedule when") { model.schedule([id], .clear, undoManager: undoManager) },
                 ]
                 out += Priority.allCases.reversed().map { p in
                     command("priority-\(p.rawValue)", String(localized: "Set \(p.title)"), "exclamationmark", "todo important") {
-                        model.update(Todo.self, id: id) { $0.priority = p }
+                        model.edit([id], String(localized: "Change Priority"), undoManager) { $0.priority = p }
                     }
                 }
-                out.append(command("deletetodo", String(localized: "Delete Todo"), "trash", "remove") {
-                    shell.close(todo: id)
-                    model.trashTodo(id)
+                out.append(command("duplicatetodo", String(localized: "Duplicate Todo"), "plus.square.on.square", "copy", shortcut: "⌘D") {
+                    model.duplicateTodo(id, shell: shell, undoManager: undoManager)
+                })
+                out.append(command("deletetodo", String(localized: "Delete Todo"), "trash", "remove", shortcut: "⌘⌫") {
+                    shell.close([.todo(id)])
+                    model.trashTodo(id, undoManager: undoManager)
                 })
             }
         case .note(let id)?:
@@ -264,8 +268,8 @@ struct CommandPalette: View {
                         model.setArchived(id, !note.archived)
                     },
                     command("deletenote", String(localized: "Delete Note"), "trash", "remove") {
-                        shell.detail = nil
-                        model.perform { try model.store.trash(Note.self, id: id) }
+                        shell.close([.note(id)])
+                        model.trashNote(id, undoManager: undoManager)
                     },
                 ]
             }
@@ -328,6 +332,7 @@ struct CommandPalette: View {
             command("import", String(localized: "Import Markdown Files…"), "square.and.arrow.down.on.square", shortcut: "⇧⌘I") { model.requestImport() },
             command("export", String(localized: "Export a Tidy Copy…"), "square.and.arrow.up.on.square") { model.requestTidyExport() },
             command("settings", String(localized: "Settings…"), "gearshape", "preferences options accent font", shortcut: "⌘,") { openSettings() },
+            command("shortcuts", String(localized: "Keyboard Shortcuts and Quick Add"), "keyboard", "help keys syntax", shortcut: "⌘/") { openWindow(id: HelpWindow.id) },
         ]
         out = out.isEmpty ? creating : Array(out.prefix(2)) + creating + Array(out.dropFirst(2))
         out += layouts + other
@@ -356,7 +361,7 @@ struct CommandPalette: View {
         let areas = (try? context.fetch(FetchDescriptor<AreaItem>(predicate: #Predicate { $0.deletedAt == nil }))) ?? []
         let areaNames = Dictionary(areas.map { ($0.recordID, $0.name) }, uniquingKeysWith: { a, _ in a })
         let projects = (try? context.fetch(FetchDescriptor<ProjectItem>(predicate: #Predicate { $0.deletedAt == nil }))) ?? []
-        out += projects.sortedByOrder().map { p in
+        out += projects.offered().map { p in
             let area = p.areaID.flatMap { areaNames[$0] }
             return list(.project(p.recordID), "project-" + p.recordID, p.title.orUntitled(String(localized: "Untitled Project")), "circle.dashed",
                         detail: area ?? String(localized: "Project"))

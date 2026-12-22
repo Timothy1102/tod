@@ -37,7 +37,7 @@ struct ViewOptionsTests {
         #expect(!o.reversed)
         #expect(o.dates == .any)
         #expect(o.span == .week)
-        #expect(o.showsUndated)
+        #expect(o.showsUndated == nil)
         #expect(try JSONDecoder().decode(TodoViewOptions.self, from: Data("{}".utf8)) == TodoViewOptions())
     }
 

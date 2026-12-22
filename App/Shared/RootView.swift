@@ -14,6 +14,8 @@ struct RootView: View {
             if model.hasFolder {
                 #if os(macOS)
                 MacShell()
+                    // Smaller than this a note next to its list can't be read.
+                    .frame(minWidth: 800, minHeight: 500)
                 #else
                 PhoneShell()
                 #endif
@@ -98,8 +100,11 @@ struct OnboardingView: View {
                 .frame(width: 88, height: 88)
                 .padding(.bottom, 8)
                 .accessibilityHidden(true)
-            Text("Choose your notebook folder")
-                .font(.title2.bold())
+            Text("Welcome to Tod")
+                .font(.title.bold())
+            Text("Your todos and notes in one place, on your Mac and iPhone. Add a todo the way you would say it, such as “Call Anna tomorrow 5pm”.")
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: 420)
             Text(explanation)
                 .multilineTextAlignment(.center)
                 .foregroundStyle(.secondary)
@@ -123,7 +128,7 @@ struct OnboardingView: View {
     }
 
     private var explanation: String {
-        var text = String(localized: "Create a folder in iCloud Drive (for example “Tod”) and pick it here on each device. Your notes and todos are stored in it as plain Markdown files.")
+        var text = String(localized: "To start, create a folder in iCloud Drive (for example “Tod”) and choose it here, on each device. Everything is kept in it as plain Markdown files, which stay yours.")
         if let suffix = AppConfig.requiredFolderSuffix {
             text += "\n\n" + String(localized: "This is a development build: use a separate folder whose name ends in “\(suffix)”.")
         }

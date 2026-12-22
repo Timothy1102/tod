@@ -51,6 +51,15 @@ public final class EditorController {
 
     public init() {}
 
+    // MARK: Find
+
+    public enum FindAction { case show, replace, next, previous }
+
+    /// Finds text in this note: `show` opens the Find bar.
+    public func find(_ action: FindAction) { platformCommands?.find(action) }
+    /// The Find bar is open, so the note keeps ⌘F though the cursor is in the bar.
+    public var isFinding: Bool { platformCommands?.isFinding ?? false }
+
     func refresh() {
         guard let engine else { return }
         let state = engine.selectionState
@@ -155,6 +164,8 @@ protocol EditorPlatformCommands: AnyObject {
     func choosePhotos()
     func takePhoto()
     var canTakePhoto: Bool { get }
+    func find(_ action: EditorController.FindAction)
+    var isFinding: Bool { get }
 }
 
 /// Connects the engine to the stored Markdown: saves after a short pause in typing, and

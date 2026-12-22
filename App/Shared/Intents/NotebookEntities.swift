@@ -114,7 +114,7 @@ enum TodoListChoice: String, AppEnum {
         .today: DisplayRepresentation(title: "Today", image: .init(systemName: "star")),
         .upcoming: DisplayRepresentation(title: "Upcoming", image: .init(systemName: "calendar")),
         .anytime: DisplayRepresentation(title: "Anytime", image: .init(systemName: "square.stack")),
-        .someday: DisplayRepresentation(title: "Someday", image: .init(systemName: "archivebox")),
+        .someday: DisplayRepresentation(title: "Someday", image: .init(systemName: "moon.zzz")),
         .logbook: DisplayRepresentation(title: "Logbook", image: .init(systemName: "book.closed")),
     ]
 }

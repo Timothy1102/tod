@@ -7,8 +7,6 @@ import SwiftUI
 /// What the quick-capture panel files.
 enum CaptureKind: Hashable {
     case todo, note
-
-    mutating func toggle() { self = self == .todo ? .note : .todo }
 }
 
 /// The panel's state, shared between the AppKit controller (keys, showing and hiding) and the SwiftUI view.
@@ -17,12 +15,13 @@ enum CaptureKind: Hashable {
 final class QuickCaptureState {
     var kind: CaptureKind = .todo
     var text = ""
-    /// The todo's description.
+    /// The todo's description, or the note's text.
     var notes = ""
     /// Which field has the cursor, for the keys read by the controller.
     var inDescription = false
-    /// Bumped to move the cursor to the description.
+    /// Bumped to move the cursor to the description, and back to the title.
     var focusDescription = 0
+    var focusTitle = 0
     /// Quick-add words the user un-chipped (kept in the title).
     var ignoring: Set<String> = []
     /// Bumped every time the panel is shown, so the field takes focus.
@@ -32,8 +31,8 @@ final class QuickCaptureState {
 /// The floating Spotlight-style panel behind the global hotkey: type, Return, gone.
 ///
 /// - Return files the todo (or note) and hides the panel; ⌘Return also opens it in the main window.
-/// - Tab switches between todo and note.
-/// - ⇧Return goes to the todo's description, and starts a new line in it.
+/// - ⌘1 makes it a todo, ⌘2 a note. What was typed stays.
+/// - Tab goes to the description (a note's text) and back. ⇧Return does too, and starts a new line in it.
 /// - Escape clears the text, then hides. Clicking elsewhere hides it and keeps the text.
 ///
 /// The panel is built once and reused, so the hotkey shows it without delay.
@@ -123,7 +122,7 @@ final class QuickCaptureController {
         let mods = event.modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting([.capsLock, .numericPad, .function])
         switch event.keyCode {
         case 36, 76: // Return, Enter
-            if state.kind == .todo, !mods.isDisjoint(with: [.shift, .option]), !mods.contains(.command) {
+            if !mods.isDisjoint(with: [.shift, .option]), !mods.contains(.command) {
                 if state.inDescription {
                     (panel.firstResponder as? NSTextView)?.insertNewlineIgnoringFieldEditor(nil)
                 } else {
@@ -134,7 +133,7 @@ final class QuickCaptureController {
             submit(openAfter: mods.contains(.command))
             return true
         case 48 where mods.subtracting(.shift).isEmpty: // Tab, Shift-Tab
-            withAnimation(.snappy(duration: 0.15)) { state.kind.toggle() }
+            if state.inDescription { state.focusTitle += 1 } else { state.focusDescription += 1 }
             return true
         case 53: // Escape
             if state.text.isEmpty && state.notes.isEmpty {
@@ -146,7 +145,9 @@ final class QuickCaptureController {
             }
             return true
         default:
-            return false
+            guard mods == .command, let kind = ["1": CaptureKind.todo, "2": .note][event.charactersIgnoringModifiers ?? ""] else { return false }
+            withAnimation(.snappy(duration: 0.15)) { state.kind = kind }
+            return true
         }
     }
 
@@ -154,7 +155,8 @@ final class QuickCaptureController {
 
     private func submit(openAfter: Bool) {
         let text = state.text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else {
+        let isEmpty = text.isEmpty && (state.kind == .todo || state.notes.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        guard !isEmpty else {
             if openAfter { hide(); MacIntegration.shared.showMainWindow() }
             return
         }
@@ -165,7 +167,7 @@ final class QuickCaptureController {
             guard let id = model.createTodo(title: text, in: nil, parse: parse, notes: state.notes) else { return }
             item = .todo(id)
         case .note:
-            guard let id = model.createNote(in: nil, title: text) else { return }
+            guard let id = model.createNote(in: nil, title: text, body: state.notes) else { return }
             item = .note(id)
         }
         state.text = ""
@@ -212,7 +214,7 @@ final class QuickCapturePanel: NSPanel {
     }
 }
 
-/// The capture card: kind toggle, a large text field, quick-add chips for todos, and key hints.
+/// The capture card: a large text field, the kind, a description, quick-add chips for todos, and key hints.
 struct QuickCaptureView: View {
     static let width: CGFloat = 640
     /// Room around the card for its shadow.
@@ -230,49 +232,50 @@ struct QuickCaptureView: View {
         VStack(spacing: 0) {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 12) {
-                    Button {
-                        withAnimation(.snappy(duration: 0.15)) { state.kind.toggle() }
-                        focused = .title
-                    } label: {
-                        Image(systemName: state.kind == .todo ? "checkmark.circle" : "note.text")
-                            .font(.system(size: 22, weight: .medium))
-                            .foregroundStyle(.tint)
-                            .contentTransition(.symbolEffect(.replace))
-                            .frame(width: 28)
-                    }
-                    .buttonStyle(.plain)
-                    .help(state.kind == .todo ? "New todo (Tab for a note)" : "New note (Tab for a todo)")
-                    .accessibilityLabel(state.kind == .todo ? Text("New todo. Switch to note") : Text("New note. Switch to todo"))
+                    Image(systemName: state.kind == .todo ? "checkmark.circle" : "note.text")
+                        .font(.system(size: 22, weight: .medium))
+                        .foregroundStyle(.tint)
+                        .contentTransition(.symbolEffect(.replace))
+                        .frame(width: 28)
+                        .accessibilityHidden(true)
 
                     TextField(state.kind == .todo ? "New todo" : "New note", text: $state.text)
                         .textFieldStyle(.plain)
                         .font(.system(size: 22))
                         .focused($focused, equals: .title)
                         .onSubmit { submit(false) }
+
+                    Picker("Kind", selection: $state.kind.animation(.snappy(duration: 0.15))) {
+                        Text("Todo").tag(CaptureKind.todo)
+                        Text("Note").tag(CaptureKind.note)
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .fixedSize()
+                    .help("Todo (⌘1), Note (⌘2)")
                 }
-                if state.kind == .todo {
-                    TextField("Description", text: $state.notes, axis: .vertical)
-                        .textFieldStyle(.plain)
-                        .lineLimit(1...4)
-                        .font(.system(size: 14))
-                        .focused($focused, equals: .notes)
-                        .padding(.leading, 40)
-                }
+                TextField(state.kind == .todo ? "Description" : "Text", text: $state.notes, axis: .vertical)
+                    .textFieldStyle(.plain)
+                    .lineLimit(state.kind == .todo ? 1...4 : 2...6)
+                    .font(.system(size: 14))
+                    .focused($focused, equals: .notes)
+                    .padding(.leading, 40)
                 if state.kind == .todo && !parse.tokens.isEmpty {
                     QuickAddChips(result: parse) { state.ignoring.formUnion($0.map { $0.lowercased() }) }
                         .padding(.leading, 40)
                         .transition(.opacity)
                 }
-                HStack(spacing: 14) {
-                    hint("⇥", state.kind == .todo ? "Note" : "Todo")
-                    hint("↩", "Add")
-                    if state.kind == .todo { hint("⇧↩", "Description") }
-                    hint("⌘↩", "Add and Open")
-                    Spacer()
+                VStack(alignment: .leading, spacing: 6) {
                     if state.kind == .todo {
                         Text("tomorrow 5pm · every mon · due fri · !high · #tag · @project")
                             .foregroundStyle(.tertiary)
                             .lineLimit(1)
+                    }
+                    HStack(spacing: 14) {
+                        hint("↩", "Add")
+                        hint("⌘↩", "Add and Open")
+                        hint("⇥", state.kind == .todo ? "Description" : "Text")
+                        hint(state.kind == .todo ? "⌘2" : "⌘1", state.kind == .todo ? "Note" : "Todo")
                     }
                 }
                 .font(.caption)
@@ -290,8 +293,10 @@ struct QuickCaptureView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .onChange(of: state.shown, initial: true) { focused = .title }
         .onChange(of: state.focusDescription) { focused = .notes }
+        .onChange(of: state.focusTitle) { focused = .title }
         .onChange(of: focused) { state.inDescription = focused == .notes }
-        .onChange(of: state.kind) { if state.kind == .note { focused = .title } }
+        // A click on the picker takes the cursor out of the fields.
+        .onChange(of: state.kind) { if focused == nil { focused = .title } }
         .onChange(of: state.text) { if state.text.isEmpty { state.ignoring = [] } }
     }
 

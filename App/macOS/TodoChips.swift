@@ -8,6 +8,7 @@ struct TodoChips: View {
     let todo: TodoItem
     let projects: [ProjectItem]
     @Environment(AppModel.self) private var model
+    @Environment(ShellState.self) private var shell
     @Environment(\.undoManager) private var undoManager
     @State private var editing: Editing?
 
@@ -21,7 +22,7 @@ struct TodoChips: View {
                 PlanDatePopover(value: todo.startDate, someday: todo.someday) { new in
                     model.update(Todo.self, id: id) { $0.start = new; $0.someday = false }
                 } onSomeday: {
-                    model.schedule(id, .someday)
+                    model.schedule([id], .someday, undoManager: undoManager)
                 }
             }
             chip(todo.deadlineDate.map { String(localized: "Due \($0.displayText)") }, "Deadline", "flag", .deadline,
@@ -49,7 +50,7 @@ struct TodoChips: View {
             menu(project.map { Text(verbatim: $0) }, "Project", "folder") {
                 Picker("Project", selection: Binding(get: { todo.projectID }, set: { p in model.update(Todo.self, id: id) { $0.project = p } })) {
                     Text("None").tag(String?.none)
-                    ForEach(projects.sortedByOrder()) { Text($0.title.orUntitled(String(localized: "Untitled Project"))).tag(Optional($0.recordID)) }
+                    ForEach(projects) { Text($0.displayTitle).tag(Optional($0.recordID)) }
                 }
                 .pickerStyle(.inline)
             }
@@ -62,6 +63,12 @@ struct TodoChips: View {
             }
         }
         .padding(.vertical, 2)
+        // "Pick a Date…" in the Todo menu.
+        .onChange(of: shell.scheduling, initial: true) { _, new in
+            guard new?.anchor == id, shell.openItem == .todo(id) else { return }
+            shell.scheduling = nil
+            editing = .when
+        }
     }
 
     private var project: String? {

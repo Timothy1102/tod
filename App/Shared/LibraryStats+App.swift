@@ -1,6 +1,20 @@
 import Foundation
 import NotebookData
 
+extension LibraryStats {
+    /// Whether a list of notes, a tag or the trash has a note to show beside it.
+    func hasNotes(in list: ListSelection) -> Bool {
+        switch list {
+        case .allNotes: notes > 0
+        case .folder(let id): (perFolder[id] ?? 0) > 0
+        case .archive: archived > 0
+        case .templates: templates > 0
+        case .tag(let name): tags.contains { $0.notes > 0 && $0.name.lowercased() == name.lowercased() }
+        case .trash, .smart, .project, .area, .filter: false
+        }
+    }
+}
+
 /// Folder and tag counts, read in the background after changes (see `LibraryStats`).
 extension AppModel {
     private static var statsKey: String { "libraryStats.\(AppConfig.indexName)" }

@@ -69,6 +69,47 @@ struct QuickAddTests {
         #expect(r.start == PlanDate(monday, time: expected), "\(text)")
     }
 
+    @Test func aWeekdayInsideTheTitleDescribesSomething() {
+        for text in ["Buy Saturday newspaper", "Read the Sunday Times today's issue", "Order sun cream", "Plan the friday meeting agenda"] {
+            #expect(parse(text).title == text, "\(text)")
+        }
+        for (text, title) in [("Buy milk friday from Aldi", "Buy milk from Aldi"), ("Friday buy milk", "buy milk"), ("Buy milk fri", "Buy milk"),
+                              ("Buy milk fri #home @Home Renovation !high", "Buy milk"), ("Send friday 5pm report", "Send report"),
+                              ("Send on friday the report", "Send the report"), ("Send it friday due 2026-12-31", "Send it")] {
+            let r = parse(text)
+            #expect(r.title == title, "\(text)")
+            #expect(r.start?.day == d(12, 25), "\(text)")
+        }
+    }
+
+    @Test func atWithABareHour() {
+        #expect(parse("Call Bob at 5").start == PlanDate(monday, time: t(17)))
+        #expect(parse("Call Bob tomorrow at 9").start == PlanDate(d(12, 22), time: t(9)))
+        #expect(parse("Call Bob at 5 tomorrow").start == PlanDate(d(12, 22), time: t(17)))
+        #expect(parse("Call Bob at 14").start == PlanDate(monday, time: t(14)))
+        #expect(parse("Call Bob at 5").title == "Call Bob")
+        for text in ["Look at 5 houses", "Stay at 25", "Buy 5 apples", "Meet at 0"] {
+            #expect(parse(text).title == text, "\(text)")
+            #expect(parse(text).start == nil, "\(text)")
+        }
+    }
+
+    @Test func datesWithASlash() {
+        func day(_ text: String, _ locale: String) -> LocalDate? {
+            QuickAddParser(today: monday, calendar: berlin, locale: Locale(identifier: locale)).parse(text).start?.day
+        }
+        #expect(day("x 12/1", "en_US") == d(12, 1, 2027))
+        #expect(day("x 12/1", "en_GB") == d(1, 12, 2027))
+        #expect(day("x 24/12", "en_US") == d(12, 24))
+        #expect(day("x 24/12", "de_DE") == d(12, 24))
+        #expect(day("x 12/24/27", "en_US") == d(12, 24, 2027))
+        #expect(day("x 1/2/2028", "en_GB") == d(2, 1, 2028))
+        #expect(day("x 31/31", "en_US") == nil)
+        #expect(day("x 24/7", "en_US") == d(7, 24, 2027))
+        #expect(day("x 1/2/3/4", "en_US") == nil)
+        #expect(day("x and/or", "en_US") == nil)
+    }
+
     @Test func timeAndDateInEitherOrderOrApart() {
         #expect(parse("x 5pm tomorrow").start == PlanDate(d(12, 22), time: t(17)))
         #expect(parse("x at 9am on fri").start == PlanDate(d(12, 25), time: t(9)))

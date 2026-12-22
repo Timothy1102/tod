@@ -7,25 +7,34 @@ import SwiftUI
 struct MacShell: View {
     @State private var shell = ShellState(opensTodosInDialog: true)
     @State private var prompts = PromptState()
+    @State private var visibility = NavigationSplitViewVisibility.all
+    /// The window became too narrow for three columns, and the sidebar made way. It comes back with the room.
+    @State private var hidSidebar = false
     @FocusState private var searchFocused: Bool
     @FocusedValue(\.editor) private var editor
     @Environment(AppModel.self) private var model
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        NavigationSplitView {
+        NavigationSplitView(columnVisibility: $visibility) {
             List(selection: sidebarSelection) {
                 LibrarySections()
+                    .labelStyle(SidebarLabelStyle())
                     .listItemTint(model.appearance.accentColor)
             }
             .navigationSplitViewColumnWidth(min: 200, ideal: 230, max: 320)
             .safeAreaInset(edge: .bottom, spacing: 0) {
-                HStack {
-                    SyncStatusView()
-                    Spacer()
+                VStack(spacing: 0) {
+                    Divider()
+                    HStack {
+                        SyncStatusView()
+                        Spacer()
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
                 }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 8)
+                // The rows scroll behind it.
+                .background(.bar)
             }
         } content: {
             // A container that stays: the column arranger in its background must not come and go with the content.
@@ -46,10 +55,13 @@ struct MacShell: View {
             .navigationSplitViewColumnWidth(min: 260, ideal: 340)
         } detail: {
             ZStack {
-                if case .note(let id)? = shell.detail {
+                if !shell.chosen.isEmpty {
+                    ContentUnavailableView("\(shell.chosen.count) selected", systemImage: "checkmark.circle",
+                                           description: Text("Use the bar under the list, or the menu of one of them."))
+                } else if case .note(let id)? = shell.detail {
                     NoteEditorView(noteID: id).id(id)
                 } else {
-                    ContentUnavailableView("No Selection", systemImage: "square.dashed", description: Text("Select a note."))
+                    ContentUnavailableView("No Note Selected", systemImage: "note.text", description: Text("Choose a note to read or edit it."))
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -66,13 +78,29 @@ struct MacShell: View {
             }
             .onExitCommand { if columns != .list { shell.detail = nil } }
         }
+        .onGeometryChange(for: Bool.self) { $0.size.width < 900 } action: { isNarrow in
+            // Only as the width changes: the sidebar can be shown again, and stays then.
+            if isNarrow, columns == .list, visibility != .doubleColumn {
+                hidSidebar = true
+                visibility = .doubleColumn
+            } else if !isNarrow, hidSidebar {
+                hidSidebar = false
+                visibility = .all
+            }
+        }
         .searchable(text: $shell.searchText, placement: .toolbar, prompt: "Search notes and todos")
         .searchFocused($searchFocused)
         .onChange(of: shell.focusSearch) { searchFocused = true }
+        .onSubmit(of: .search) { shell.openFirstResult() }
+        .modifier(ArrowLeavesSearch(isFocused: searchFocused) { shell.focusResults += 1 })
+        .modifier(PreviewsFirstResult())
         .sheet(isPresented: Binding(get: { shell.todoSheet != nil }, set: { if !$0 { shell.todoSheet = nil } })) {
             if let id = shell.todoSheet { TodoDialog(todoID: id).id(id) }
         }
-        .overlay(alignment: .bottom) { CompletionToastView() }
+        .overlay(alignment: .bottom) {
+            // The dialog has its own. Above the bar of a selection.
+            if shell.todoSheet == nil { ToastView().padding(.bottom, shell.chosen.isEmpty ? 0 : 36) }
+        }
         .overlay(alignment: .top) {
             if shell.isPaletteShown {
                 ZStack(alignment: .top) {
@@ -95,23 +123,83 @@ struct MacShell: View {
     }
 
     /// Todos take the whole window until a note is opened. Lists with notes in them, search results included,
-    /// keep the note's column.
+    /// keep the note's column; without any notes it would stay empty.
     private var columns: ColumnArranger.Mode {
-        guard let list = shell.selection, list.showsTodos, SearchQuery(shell.searchText).isEmpty else { return .list }
+        guard SearchQuery(shell.searchText).isEmpty else {
+            let hasNotes = shell.searchResults.contains { if case .note = $0 { true } else { false } }
+            return hasNotes || shell.detail != nil ? .list : .full(isList: true)
+        }
+        guard let list = shell.selection else { return .list }
+        guard list.showsTodos else {
+            return shell.detail == nil && !model.stats.hasNotes(in: list) ? .full(isList: true) : .list
+        }
         let isList = model.views[list].layout == .list
         return shell.detail == nil ? .full(isList: isList) : .beside(isList: isList)
     }
 
-    /// Choosing a list in the sidebar clears the detail and the search.
+    /// Choosing a list in the sidebar clears the detail and the search. During a search, which looks everywhere, none is highlighted.
     private var sidebarSelection: Binding<ListSelection?> {
         Binding(
-            get: { shell.selection },
+            get: { SearchQuery(shell.searchText).isEmpty ? shell.selection : nil },
             set: { new in
-                guard new != shell.selection else { return }
+                guard let new, new != shell.selection || !shell.searchText.isEmpty else { return }
                 shell.selection = new
                 shell.detail = nil
                 shell.searchText = ""
             }
         )
+    }
+}
+
+/// ↓ in the search field goes to the results. The field is AppKit's, so its keys are read before it sees them.
+private struct ArrowLeavesSearch: ViewModifier {
+    let isFocused: Bool
+    let action: () -> Void
+    @State private var monitor: Any?
+
+    func body(content: Content) -> some View {
+        content
+            .onChange(of: isFocused) { _, focused in
+                remove()
+                guard focused else { return }
+                monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+                    let mods = event.modifierFlags.intersection([.command, .shift, .option, .control])
+                    guard event.keyCode == 125, mods.isEmpty else { return event }
+                    // Not while an input method shows its choices.
+                    if let text = event.window?.firstResponder as? NSTextView, text.hasMarkedText() { return event }
+                    MainActor.assumeIsolated { action() }
+                    return nil
+                }
+            }
+            .onDisappear(perform: remove)
+    }
+
+    private func remove() {
+        if let monitor { NSEvent.removeMonitor(monitor) }
+        monitor = nil
+    }
+}
+
+/// While you search, the note column shows the first note found, until you choose another one.
+private struct PreviewsFirstResult: ViewModifier {
+    @Environment(ShellState.self) private var shell
+    /// The note that was put there by the search.
+    @State private var preview: DetailItem?
+
+    func body(content: Content) -> some View {
+        content
+            .task(id: shell.searchResults) {
+                guard shell.detail == nil || shell.detail == preview else { return }
+                // Not for every letter typed.
+                try? await Task.sleep(for: .milliseconds(250))
+                guard !Task.isCancelled, !shell.searchText.isEmpty, shell.focusedTodo == nil else { return }
+                preview = shell.searchResults.first { if case .note = $0 { true } else { false } }
+                if shell.detail != preview { shell.detail = preview }
+            }
+            .onChange(of: shell.searchText.isEmpty) { _, ended in
+                guard ended else { return }
+                if let preview, shell.detail == preview, shell.selection?.showsTodos == true { shell.detail = nil }
+                preview = nil
+            }
     }
 }

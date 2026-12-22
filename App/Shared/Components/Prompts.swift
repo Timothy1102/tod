@@ -15,6 +15,7 @@ struct ConfirmPrompt: Identifiable {
     var title: String
     var message: String
     var confirm: LocalizedStringKey = "Delete"
+    var isDestructive = true
     let action: () -> Void
 }
 
@@ -54,7 +55,7 @@ private struct PromptsModifier: ViewModifier {
                 titleVisibility: .visible,
                 presenting: prompts.confirm
             ) { prompt in
-                Button(prompt.confirm, role: .destructive, action: prompt.action)
+                Button(prompt.confirm, role: prompt.isDestructive ? .destructive : nil, action: prompt.action)
                 Button("Cancel", role: .cancel) {}
             } message: { prompt in
                 Text(prompt.message)

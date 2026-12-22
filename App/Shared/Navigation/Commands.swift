@@ -3,7 +3,7 @@ import NotebookData
 import NotebookEditor
 import SwiftUI
 
-/// Menu bar commands: New Note/Todo, Go to a list, Sync Now.
+/// The menu bar: New Note/Todo, Find, Go to a list, Format, Todo, Help. Shown with their keys in `ShortcutsView` too.
 struct NotebookCommands: Commands {
     let model: AppModel
     @FocusedValue(\.shell) private var shell
@@ -25,13 +25,16 @@ struct NotebookCommands: Commands {
             Button("Export a Tidy Copy…") { model.requestTidyExport() }
                 .disabled(!model.hasFolder)
         }
+        #if os(macOS)
+        CommandGroup(after: .textEditing) { editingMenus }
+        #endif
         CommandMenu("Go") {
             #if os(macOS)
             Button("Command Palette…") { shell?.isPaletteShown.toggle() }
                 .keyboardShortcut("k")
                 .disabled(shell == nil || !model.hasFolder)
             #endif
-            // In a note, the note's own Find (Edit ▸ Find) gets ⌘F first; everywhere else it searches everything.
+            // ⌘F does the same where no note is being edited: see Edit ▸ Find.
             Button("Search Notes and Todos") { shell?.focusSearch += 1 }
                 .keyboardShortcut("f", modifiers: [.command, .option])
                 .disabled(shell == nil || !model.hasFolder)
@@ -40,18 +43,22 @@ struct NotebookCommands: Commands {
                 Button(list.title) { go(.smart(list)) }
                     .keyboardShortcut(KeyEquivalent(Character("\(i + 1)")))
             }
+            .disabled(shell == nil || !model.hasFolder)
             Divider()
             Button("Today’s Note") { if let shell { model.openDailyNote(shell: shell) } }
                 .keyboardShortcut("d", modifiers: [.command, .shift])
                 .disabled(shell == nil || !model.hasFolder)
-            Button("All Notes") { go(.allNotes) }
-                .keyboardShortcut("0")
-            Button("Templates") { go(.templates) }
-            Button("Archive") { go(.archive) }
-            Button("Recently Deleted") { go(.trash) }
+            Group {
+                Button("All Notes") { go(.allNotes) }
+                    .keyboardShortcut("0")
+                Button("Templates") { go(.templates) }
+                Button("Archive") { go(.archive) }
+                Button("Recently Deleted") { go(.trash) }
+            }
+            .disabled(shell == nil || !model.hasFolder)
         }
-        CommandGroup(replacing: .textFormatting) {}
-        CommandMenu("Format") {
+        // The system's own Format menu, with what a note can do instead of fonts.
+        CommandGroup(replacing: .textFormatting) {
             let off = editor?.isFocused != true
             Group {
                 Button("Title") { editor?.setBlock(.heading(1)) }.keyboardShortcut("1", modifiers: [.command, .option])
@@ -89,54 +96,57 @@ struct NotebookCommands: Commands {
             .disabled(off)
         }
         CommandMenu("Todo") {
-            let todoID = shell?.currentTodo
+            let ids = shell?.targetTodos ?? []
+            let single = ids.count == 1 ? ids.first : nil
             Group {
-                Button("Complete") { if let todoID { model.toggleDone(todoID, undoManager: undoManager) } }
+                Button("Open") { if let single { shell?.open(.todo(single)) } }
+                    .keyboardShortcut("e", modifiers: [.command, .option])
+                    .disabled(single == nil || shell?.openItem == single.map(DetailItem.todo))
+                Button("Complete") { model.toggleDone(ids, undoManager: undoManager) }
                     .keyboardShortcut(.return, modifiers: .command)
                 Menu("Status") {
-                    let set = { (s: TodoStatus) in if let todoID { model.setStatus(todoID, s, undoManager: undoManager) } }
+                    let set = { (s: TodoStatus) in model.setStatus(ids, s, undoManager: undoManager) }
                     Button("To Do") { set(.todo) }
                     Button("In Progress") { set(.inProgress) }.keyboardShortcut("p", modifiers: [.command, .option])
                     Button("Done") { set(.done) }
                     Button("Cancelled") { set(.cancelled) }
                 }
-                Button("Edit in List") {
-                    guard let todoID else { return }
-                    shell?.todoSheet = nil
-                    shell?.expandedTodo = todoID
-                }
-                    .keyboardShortcut("e", modifiers: [.command, .option])
-                    .disabled(shell?.visibleList.map { model.views[$0].layout != .list } == true)
                 Divider()
-                Button("Start Today") { if let todoID { model.schedule(todoID, .today) } }
+                Button("Start Today") { schedule(ids, .today) }
                     .keyboardShortcut("t")
-                Button("Start Tomorrow") { if let todoID { model.schedule(todoID, .tomorrow) } }
+                Button("Start Tomorrow") { schedule(ids, .tomorrow) }
                     .keyboardShortcut("t", modifiers: [.command, .option])
-                Button("Start This Weekend") { if let todoID { model.schedule(todoID, .weekend) } }
-                Button("Start Next Week") { if let todoID { model.schedule(todoID, .nextWeek) } }
-                Button("Someday") { if let todoID { model.schedule(todoID, .someday) } }
+                Button("Start This Weekend") { schedule(ids, .weekend) }
+                Button("Start Next Week") { schedule(ids, .nextWeek) }
+                Button("Someday") { schedule(ids, .someday) }
                     .keyboardShortcut("s", modifiers: [.command, .option])
-                Button("Clear Date") { if let todoID { model.schedule(todoID, .clear) } }
+                Button("Pick a Date…") { if let anchor = ids.first { shell?.scheduling = .init(todos: ids, anchor: anchor) } }
+                Button("Clear Date") { schedule(ids, .clear) }
                 Menu("Deadline") {
-                    DeadlineMenuItems(hasDeadline: true) { day in
-                        if let todoID { model.moveDeadline(todoID, to: day, undoManager: undoManager) }
-                    }
+                    DeadlineMenuItems(hasDeadline: true) { model.moveDeadline(ids, to: $0, undoManager: undoManager) }
                 }
                 Divider()
                 Menu("Repeat") {
                     ForEach(RepeatPreset.allCases) { preset in
-                        Button(preset.label) { if let todoID { model.setRepeat(todoID, preset.rule) } }
+                        Button(preset.label) { if let single { model.setRepeat(single, preset.rule) } }
                     }
                     Divider()
-                    Button("Never") { if let todoID { model.setRepeat(todoID, nil) } }
+                    Button("Never") { if let single { model.setRepeat(single, nil) } }
                 }
+                .disabled(single == nil)
                 Menu("Priority") {
                     ForEach(Priority.allCases.reversed(), id: \.self) { p in
-                        Button(p.title) { if let todoID { model.update(Todo.self, id: todoID) { $0.priority = p } } }
+                        Button(p.title) { model.edit(ids, String(localized: "Change Priority"), undoManager) { $0.priority = p } }
                     }
                 }
+                Divider()
+                Button("Duplicate Todo") { if let shell, let single { model.duplicateTodo(single, shell: shell, undoManager: undoManager) } }
+                    .keyboardShortcut("d")
+                    .disabled(single == nil)
+                Button(ids.count > 1 ? "Delete Todos" : "Delete Todo") { delete(ids) }
+                    .keyboardShortcut(.delete, modifiers: .command)
             }
-            .disabled(todoID == nil || editor?.isFocused == true)
+            .disabled(ids.isEmpty || editor?.isFocused == true)
         }
         CommandGroup(after: .toolbar) {
             let list = shell?.visibleList
@@ -162,9 +172,63 @@ struct NotebookCommands: Commands {
                 .keyboardShortcut("r", modifiers: [.command, .shift])
                 .disabled(!model.hasFolder)
         }
+        #if os(macOS)
+        CommandGroup(replacing: .help) {
+            HelpButton()
+        }
+        #endif
     }
 
-    /// The key window's undo manager, so ⌘Z can undo a completion made from the menu.
+    #if os(macOS)
+    /// What a text editor has in its Edit menu, for the note being edited.
+    @ViewBuilder private var editingMenus: some View {
+        let inNote = editor?.isFocused == true || editor?.isFinding == true
+        Divider()
+        Menu("Find") {
+            // In a note it finds in the note; everywhere else it searches everything.
+            Button("Find…") { if inNote { editor?.find(.show) } else { shell?.focusSearch += 1 } }
+                .keyboardShortcut("f")
+                .disabled(shell == nil || !model.hasFolder)
+            Group {
+                Button("Find and Replace…") { editor?.find(.replace) }
+                Button("Find Next") { editor?.find(.next) }.keyboardShortcut("g")
+                Button("Find Previous") { editor?.find(.previous) }.keyboardShortcut("g", modifiers: [.command, .shift])
+            }
+            .disabled(!inNote)
+        }
+        Menu("Spelling and Grammar") {
+            checkingToggle("Check Spelling While Typing", .spelling)
+            checkingToggle("Check Grammar With Spelling", .grammar)
+            checkingToggle("Correct Spelling Automatically", .correction)
+        }
+        Menu("Substitutions") {
+            checkingToggle("Smart Quotes", .quotes)
+            checkingToggle("Smart Dashes", .dashes)
+            checkingToggle("Text Replacement", .replacement)
+        }
+    }
+
+    private func checkingToggle(_ title: LocalizedStringKey, _ option: TextChecking.Option) -> some View {
+        Toggle(title, isOn: Binding(get: { TextChecking.shared[option] }, set: { TextChecking.shared[option] = $0 }))
+    }
+    #endif
+
+    private func schedule(_ ids: [String], _ when: ScheduleChoice) { model.schedule(ids, when, undoManager: undoManager) }
+
+    private func delete(_ ids: [String]) {
+        #if os(macOS)
+        // While you type in a field, ⌘⌫ deletes the text before the cursor.
+        if NSApp.isTyping {
+            NSApp.sendAction(#selector(NSResponder.deleteToBeginningOfLine(_:)), to: nil, from: nil)
+            return
+        }
+        #endif
+        let items = ids.map(DetailItem.todo)
+        shell?.close(items)
+        model.trash(items, undoManager: undoManager)
+    }
+
+    /// The key window's undo manager, so ⌘Z can undo what was done from the menu.
     private var undoManager: UndoManager? {
         #if os(macOS)
         NSApp.keyWindow?.undoManager

@@ -104,6 +104,11 @@ final class EditorTextView: UITextView, EditorHost {
 
     // MARK: Text column
 
+    /// The line being written keeps a little distance from the bar over the keyboard.
+    override func scrollRectToVisible(_ rect: CGRect, animated: Bool) {
+        super.scrollRectToVisible(CGRect(x: rect.minX, y: rect.minY, width: rect.width, height: rect.height + 16), animated: animated)
+    }
+
     var editorStyle = EditorStyle()
 
     override func layoutSubviews() {
@@ -261,6 +266,8 @@ final class EditorCoordinator: NSObject, UITextViewDelegate, NSTextStorageDelega
     nonisolated(unsafe) private var metrics: EditorMetrics
     nonisolated let decorations = EditorDecorations()
     private weak var textView: EditorTextView?
+    /// Shows the buttons that fit the line with the cursor in the bar over the keyboard.
+    private var updateBar: (() -> Void)?
 
     init(controller: EditorController, style: EditorStyle = EditorStyle()) {
         let theme = EditorTheme(style: style)
@@ -270,7 +277,10 @@ final class EditorCoordinator: NSObject, UITextViewDelegate, NSTextStorageDelega
         metrics = EditorMetrics(theme)
         super.init()
         controller.engine = engine
-        engine.onStateChange = { [weak self] in self?.controller.refresh() }
+        engine.onStateChange = { [weak self] in
+            self?.controller.refresh()
+            self?.updateBar?()
+        }
         engine.onTextChange = { [weak self] in self?.session.textChanged() }
         engine.onMakeTodo = { [weak self] anchor, title, checked in
             // The anchor is in the note before the todo points at it.
@@ -434,11 +444,6 @@ final class EditorCoordinator: NSObject, UITextViewDelegate, NSTextStorageDelega
 
     private func makeAccessoryBar() -> UIView {
         let engine = self.engine
-        func item(_ symbol: String, _ label: String, _ action: @escaping @MainActor () -> Void) -> UIBarButtonItem {
-            let item = UIBarButtonItem(image: UIImage(systemName: symbol), primaryAction: UIAction { _ in action() })
-            item.accessibilityLabel = label
-            return item
-        }
         let styles = UIMenu(children: [
             UIMenu(options: .displayInline, children: [
                 UIAction(title: String(localized: "Title"), image: UIImage(systemName: "textformat.size.larger")) { _ in engine.setBlock(.heading(1)) },
@@ -453,6 +458,8 @@ final class EditorCoordinator: NSObject, UITextViewDelegate, NSTextStorageDelega
                 UIAction(title: String(localized: "Divider"), image: UIImage(systemName: "minus")) { _ in engine.insertDivider() },
             ]),
             UIMenu(options: .displayInline, children: [
+                UIAction(title: String(localized: "Bold"), image: UIImage(systemName: "bold")) { _ in engine.toggle(.bold) },
+                UIAction(title: String(localized: "Italic"), image: UIImage(systemName: "italic")) { _ in engine.toggle(.italic) },
                 UIAction(title: String(localized: "Underline"), image: UIImage(systemName: "underline")) { _ in engine.toggle(.underline) },
                 UIAction(title: String(localized: "Strikethrough"), image: UIImage(systemName: "strikethrough")) { _ in engine.toggle(.strikethrough) },
                 UIAction(title: String(localized: "Highlight"), image: UIImage(systemName: "highlighter")) { _ in engine.toggle(.highlight) },
@@ -460,12 +467,11 @@ final class EditorCoordinator: NSObject, UITextViewDelegate, NSTextStorageDelega
                 UIAction(title: String(localized: "Link…"), image: UIImage(systemName: "link")) { _ in engine.editLink() },
             ]),
         ])
-        let aa = UIBarButtonItem(image: UIImage(systemName: "textformat"), menu: styles)
-        aa.accessibilityLabel = String(localized: "Text Style")
+        let aa = KeyboardBar.button("textformat", String(localized: "Text Style"), menu: styles)
 
         // Built when opened, so it reflects what the app supports.
         let controller = self.controller
-        let insert = UIBarButtonItem(image: UIImage(systemName: "plus.circle"), menu: UIMenu(children: [
+        let insert = KeyboardBar.button("plus.circle", String(localized: "Insert"), menu: UIMenu(children: [
             UIDeferredMenuElement.uncached { completion in
                 var items: [UIMenuElement] = []
                 if controller.storeAttachment != nil {
@@ -482,24 +488,24 @@ final class EditorCoordinator: NSObject, UITextViewDelegate, NSTextStorageDelega
                 completion(items)
             },
         ]))
-        insert.accessibilityLabel = String(localized: "Insert")
 
-        let toolbar = UIToolbar(frame: CGRect(x: 0, y: 0, width: 320, height: 44))
-        toolbar.items = [
-            aa,
-            item("bold", String(localized: "Bold")) { engine.toggle(.bold) },
-            item("italic", String(localized: "Italic")) { engine.toggle(.italic) },
-            item("checklist", String(localized: "Checklist")) { engine.setBlock(.checklist(checked: false)) },
-            // Before the list buttons: the bar folds the last items into "…" on narrow phones.
-            insert,
-            item("list.bullet", String(localized: "Bulleted List")) { engine.setBlock(.bullet) },
-            item("decrease.indent", String(localized: "Outdent")) { engine.indent(by: -1) },
-            item("increase.indent", String(localized: "Indent")) { engine.indent(by: 1) },
-            .flexibleSpace(),
-            item("keyboard.chevron.compact.down", String(localized: "Hide Keyboard")) { [weak self] in _ = self?.textView?.resignFirstResponder() },
-        ]
-        toolbar.sizeToFit()
-        return toolbar
+        let checklist = KeyboardBar.button("checklist", String(localized: "Checklist")) { engine.setBlock(.checklist(checked: false)) }
+        let bullets = KeyboardBar.button("list.bullet", String(localized: "Bulleted List")) { engine.setBlock(.bullet) }
+        let bold = KeyboardBar.button("bold", String(localized: "Bold")) { engine.toggle(.bold) }
+        let italic = KeyboardBar.button("italic", String(localized: "Italic")) { engine.toggle(.italic) }
+        let outdent = KeyboardBar.button("decrease.indent", String(localized: "Outdent")) { engine.indent(by: -1) }
+        let indent = KeyboardBar.button("increase.indent", String(localized: "Indent")) { engine.indent(by: 1) }
+        let bar = KeyboardBar(hide: KeyboardBar.button("keyboard.chevron.compact.down", String(localized: "Hide Keyboard")) { [weak self] in
+            _ = self?.textView?.resignFirstResponder()
+        })
+        // In a list, moving a line in and out matters more; bold and italic are in the first menu too.
+        let inText = [aa, bold, italic, checklist, bullets, insert], inList = [aa, outdent, indent, checklist, bullets, insert]
+        updateBar = { [weak bar, weak engine] in
+            guard let bar, let engine else { return }
+            bar.show(engine.selectionState.block.kind.isList ? inList : inText)
+        }
+        bar.show(inText)
+        return bar
     }
 
     // MARK: Pickers (EditorPlatformCommands)
@@ -509,6 +515,18 @@ final class EditorCoordinator: NSObject, UITextViewDelegate, NSTextStorageDelega
         while let next = vc?.presentedViewController { vc = next }
         return vc
     }
+
+    func find(_ action: EditorController.FindAction) {
+        guard let find = textView?.findInteraction else { return }
+        switch action {
+        case .show: find.presentFindNavigator(showingReplace: false)
+        case .replace: find.presentFindNavigator(showingReplace: true)
+        case .next: find.findNext()
+        case .previous: find.findPrevious()
+        }
+    }
+
+    var isFinding: Bool { textView?.findInteraction?.isFindNavigatorVisible == true }
 
     var canTakePhoto: Bool { UIImagePickerController.isSourceTypeAvailable(.camera) }
 

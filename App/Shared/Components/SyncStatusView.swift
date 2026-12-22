@@ -8,8 +8,8 @@ struct SyncStatusView: View {
     @Environment(AppModel.self) private var model
     /// Icon only (iPhone toolbar) or icon and text (Mac sidebar footer).
     var compact = false
-    @State private var confirmingRebuild = false
     #if os(iOS)
+    @State private var confirmingRebuild = false
     @State private var showingAppearance = false
     @State private var showingStorage = false
     #endif
@@ -19,10 +19,10 @@ struct SyncStatusView: View {
             Section(model.folderName.map { String(localized: "Folder: \($0)") } ?? String(localized: "No folder")) {
                 Text(detailText)
                 if let r = model.lastReport, r.conflicts.count > 0 {
-                    Text("\(r.conflicts.count) conflict(s) resolved in the last pass")
+                    Text("\(r.conflicts.count) conflicts resolved in the last pass")
                 }
                 if let r = model.lastReport, !r.pendingDownloads.isEmpty {
-                    Text("\(r.pendingDownloads.count) file(s) still downloading from iCloud")
+                    Text("\(r.pendingDownloads.count) files still downloading from iCloud")
                 }
                 #if os(macOS)
                 // What it is made of is in Settings ▸ Sync & Backup.
@@ -48,7 +48,9 @@ struct SyncStatusView: View {
                 }
             }
             #endif
+            #if os(iOS)
             Button("Change Folder…", systemImage: "folder.badge.gearshape") { model.isPickingFolder = true }
+            #endif
             Section {
                 Button("Import Markdown Files…", systemImage: "square.and.arrow.down.on.square") { model.requestImport() }
                     .disabled(!model.hasFolder)
@@ -71,9 +73,11 @@ struct SyncStatusView: View {
                 }
             }
             #endif
+            #if os(iOS)
             Divider()
             Button("Rebuild Index from Folder…", systemImage: "arrow.clockwise") { confirmingRebuild = true }
                 .disabled(!model.hasFolder)
+            #endif
         } label: {
             HStack(spacing: 6) {
                 icon
@@ -87,13 +91,8 @@ struct SyncStatusView: View {
         #if os(iOS)
         .sheet(isPresented: $showingAppearance) { AppearanceSheet() }
         .sheet(isPresented: $showingStorage) { StorageSheet() }
+        .modifier(ConfirmsRebuild(isPresented: $confirmingRebuild))
         #endif
-        .confirmationDialog("Rebuild the index?", isPresented: $confirmingRebuild, titleVisibility: .visible) {
-            Button("Rebuild") { Task { await model.rebuildIndex() } }
-            Button("Cancel", role: .cancel) {}
-        } message: {
-            Text("Tod forgets what it has stored on this device and reads every note and todo again from the folder. Your files are not changed. Use this if something looks out of date.")
-        }
         .accessibilityLabel(Text("Sync status: \(shortText)"))
         .help(detailText)
     }
@@ -137,9 +136,24 @@ struct SyncStatusView: View {
             if let last { parts.append(String(localized: "Last synced \(last.formatted(.relative(presentation: .named)))")) }
             parts.append(model.pendingChanges == 0
                 ? String(localized: "All changes are in the folder.")
-                : String(localized: "\(model.pendingChanges) change(s) not yet written."))
+                : String(localized: "\(model.pendingChanges) changes not yet written."))
             return parts.joined(separator: ". ")
         case .failed(let message): return message
+        }
+    }
+}
+
+/// The question before the index is rebuilt.
+struct ConfirmsRebuild: ViewModifier {
+    @Binding var isPresented: Bool
+    @Environment(AppModel.self) private var model
+
+    func body(content: Content) -> some View {
+        content.confirmationDialog("Rebuild the index?", isPresented: $isPresented, titleVisibility: .visible) {
+            Button("Rebuild") { Task { await model.rebuildIndex() } }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Tod forgets what it has stored on this device and reads every note and todo again from the folder. Your files are not changed. Use this if something looks out of date.")
         }
     }
 }

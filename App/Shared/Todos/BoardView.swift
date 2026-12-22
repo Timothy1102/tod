@@ -34,6 +34,8 @@ struct BoardView: View {
                     ForEach(columns) { column in
                         BoardColumnView(
                             column: column, data: data, drag: drag, selected: selected,
+                            // The pills above already name the column.
+                            showsHeader: !isNarrow,
                             composing: $composing,
                             open: { open($0) },
                             drop: { drop(on: column.key, columns) },
@@ -87,6 +89,12 @@ struct BoardView: View {
             shell.detail = nil
             return .handled
         }
+        .onDeleteCommand(perform: selected == nil ? nil : {
+            guard let selected else { return }
+            let column = columns.first { $0.todos.contains { $0.recordID == selected } }?.todos ?? []
+            shell.close([.todo(selected)], in: column.map { .todo($0.recordID) })
+            model.trashTodo(selected, undoManager: undoManager)
+        })
         // Back from the open todo, whose fields had the keyboard.
         .onChange(of: shell.openItem) {
             guard shell.openItem == nil else { return }
@@ -366,6 +374,7 @@ private struct BoardColumnView: View {
     let data: TodoScreenData
     let drag: BoardDrag
     let selected: String?
+    let showsHeader: Bool
     @Binding var composing: TodoGroupKey?
     let open: (String) -> Void
     let drop: () -> Void
@@ -385,7 +394,7 @@ private struct BoardColumnView: View {
     var body: some View {
         let space = "column"
         VStack(spacing: 0) {
-            header
+            if showsHeader { header }
             ScrollViewReader { proxy in
                 ScrollView {
                     VStack(spacing: 0) {
@@ -393,7 +402,7 @@ private struct BoardColumnView: View {
                         footer
                     }
                     .padding(.horizontal, 8)
-                    .padding(.top, 2)
+                    .padding(.top, showsHeader ? 2 : 8)
                     .padding(.bottom, 8)
                     .frame(maxWidth: .infinity, alignment: .top)
                     .scrollTargetLayout()
@@ -596,6 +605,7 @@ private struct BoardCardRow: View {
                  subtasks: data.subtasks[id], isSelected: isSelected)
             .onTapGesture { open(id) }
             .cardPreviewShape()
+            .pickDatePopover(todo)
             .contextMenu {
                 if canMove {
                     Menu("Move", systemImage: "arrow.up.arrow.down") {
@@ -605,10 +615,7 @@ private struct BoardCardRow: View {
                         Button("To Bottom", systemImage: "arrow.down.to.line") { move(id, .max) }
                     }
                 }
-                TodoMenuItems(todoID: id) {
-                    shell.close(todo: id)
-                    model.trashTodo(id)
-                }
+                TodoMenuItems(todoID: id)
             }
             // Right after the menu: with anything between them a long press only ever opens the menu.
             .modifier(DragsCard(id: id, source: column.key, drag: drag))
@@ -730,6 +737,7 @@ private struct BoardPills: View {
         let isCurrent = column.key == current, isTarget = drag.target == column.key && drag.isActive
         return Button { show(column.key) } label: {
             HStack(spacing: 5) {
+                Image(systemName: column.key.symbol).foregroundStyle(column.key.color).imageScale(.small).accessibilityHidden(true)
                 Text(column.key.title(projects: titles)).lineLimit(1)
                 Text(column.todos.count, format: .number).monospacedDigit().foregroundStyle(isCurrent ? accent.opacity(0.7) : .secondary)
             }

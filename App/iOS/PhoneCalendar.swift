@@ -142,7 +142,7 @@ struct PhoneCalendar: View {
                     // A new field per day, so half a title doesn't move along.
                     .id(day)
                 }
-                ForEach(entries.filter { $0.kind == .start }) { row($0.todo, deadline: false) }
+                ForEach(entries.filter { $0.kind == .start }) { row($0.todo, deadline: false, on: day) }
                 if entries.isEmpty {
                     Text("Nothing on this day").foregroundStyle(.secondary)
                 }
@@ -150,7 +150,7 @@ struct PhoneCalendar: View {
             let deadlines = entries.filter { $0.kind == .deadline }
             if !deadlines.isEmpty {
                 Section("Deadline") {
-                    ForEach(deadlines) { row($0.todo, deadline: true) }
+                    ForEach(deadlines) { row($0.todo, deadline: true, on: day) }
                 }
             }
             let repeats = entries.filter { $0.kind == .repeated }
@@ -183,8 +183,10 @@ struct PhoneCalendar: View {
         .animation(.snappy(duration: 0.25), value: entries.map(\.id))
     }
 
-    private func row(_ todo: TodoItem, deadline: Bool) -> some View {
-        TodoLinkRow(todo: todo, projectTitle: data.projectTitle(todo), today: data.today, subtasks: data.subtasks[todo.recordID])
+    /// `day` is the one in the header, which the row doesn't repeat.
+    private func row(_ todo: TodoItem, deadline: Bool, on day: LocalDate? = nil) -> some View {
+        TodoLinkRow(todo: todo, projectTitle: data.projectTitle(todo), today: data.today, subtasks: data.subtasks[todo.recordID],
+                    implied: .init(day: day))
             .dragsInCalendar(todo, deadline: deadline, drag)
     }
 }

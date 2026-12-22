@@ -45,12 +45,12 @@ struct PhoneShell: View {
         .sheet(item: Binding(get: { TodoSheetKind(shell) }, set: { if $0 == nil { shell.todoSheet = nil; shell.scheduling = nil } })) { sheet in
             switch sheet {
             case .detail(let id): TodoSheet(todoID: id)
-            case .schedule(let id): ScheduleSheet(todoID: id)
+            case .schedule(let ids): ScheduleSheet(todoIDs: ids)
             }
         }
         .overlay(alignment: .bottom) {
             // Above the tab bar, and above the floating + on the first screens.
-            CompletionToastView().padding(.bottom, shell.paths[shell.tab]?.isEmpty == false ? 100 : 170)
+            ToastView().padding(.bottom, shell.paths[shell.tab]?.isEmpty == false ? 60 : 130)
         }
         .modifier(OpensRequestedItems())
         .prompts(prompts)
@@ -63,10 +63,10 @@ struct PhoneShell: View {
 /// The todo sheet being shown on iPhone, if any.
 enum TodoSheetKind: Identifiable, Hashable {
     case detail(String)
-    case schedule(String)
+    case schedule([String])
 
     @MainActor init?(_ shell: ShellState) {
-        if let id = shell.scheduling { self = .schedule(id) } else if let id = shell.todoSheet { self = .detail(id) } else { return nil }
+        if let s = shell.scheduling { self = .schedule(s.todos) } else if let id = shell.todoSheet { self = .detail(id) } else { return nil }
     }
 
     var id: Self { self }
@@ -74,12 +74,18 @@ enum TodoSheetKind: Identifiable, Hashable {
 
 private struct HomeScreenChrome: ViewModifier {
     @Environment(ShellState.self) private var shell
+    /// Scrolling down puts the + away, so it doesn't sit on the rows you are reading; scrolling up brings it back.
+    @State private var isAddHidden = false
 
     func body(content: Content) -> some View {
         content
             // Room under the last row so the floating + never covers it.
             .contentMargins(.bottom, 88, for: .scrollContent)
             .environment(\.roomBelow, 88)
+            .onScrollGeometryChange(for: ScrollSpot.self) { ScrollSpot($0) } action: { old, new in
+                let isHidden = new.hidesAdd(after: old, isHidden: isAddHidden)
+                if isHidden != isAddHidden { withAnimation(.snappy(duration: 0.25)) { isAddHidden = isHidden } }
+            }
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     SyncStatusView(compact: true)
@@ -97,7 +103,30 @@ private struct HomeScreenChrome: ViewModifier {
                 .buttonBorderShape(.circle)
                 .padding(20)
                 .accessibilityLabel(Text("Add"))
+                .scaleEffect(isAddHidden ? 0.6 : 1)
+                .opacity(isAddHidden ? 0 : 1)
+                .allowsHitTesting(!isAddHidden)
             }
+    }
+}
+
+/// How far a list is scrolled, in steps large enough that a trembling finger doesn't count.
+private struct ScrollSpot: Equatable {
+    private let step: Int
+    private let isAtTop: Bool
+    /// The last rows have room below them, so the + is never in their way.
+    private let isAtEnd: Bool
+
+    init(_ scroll: ScrollGeometry) {
+        step = Int((scroll.contentOffset.y / 24).rounded(.down))
+        // Stays at about zero while the large title shrinks, and is negative when pulled down.
+        isAtTop = scroll.contentOffset.y + scroll.contentInsets.top < 4
+        isAtEnd = scroll.visibleRect.maxY >= scroll.contentSize.height + scroll.contentInsets.bottom - 24
+    }
+
+    func hidesAdd(after old: ScrollSpot, isHidden: Bool) -> Bool {
+        if isAtTop || isAtEnd { return false }
+        return step == old.step ? isHidden : step > old.step
     }
 }
 
@@ -130,6 +159,7 @@ struct TodosHome: View {
 struct SearchScreen: View {
     @Environment(ShellState.self) private var shell
     @Environment(AppModel.self) private var model
+    @FocusState private var isSearching: Bool
 
     var body: some View {
         @Bindable var shell = shell
@@ -142,7 +172,17 @@ struct SearchScreen: View {
             }
         }
         .navigationTitle("Search")
-        .searchable(text: $shell.searchText, prompt: "Notes and todos")
+        // Always there, not only once the list is pulled down.
+        .searchable(text: $shell.searchText, placement: .navigationBarDrawer(displayMode: .always), prompt: "Notes and todos")
+        .searchFocused($isSearching)
+        .onChange(of: shell.tab, initial: true) { _, tab in
+            guard tab == .search, shell.paths[.search]?.isEmpty != false else { return }
+            // Once the tab is there.
+            Task {
+                try? await Task.sleep(for: .milliseconds(150))
+                if shell.tab == .search { isSearching = true }
+            }
+        }
     }
 
     /// Before typing: how search works, and the tags to filter by.
@@ -236,7 +276,11 @@ struct QuickAddSheet: View {
             }
         }
         .presentationDetents(typeSize.isAccessibilitySize ? [.large] : [.height(kind == .todo ? 350 : 230)])
-        .onAppear { focused = true }
+        .onAppear {
+            // In Notes you most likely want a note.
+            if shell.tab == .notes { kind = .note }
+            focused = true
+        }
         .onChange(of: text) { if text.isEmpty { ignoring = [] } }
     }
 
@@ -244,7 +288,7 @@ struct QuickAddSheet: View {
     private func manualChips(_ parse: QuickAddResult) -> some View {
         if parse.start == nil && !parse.someday {
             Menu {
-                WhenMenuItems { when = $0 }
+                WhenMenuItems(choose: { when = $0 })
             } label: {
                 chip("calendar", whenText(parse), set: when != nil)
             }
@@ -263,7 +307,7 @@ struct QuickAddSheet: View {
             Menu {
                 Picker("Project", selection: Binding(get: { projectID ?? contextProject }, set: { projectID = .some($0) })) {
                     Text("None").tag(String?.none)
-                    ForEach(projects.sortedByOrder()) { Text($0.title.orUntitled(String(localized: "Untitled Project"))).tag(Optional($0.recordID)) }
+                    ForEach(projects.offered(with: contextProject)) { Text($0.displayTitle).tag(Optional($0.recordID)) }
                 }
             } label: {
                 let id = projectID ?? contextProject
@@ -332,16 +376,19 @@ struct QuickAddSheet: View {
     private func add(_ parse: QuickAddResult) {
         switch kind {
         case .todo:
-            guard let id = model.createTodo(title: text, in: context, parse: parse, notes: notes) else { return }
-            if when != nil || priority != nil || projectID != nil || remind != nil || repeats != nil {
-                if let when { model.schedule(id, when) }
-                model.update(Todo.self, id: id) { t in
-                    if let priority { t.priority = priority }
-                    if let projectID { t.project = projectID }
-                    if let remind, !t.reminders.contains(remind) { t.reminders.append(remind) }
-                    if let repeats { t.setRepeat(repeats) }
+            let id = model.createTodo(title: text, in: context, parse: parse, notes: notes, announces: true) { t in
+                switch when {
+                case .day(let day)?: t.start = PlanDate(day, time: t.start?.time); t.someday = false
+                case .someday?: t.start = nil; t.someday = true
+                case .clear?: t.start = nil; t.someday = false
+                case nil: break
                 }
+                if let priority { t.priority = priority }
+                if let projectID { t.project = projectID }
+                if let remind, !t.reminders.contains(remind) { t.reminders.append(remind) }
+                if let repeats { t.setRepeat(repeats) }
             }
+            guard id != nil else { return }
             dismiss()
         case .note:
             let title = text.trimmingCharacters(in: .whitespacesAndNewlines)

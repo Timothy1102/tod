@@ -57,6 +57,14 @@ struct NotebookApp: App {
 
         #if os(macOS)
         // The menu bar icon and its popup are not a scene: see MenuBarController.
+        Window("Keyboard Shortcuts and Quick Add", id: HelpWindow.id) {
+            HelpWindow().modifier(AppTint()).environment(model)
+        }
+        .windowResizability(.contentSize)
+        // Only when asked for, not again at the next launch.
+        .defaultLaunchBehavior(.suppressed)
+        .restorationBehavior(.disabled)
+
         Settings {
             MacSettingsView()
                 .modifier(AppTint())

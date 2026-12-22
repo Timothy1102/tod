@@ -1,4 +1,3 @@
-import Accessibility
 import Foundation
 import NotebookCore
 import NotebookData
@@ -28,6 +27,26 @@ enum AppConfig {
     static let remindersListName = "Tod"
     static let formerRemindersListName = "Notebook"
     #endif
+
+    /// The folder of the index, or nil for the system's usual place.
+    ///
+    /// On the Mac that would be loose in `~/Library/Application Support`, among every other app's files, so it has a
+    /// folder of its own; an index still lying there is moved. The iPhone app has a container to itself.
+    @MainActor static func databaseFolder() -> URL? {
+        #if os(macOS)
+        let folder = supportDirectory.appending(path: "Database", directoryHint: .isDirectory)
+        do {
+            try IndexStore.moveDatabase(name: indexName, from: .applicationSupportDirectory, to: folder)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            return folder
+        } catch {
+            // It stays where it is, and is moved another time.
+            return nil
+        }
+        #else
+        return nil
+        #endif
+    }
 
     /// Where per-device integration state lives (Spotlight and Reminders bookkeeping). Not synced.
     static var supportDirectory: URL {
@@ -88,12 +107,14 @@ final class AppModel {
     private(set) var lingering: Set<String> = []
     /// What the lingering todos were before: a card stays in its column until it leaves.
     private(set) var statusBefore: [String: TodoStatus] = [:]
-    /// "Completed … Undo", shown after completing a todo.
-    var completionToast: CompletionToast?
-    /// "Deleted … Undo", shown in the menu bar popup, which has no Recently Deleted list.
-    var deletionToast: DeletionToast?
+    /// Notes that were left empty and are gone.
+    @ObservationIgnored private(set) var discardedNotes: Set<String> = []
+    /// "Completed … Undo", "Deleted … Undo", "Added to Upcoming".
+    var toast: Toast?
     /// Notifications are turned off for the app in System Settings.
     private(set) var notificationsDenied = false
+    /// There are reminders, but this device was never asked whether they may alert (they came from another device).
+    private(set) var remindersNeedPermission = false
     /// Records ("note/<id>", …) merged after a conflict, whose other version the user has not looked at.
     private(set) var unseenConflicts: Set<String> = []
     /// Trashed records to remove for good in the next sync pass ("Delete Now", "Empty").
@@ -150,7 +171,7 @@ final class AppModel {
 
     init() {
         do {
-            store = IndexStore(container: try IndexStore.makeContainer(name: AppConfig.indexName))
+            store = IndexStore(container: try IndexStore.makeContainer(name: AppConfig.indexName, folder: AppConfig.databaseFolder()))
         } catch {
             // The index is a cache; if it cannot be opened, start from an empty one in memory
             // (the folder still holds everything) rather than crash.
@@ -285,7 +306,7 @@ final class AppModel {
             pendingPurge = pendingPurge.filter { (try? store.isTrashed($0)) == true }
             status = report.failures.isEmpty
                 ? .idle(lastSync: .now)
-                : .failed(String(localized: "\(report.failures.count) file(s) could not be synced. They are retried on every pass."))
+                : .failed(String(localized: "\(report.failures.count) files could not be synced. They are retried on every pass."))
         } catch SyncError.massDeletion(let count) {
             massDeletion = count
             status = .failed(String(localized: "\(count) items disappeared from the folder. Waiting for you to confirm."))
@@ -392,6 +413,17 @@ extension AppModel {
         let items = plan.compactMap { p in byID[p.todoID].map { (p, notificationContent(for: $0)) } }
         await notifications.update(items, liveTodoIDs: Set(byID.keys))
         notificationsDenied = await notifications.isDenied
+        let undecided = await notifications.isUndecided
+        remindersNeedPermission = undecided && !plan.isEmpty
+    }
+
+    /// A reminder was set on this device: the moment to ask whether it may alert, if that was never asked.
+    func allowReminders() {
+        guard reminderDelivery == .notifications else { return }
+        Task {
+            _ = await notifications.isAllowed(ask: true)
+            await updateReminders()
+        }
     }
 
     private func notificationContent(for todo: Todo) -> ReminderNotifications.Content {
@@ -432,56 +464,52 @@ extension AppModel {
 
 // MARK: - Completing todos
 
-/// "Completed “…” — Undo" after completing a todo.
-struct CompletionToast: Identifiable, Equatable {
-    let id = UUID()
-    let todoID: String
-    let title: String
-    /// When a repeating todo is due again.
-    var next: String?
-    /// What Undo goes back to.
-    var before = TodoStatus.todo
-}
-
 extension AppModel {
     /// Completes or reopens a todo. A completed todo lingers in its list for a moment and can be undone
-    /// from the toast or with ⌘Z.
+    /// from the message or with ⌘Z.
     func toggleDone(_ id: String, undoManager: UndoManager? = nil) {
-        guard let todo = try? store.record(Todo.self, id: id) else { return }
-        if todo.status.isOpen {
-            complete(id, title: todo.title, undoManager: undoManager)
-        } else {
-            reopen(id)
-        }
+        toggleDone([id], undoManager: undoManager)
+    }
+
+    /// Several at once: completes the open ones, or reopens them all when none is open.
+    func toggleDone(_ ids: [String], undoManager: UndoManager? = nil) {
+        let open = ids.filter { (try? store.record(Todo.self, id: $0))?.status.isOpen == true }
+        if open.isEmpty { ids.forEach { reopen($0) } } else { complete(open, undoManager: undoManager) }
     }
 
     /// - Parameter lingers: false when it was dropped on a Done column, where it shows at once.
-    func complete(_ id: String, title: String, lingers: Bool = true, undoManager: UndoManager? = nil) {
-        let old = (try? store.record(Todo.self, id: id))?.status ?? .todo
-        let before = old.isOpen ? old : .todo
-        if lingers {
-            // Before the change, so a card has no moment in which it belongs to another column.
-            statusBefore[id] = before
-            lingering.insert(id)
+    func complete(_ ids: [String], lingers: Bool = true, undoManager: UndoManager? = nil) {
+        let todos = ids.compactMap { try? store.record(Todo.self, id: $0) }
+        guard let first = todos.first else { return }
+        let before = Dictionary(todos.map { ($0.id, $0.status.isOpen ? $0.status : .todo) }, uniquingKeysWith: { a, _ in a })
+        for (id, status) in before {
+            if lingers {
+                // Before the change, so a card has no moment in which it belongs to another column.
+                statusBefore[id] = status
+                lingering.insert(id)
+            }
+            update(Todo.self, id: id) { $0.setStatus(.done) }
         }
-        update(Todo.self, id: id) { $0.setStatus(.done) }
-        let next = (try? store.nextOccurrence(after: id)).flatMap { $0.start ?? $0.deadline }?.displayText
-        let toast = CompletionToast(todoID: id, title: title.orUntitled(), next: next, before: before)
-        completionToast = toast
-        // The toast is easy to miss with VoiceOver: it appears away from the focus and goes by itself.
-        let spoken = String(localized: "Completed “\(toast.title)”") + (next.map { ". " + String(localized: "Next: \($0)") } ?? "")
-        AccessibilityNotification.Announcement(spoken).post()
+        let undo: @MainActor (AppModel) -> Void = { model in
+            for (id, status) in before { model.reopen(id, to: status) }
+        }
+        var message = Toast(symbol: "checkmark.circle.fill",
+                            text: todos.count == 1 ? String(localized: "Completed “\(first.title.orUntitled())”") : String(localized: "Completed \(todos.count) todos"),
+                            todos: Set(before.keys)) { [weak self] _ in if let self { undo(self) } }
+        if todos.count == 1 {
+            message.next = (try? store.nextOccurrence(after: first.id)).flatMap { $0.start ?? $0.deadline }?.displayText
+        }
+        show(message)
         undoManager?.registerUndo(withTarget: self) { model in
-            MainActor.assumeIsolated { model.reopen(id, to: before) }
+            MainActor.assumeIsolated { undo(model) }
         }
-        undoManager?.setActionName(String(localized: "Complete Todo"))
-        let toastID = toast.id
+        undoManager?.setActionName(todos.count == 1 ? String(localized: "Complete Todo") : String(localized: "Complete Todos"))
         Task { [weak self] in
             try? await Task.sleep(for: AppConfig.completionLinger)
-            self?.lingering.remove(id)
-            self?.statusBefore[id] = nil
-            try? await Task.sleep(for: AppConfig.toastDuration - AppConfig.completionLinger)
-            if let self, completionToast?.id == toastID { completionToast = nil }
+            for id in before.keys {
+                self?.lingering.remove(id)
+                self?.statusBefore[id] = nil
+            }
         }
     }
 
@@ -494,52 +522,59 @@ extension AppModel {
     func stopLingering(_ id: String) {
         lingering.remove(id)
         statusBefore[id] = nil
-        if completionToast?.todoID == id { completionToast = nil }
+        if toast?.todos.contains(id) == true { toast = nil }
     }
 }
 
 // MARK: - Deleting notes and todos
 
-/// "Deleted “…” — Undo" after moving a note or todo to Recently Deleted.
-struct DeletionToast: Identifiable, Equatable {
-    let id = UUID()
-    let item: DetailItem
-    let title: String
-}
-
 extension AppModel {
-    func trashNote(_ id: String) {
-        let title = (try? store.record(Note.self, id: id))?.title ?? ""
-        perform {
-            try store.trash(Note.self, id: id)
-            showDeletionToast(.note(id), title: title)
-        }
-    }
+    func trashNote(_ id: String, undoManager: UndoManager? = nil) { trash([.note(id)], undoManager: undoManager) }
+    func trashTodo(_ id: String, undoManager: UndoManager? = nil) { trash([.todo(id)], undoManager: undoManager) }
 
-    func trashTodo(_ id: String) {
-        let title = (try? store.record(Todo.self, id: id))?.title ?? ""
-        perform {
-            try store.trashTodo(id: id)
-            showDeletionToast(.todo(id), title: title)
+    /// Moves notes and todos to Recently Deleted. Undone from the message or with ⌘Z.
+    func trash(_ items: [DetailItem], undoManager: UndoManager? = nil) {
+        guard let first = items.first else { return }
+        let title = switch first {
+        case .note(let id): (try? store.record(Note.self, id: id))?.title ?? ""
+        case .todo(let id): (try? store.record(Todo.self, id: id))?.title ?? ""
         }
-    }
-
-    func undoDeletion(_ toast: DeletionToast) {
         perform {
-            switch toast.item {
-            case .note(let id): try store.restoreNote(id: id)
-            case .todo(let id): try store.restoreTodo(id: id)
+            for item in items {
+                switch item {
+                case .note(let id): try store.trash(Note.self, id: id)
+                case .todo(let id): try store.trashTodo(id: id)
+                }
             }
+            show(Toast(symbol: "trash", text: items.count == 1 ? String(localized: "Deleted “\(title.orUntitled())”") : String(localized: "Deleted \(items.count) items")) { [weak self] shell in
+                self?.restore(items)
+                #if os(macOS)
+                // Back as it was: beside its list. A todo of the main window would come back in a dialog.
+                if items.count == 1, !shell.opensInDialog(first) { shell.detail = first }
+                #endif
+            })
+            undoManager?.registerUndo(withTarget: self) { model in
+                MainActor.assumeIsolated {
+                    model.restore(items)
+                    model.toast = nil
+                    // The way forward again.
+                    undoManager?.registerUndo(withTarget: model) { model in
+                        MainActor.assumeIsolated { model.trash(items, undoManager: undoManager) }
+                    }
+                }
+            }
+            undoManager?.setActionName(items.count == 1 ? String(localized: "Delete “\(title.orUntitled())”") : String(localized: "Delete \(items.count) Items"))
         }
-        if deletionToast == toast { deletionToast = nil }
     }
 
-    private func showDeletionToast(_ item: DetailItem, title: String) {
-        let toast = DeletionToast(item: item, title: title.orUntitled())
-        deletionToast = toast
-        Task { [weak self] in
-            try? await Task.sleep(for: AppConfig.toastDuration)
-            if let self, deletionToast == toast { deletionToast = nil }
+    private func restore(_ items: [DetailItem]) {
+        perform {
+            for item in items {
+                switch item {
+                case .note(let id): try store.restoreNote(id: id)
+                case .todo(let id): try store.restoreTodo(id: id)
+                }
+            }
         }
     }
 }
@@ -572,6 +607,27 @@ extension AppModel {
         guard !paths.isEmpty else { return }
         pendingPurge.formUnion(paths)
         scheduleSync(after: .zero)
+    }
+
+    /// A new note you changed your mind about: without a title and text it goes when you leave it. One that had text
+    /// once goes to Recently Deleted; one that never had any is removed at once.
+    func discardIfEmpty(_ id: String, unlessOpenIn shell: ShellState) {
+        Task {
+            // What was typed last is saved as the note closes.
+            try? await Task.sleep(for: .milliseconds(700))
+            // Not left at all, only out of sight: another tab on iPhone.
+            guard shell.detail != .note(id), !shell.paths.values.joined().contains(.item(.note(id))),
+                  let note = try? store.record(Note.self, id: id), !note.isDeleted, note.template == nil, note.daily == nil,
+                  note.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                  note.body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+            let hadText = ((try? store.versions(of: RecordPath(.note, id))) ?? []).contains {
+                let old = Note(file: $0.content, fallbackID: id)
+                return !(old.title + old.body).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            }
+            discardedNotes.insert(id)
+            perform { try store.trash(Note.self, id: id) }
+            if !hadText { deleteForever([RecordPath(.note, id)]) }
+        }
     }
 
     /// Removes everything in Recently Deleted for good.

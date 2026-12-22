@@ -22,17 +22,49 @@ public final class IndexStore: LocalRecordStore {
     public var onLocalChange: (@MainActor () -> Void)?
     /// Set while a linked line or todo is being updated, so that update doesn't echo back.
     var isUpdatingLinkedLines = false
+    /// Set while a project is being closed: its repeating todos end with it.
+    var isClosingProject = false
 
     public init(container: ModelContainer) {
         self.container = container
     }
 
     /// `name` separates the debug index from the real one (section 7.5 of the plan).
-    public static func makeContainer(name: String = "Index", inMemory: Bool = false) throws -> ModelContainer {
-        let config = inMemory
-            ? ModelConfiguration(name, schema: schema, isStoredInMemoryOnly: true)
-            : ModelConfiguration(name, schema: schema, allowsSave: true)
+    ///
+    /// - Parameter folder: where the database files go; nil is the system's usual place.
+    public static func makeContainer(name: String = "Index", inMemory: Bool = false, folder: URL? = nil) throws -> ModelContainer {
+        let config = if inMemory {
+            ModelConfiguration(name, schema: schema, isStoredInMemoryOnly: true)
+        } else if let folder {
+            ModelConfiguration(name, schema: schema, url: folder.appending(path: "\(name).store"), allowsSave: true)
+        } else {
+            ModelConfiguration(name, schema: schema, allowsSave: true)
+        }
         return try ModelContainer(for: schema, configurations: [config])
+    }
+
+    /// Moves the database files called `name` from one folder to another, before they are opened.
+    ///
+    /// They are copied beside their new place first and put there in one step, so being interrupted leaves
+    /// either the old files or the new ones, never half of each. Does nothing if there is nothing to move.
+    public static func moveDatabase(name: String, from old: URL, to new: URL, files: FileManager = .default) throws {
+        let store = "\(name).store"
+        guard !files.fileExists(atPath: new.path(percentEncoded: false)),
+              files.fileExists(atPath: old.appending(path: store).path(percentEncoded: false)) else { return }
+        let parts = [store, store + "-wal", store + "-shm"].map { old.appending(path: $0) }
+            .filter { files.fileExists(atPath: $0.path(percentEncoded: false)) }
+        let parent = new.deletingLastPathComponent()
+        try files.createDirectory(at: parent, withIntermediateDirectories: true)
+        let staging = parent.appending(path: "\(new.lastPathComponent)-\(UUID().uuidString)", directoryHint: .isDirectory)
+        do {
+            try files.createDirectory(at: staging, withIntermediateDirectories: true)
+            for part in parts { try files.copyItem(at: part, to: staging.appending(path: part.lastPathComponent)) }
+            try files.moveItem(at: staging, to: new)
+        } catch {
+            try? files.removeItem(at: staging)
+            throw error
+        }
+        for part in parts { try? files.removeItem(at: part) }
     }
 
     // MARK: - UI-facing API
@@ -97,7 +129,7 @@ public final class IndexStore: LocalRecordStore {
 
     /// Bump when what the `*Item` projections derive changes (plain text, previews, …), so existing
     /// indexes recompute them once instead of keeping values made by older code.
-    public static let projectionVersion = 6
+    public static let projectionVersion = 7
 
     /// Recomputes every projection if they were made by an older `projectionVersion`. Returns whether it did.
     @discardableResult

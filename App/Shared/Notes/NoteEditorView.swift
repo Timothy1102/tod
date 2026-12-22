@@ -17,6 +17,7 @@ struct NoteEditorView: View {
     @Environment(ShellState.self) private var shell
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
+    @Environment(\.undoManager) private var undoManager
     @Query private var items: [NoteItem]
     @Query(filter: #Predicate<FolderItem> { $0.deletedAt == nil }) private var folders: [FolderItem]
     /// Todos made from lines of this note (their lines show a badge).
@@ -57,6 +58,11 @@ struct NoteEditorView: View {
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
         #endif
+        .onAppear {
+            // Discarded while the other tab of the menu bar popup was in front.
+            if model.discardedNotes.contains(noteID), shell.detail == .note(noteID) { shell.detail = nil }
+        }
+        .onDisappear { model.discardIfEmpty(noteID, unlessOpenIn: shell) }
     }
 
     private func editor(_ note: NoteItem) -> some View {
@@ -126,13 +132,18 @@ struct NoteEditorView: View {
             BacklinksBar(noteID: noteID, title: note.title)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background(model.appearance.surfaces.page, ignoresSafeAreaEdges: .all)
+        // `ignoresSafeArea`, so it also goes on behind the keyboard and the bar over it.
+        .background { model.appearance.surfaces.page.ignoresSafeArea() }
         .focusedSceneValue(\.editor, editor)
         .onAppear(perform: connectEditor)
         .onChange(of: Set(lineTodos.compactMap(\.sourceAnchor)), initial: true) { _, anchors in editor.linkedAnchors = anchors }
         .onChange(of: editor.linkQuery) { _, query in
             editor.linkSuggestions = query.map { model.linkSuggestions(for: $0, excluding: noteID) } ?? []
         }
+        #if os(iOS)
+        // The bar above the keyboard, or at the bottom with a hardware keyboard, would lie on top of the tabs.
+        .toolbarVisibility(editor.isFocused ? .hidden : .automatic, for: .tabBar)
+        #endif
         .quickLookPreview($previewURL)
         .toolbar {
             if !showsActionBar {
@@ -219,7 +230,7 @@ struct NoteEditorView: View {
     }
 
     private func delete() {
-        model.trashNote(noteID)
+        model.trashNote(noteID, undoManager: undoManager)
         #if os(macOS)
         shell.detail = nil
         #else
@@ -280,21 +291,24 @@ struct TagsEditorSheet: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
+        #if os(macOS)
+        TagsField(tags: tags, suggestions: model.stats.tags.map(\.name), onChange: onChange)
+            .textFieldStyle(.roundedBorder)
+            .padding(14)
+            .frame(width: 280)
+        #else
         NavigationStack {
             CardForm {
                 TagsField(tags: tags, suggestions: model.stats.tags.map(\.name), onChange: onChange)
             }
-            .formStyle(.grouped)
             .navigationTitle("Tags")
-            #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
-            #endif
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
             }
         }
-        .frame(minWidth: 320, minHeight: 200)
         .presentationDetents([.medium])
+        #endif
     }
 }
 

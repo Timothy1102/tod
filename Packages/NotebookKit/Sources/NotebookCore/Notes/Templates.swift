@@ -61,6 +61,20 @@ public enum NoteTemplates {
         }
     }
 
+    /// The template as a list shows it: "Meeting ‹date›" rather than "Meeting {{date}}".
+    public static func readable(_ text: String) -> String {
+        guard text.contains("{{") else { return text }
+        return text.replacing(/\{\{\s*([A-Za-z]+)(?:\s*:\s*[^}]*?)?\s*\}\}/) { m -> String in
+            switch m.output.1.lowercased() {
+            case "date": String(localized: "‹date›")
+            case "time": String(localized: "‹time›")
+            case "weekday": String(localized: "‹weekday›")
+            case "title": String(localized: "‹title›")
+            default: String(m.output.0)
+            }
+        }
+    }
+
     private static func formatted(_ date: Date, format: String, calendar: Calendar, locale: Locale) -> String {
         let f = DateFormatter()
         f.calendar = calendar

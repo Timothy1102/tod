@@ -21,6 +21,8 @@ struct MacCalendar: View {
     private var span: TodoViewOptions.CalendarSpan { data.options.span }
     /// The tray makes way for an open note when the days would get too narrow to read.
     private var hasRoomForTray: Bool { shell.detail == nil || width >= 760 }
+    /// Until you choose, it is there when the days stay wide enough for a few words.
+    private var showsTray: Bool { data.options.showsUndated ?? (width >= 1050) }
 
     var body: some View {
         let weeks = span.weeks(around: anchor)
@@ -44,7 +46,7 @@ struct MacCalendar: View {
                 .clipped()
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { gridHeight = $0 }
             }
-            if data.options.showsUndated && hasRoomForTray {
+            if showsTray && hasRoomForTray {
                 Divider()
                 UndatedTray(todos: calendar.undated, data: data, drag: drag)
                     .frame(width: 240)
@@ -111,7 +113,9 @@ struct MacCalendar: View {
             .labelsHidden()
             .fixedSize()
             if hasRoomForTray {
-                Toggle(isOn: model.views.binding(data.selection).showsUndated.animation(.snappy(duration: 0.25))) {
+                Toggle(isOn: Binding(get: { showsTray }, set: { on in
+                    withAnimation(.snappy(duration: 0.25)) { model.views[data.selection].showsUndated = on }
+                })) {
                     Label("No Date", systemImage: "tray").labelStyle(.iconOnly)
                 }
                 .toggleStyle(.button)
@@ -349,12 +353,8 @@ struct CalendarChip: View {
             content
                 .onTapGesture { shell.open(.todo(id)) }
                 .contentShape(.dragPreview, shape)
-                .contextMenu {
-                    TodoMenuItems(todoID: id) {
-                        shell.close(todo: id)
-                        model.trashTodo(id)
-                    }
-                }
+                // A todo with a start and a deadline is there twice.
+                .todoMenu(entry.todo, showsPopover: entry.kind == .start || entry.todo.start == nil)
                 .dragsInCalendar(entry.todo, deadline: entry.kind == .deadline, drag)
                 .opacity(isDragged ? 0.35 : 1)
         }
@@ -367,25 +367,43 @@ struct CalendarChip: View {
     private var content: some View {
         let todo = entry.todo, color = entry.color(model, today: data.today), done = !todo.isOpen
         let isSelected = shell.openItem == .todo(todo.recordID) && entry.kind != .repeated
-        return HStack(alignment: .firstTextBaseline, spacing: 4) {
+        let symbol = Group {
             switch entry.kind {
             case .start: TodoCheckbox(todo: todo, font: .caption)
             case .deadline: Image(systemName: "flag.fill").font(.caption2).foregroundStyle(color)
             case .repeated: Image(systemName: "repeat").font(.caption2)
             }
-            Text(todo.title.orUntitled())
-                .strikethrough(done)
-                .lineLimit(isTall ? 3 : 1)
-                .foregroundStyle(done || entry.kind == .repeated ? .secondary : .primary)
-            Spacer(minLength: 0)
-            if entry.isDue {
-                Image(systemName: "flag.fill").font(.caption2).foregroundStyle(todo.isOverdue(today: data.today) ? .red : .orange)
-            }
-            if let time = entry.time {
-                Text(PlanDate(entry.day, time: time).instant(), format: .dateTime.hour().minute())
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-                    .fixedSize()
+        }
+        let title = Text(todo.title.orUntitled())
+            .strikethrough(done)
+            .foregroundStyle(done || entry.kind == .repeated ? .secondary : .primary)
+        let due = Image(systemName: "flag.fill").font(.caption2).foregroundStyle(todo.isOverdue(today: data.today) ? .red : .orange)
+        let time = entry.time.map { time in
+            Text(PlanDate(entry.day, time: time).instant(), format: .dateTime.hour().minute())
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+                .fixedSize()
+        }
+        return Group {
+            if isTall {
+                // The columns of a week are narrow: the title has their whole width, below the checkbox and the time.
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(alignment: .firstTextBaseline, spacing: 4) {
+                        symbol
+                        time
+                        Spacer(minLength: 0)
+                        if entry.isDue { due }
+                    }
+                    WholeWords(text: todo.title.orUntitled(), lines: 3) { title }
+                }
+            } else {
+                HStack(alignment: .firstTextBaseline, spacing: 4) {
+                    symbol
+                    title.lineLimit(1)
+                    Spacer(minLength: 0)
+                    if entry.isDue { due }
+                    time
+                }
             }
         }
         .font(.caption)
@@ -409,6 +427,44 @@ struct CalendarChip: View {
     }
 
     private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: 5) }
+}
+
+/// Text of a few lines that is never broken inside a word: with one that is too long for a line, it is cut off
+/// at the end of the first line instead.
+private struct WholeWords<Content: View>: View {
+    let text: String
+    let lines: Int
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        FitsWords {
+            content().lineLimit(lines).multilineTextAlignment(.leading)
+            content().lineLimit(1)
+            // As wide as the longest word, to compare with the room there is.
+            ForEach(Array(Set(text.split(whereSeparator: \.isWhitespace).sorted { $0.count > $1.count }.prefix(3))), id: \.self) {
+                Text($0).lineLimit(1).fixedSize().hidden().accessibilityHidden(true)
+            }
+        }
+    }
+
+    /// Shows its first view if all of the words after the second fit the width, else the second.
+    private struct FitsWords: Layout {
+        private func choice(_ subviews: Subviews, _ width: CGFloat) -> Int {
+            subviews.dropFirst(2).allSatisfy { $0.sizeThatFits(.unspecified).width <= width } ? 0 : 1
+        }
+
+        func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+            subviews[choice(subviews, proposal.width ?? .infinity)].sizeThatFits(ProposedViewSize(width: proposal.width, height: nil))
+        }
+
+        func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+            let shown = choice(subviews, bounds.width)
+            for (i, view) in subviews.enumerated() {
+                let place = i == shown ? bounds.origin : CGPoint(x: bounds.minX, y: -100_000)
+                view.place(at: place, proposal: ProposedViewSize(width: bounds.width, height: nil))
+            }
+        }
+    }
 }
 
 /// Todos without a date: drag one onto a day to plan it, or drop one here to take its date away.
@@ -461,12 +517,7 @@ private struct UndatedTray: View {
             .font(.callout)
             .onTapGesture { shell.open(.todo(id)) }
             .contentShape(.dragPreview, RoundedRectangle(cornerRadius: BoardStyle.corner))
-            .contextMenu {
-                TodoMenuItems(todoID: id) {
-                    shell.close(todo: id)
-                    model.trashTodo(id)
-                }
-            }
+            .todoMenu(todo)
             .dragsInCalendar(todo, deadline: false, drag)
             .opacity(drag.isActive && drag.id == id ? 0.35 : 1)
     }

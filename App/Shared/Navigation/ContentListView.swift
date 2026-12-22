@@ -23,6 +23,8 @@ struct TagContent: View {
     @Environment(AppModel.self) private var model
     @Environment(ShellState.self) private var shell
     @Query(filter: #Predicate<TodoItem> { $0.deletedAt == nil && $0.parentID == nil }, sort: \TodoItem.order) private var todos: [TodoItem]
+    @Query(filter: #Predicate<TodoItem> { $0.deletedAt == nil && $0.parentID != nil }) private var subtasks: [TodoItem]
+    @Query(filter: #Predicate<ProjectItem> { $0.deletedAt == nil }) private var projects: [ProjectItem]
     @Query private var notes: [NoteItem]
 
     init(tag: String) {
@@ -36,21 +38,29 @@ struct TagContent: View {
         let taggedTodos = todos.filter { $0.isOpen && $0.tagNames.contains { $0.lowercased() == key } }
         let taggedNotes = notes.filter { !$0.archived && !$0.isTemplate && $0.tagNames.contains { $0.lowercased() == key } }
         let today = LocalDate.today()
-        ItemList {
+        let progress = SubtaskProgress(subtasks)
+        let titles = Dictionary(projects.map { ($0.recordID, $0.title) }, uniquingKeysWith: { a, _ in a })
+        ItemList(order: taggedTodos.map { .todo($0.recordID) } + taggedNotes.map { .note($0.recordID) }) {
             Section {
                 NewTodoField(context: .tag(tag))
             }
             if !taggedTodos.isEmpty {
                 Section("Todos") {
-                    ForEach(taggedTodos) { TodoLinkRow(todo: $0, projectTitle: nil, today: today) }
+                    ForEach(taggedTodos) { todo in
+                        TodoLinkRow(todo: todo, projectTitle: todo.projectID.flatMap { titles[$0] }, today: today,
+                                    subtasks: progress[todo.recordID], implied: .init(tag: tag))
+                    }
                 }
             }
             if !taggedNotes.isEmpty {
                 Section("Notes") {
-                    ForEach(taggedNotes) { NoteLinkRow(note: $0) }
+                    ForEach(taggedNotes) { NoteLinkRow(note: $0, hiddenTag: tag) }
                 }
             }
         }
+        #if os(macOS)
+        .modifier(OpensANote(list: .tag(tag), order: taggedNotes.map { .note($0.recordID) }))
+        #endif
         .overlay {
             if taggedTodos.isEmpty && taggedNotes.isEmpty {
                 ContentUnavailableView("Nothing tagged #\(tag)", systemImage: "tag",
@@ -161,7 +171,7 @@ struct TrashContent: View {
             ToolbarItem(placement: .primaryAction) {
                 Button("Empty", systemImage: "trash.slash", role: .destructive) {
                     prompts.confirm = ConfirmPrompt(
-                        title: String(localized: "Delete \(total) item(s) now?"),
+                        title: String(localized: "Delete \(total) items now?"),
                         message: String(localized: "They are removed from the folder and from all your devices. This can’t be undone."),
                         confirm: "Delete Now"
                     ) {
@@ -180,7 +190,7 @@ struct TrashContent: View {
                 label
                 if let deleted {
                     let days = max(0, 30 - (Calendar.current.dateComponents([.day], from: deleted, to: .now).day ?? 0))
-                    Text("Deleted \(deleted.formatted(.relative(presentation: .named))) · removed in \(days) day(s)")
+                    Text("Deleted \(deleted.formatted(.relative(presentation: .named))) · removed in \(days) days")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -223,6 +233,8 @@ struct SearchResults: View {
     @Query private var todos: [TodoItem]
     @Query private var projects: [ProjectItem]
     @Query(filter: #Predicate<ProjectItem> { $0.deletedAt == nil }) private var allProjects: [ProjectItem]
+    @Environment(ShellState.self) private var shell
+    @FocusState private var hasKeyboard: Bool
 
     init(text: String) {
         let query = SearchQuery(text)
@@ -236,7 +248,8 @@ struct SearchResults: View {
     var body: some View {
         let m = SearchMatches(query: query, titleNotes: titleNotes, notes: notes, todos: todos, projects: projects)
         let today = LocalDate.today()
-        ItemList {
+        let order: [DetailItem] = m.todos.map { .todo($0.recordID) } + m.notes.map { .note($0.recordID) }
+        ItemList(order: order) {
             if !m.projects.isEmpty {
                 Section("Projects") {
                     ForEach(m.projects) { ProjectSearchRow(project: $0, query: query) }
@@ -255,10 +268,21 @@ struct SearchResults: View {
                 } header: {
                     Text("Notes")
                 } footer: {
-                    if m.hasMoreNotes { Text("These are the newest matches. Add a word to find older ones.") }
+                    if m.hasMoreNotes { ListFooter("These are the newest matches. Add a word to find older ones.") }
                 }
             }
         }
+        #if os(macOS)
+        // ↓ and Return in the search field.
+        .onChange(of: order, initial: true) { shell.searchResults = order }
+        .onChange(of: m.projects.first?.recordID, initial: true) { shell.foundProject = m.projects.first?.recordID }
+        .onDisappear { shell.searchResults = [] }
+        .focused($hasKeyboard)
+        .onChange(of: shell.focusResults) {
+            shell.listSelection = Set(order.prefix(1))
+            hasKeyboard = true
+        }
+        #endif
         .overlay {
             if m.isEmpty {
                 ContentUnavailableView {

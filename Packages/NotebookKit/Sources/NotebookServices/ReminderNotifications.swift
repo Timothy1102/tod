@@ -73,7 +73,13 @@ public final class ReminderNotifications: NSObject {
         get async { await center.notificationSettings().authorizationStatus == .denied }
     }
 
-    /// Makes the pending reminder notifications exactly `plan`. Delivered notifications of todos
+    /// Whether the user has not been asked yet, so no reminder can alert.
+    public var isUndecided: Bool {
+        get async { await center.notificationSettings().authorizationStatus == .notDetermined }
+    }
+
+    /// Makes the pending reminder notifications exactly `plan`. Never asks for permission: the app does, when a
+    /// reminder is set on this device, so the question comes with its reason. Delivered notifications of todos
     /// not in `liveTodoIDs` (completed or deleted since) are cleared from Notification Center.
     public func update(_ plan: [(PlannedReminder, Content)], liveTodoIDs: Set<String>, calendar: Calendar = .current) async {
         let pending = await center.pendingNotificationRequests().filter { $0.identifier.hasPrefix(Self.prefix) }
@@ -92,7 +98,7 @@ public final class ReminderNotifications: NSObject {
         }
         if !stale.isEmpty { center.removePendingNotificationRequests(withIdentifiers: stale) }
 
-        if !wanted.isEmpty, await isAllowed(ask: true) {
+        if !wanted.isEmpty, await isAllowed(ask: false) {
             for (id, (reminder, content)) in wanted where !have.contains(id) {
                 let c = UNMutableNotificationContent()
                 c.title = content.title

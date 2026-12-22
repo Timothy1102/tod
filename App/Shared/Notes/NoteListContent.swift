@@ -28,16 +28,23 @@ struct NoteListContent: View {
         let shown = sorted(notes.filter(belongs))
         let isArchive = selection == .archive || selection == .templates
         let pinned = isArchive ? [] : shown.filter(\.pinned), rest = isArchive ? shown : shown.filter { !$0.pinned }
-        ItemList {
-            if !pinned.isEmpty {
+        let order = (pinned + rest).map { DetailItem.note($0.recordID) }
+        ItemList(order: order) {
+            if pinned.isEmpty {
+                // Without a section: an empty header would leave a gap and a line.
+                ForEach(rest) { NoteLinkRow(note: $0) }
+            } else {
                 Section("Pinned") {
                     ForEach(pinned) { NoteLinkRow(note: $0) }
                 }
-            }
-            Section(pinned.isEmpty ? "" : String(localized: "Notes")) {
-                ForEach(rest) { NoteLinkRow(note: $0) }
+                Section("Notes") {
+                    ForEach(rest) { NoteLinkRow(note: $0) }
+                }
             }
         }
+        #if os(macOS)
+        .modifier(OpensANote(list: selection, order: order))
+        #endif
         .overlay {
             if shown.isEmpty {
                 emptyState.allowsHitTesting(selection == .templates)
@@ -116,17 +123,42 @@ struct NoteListContent: View {
     }
 }
 
+#if os(macOS)
+/// The main window's note column is never empty while the list has notes: it shows the one you last read there, or the first.
+struct OpensANote: ViewModifier {
+    let list: ListSelection
+    let order: [DetailItem]
+    @Environment(ShellState.self) private var shell
+
+    func body(content: Content) -> some View {
+        content
+            .onChange(of: order, initial: true) { open() }
+            .onChange(of: shell.detail) { _, detail in
+                if let detail, order.contains(detail) { shell.lastNotes[list] = detail } else { open() }
+            }
+    }
+
+    private func open() {
+        guard shell.opensTodosInDialog, shell.selection == list, shell.detail == nil, shell.chosen.isEmpty else { return }
+        if let last = shell.lastNotes[list], order.contains(last) { shell.detail = last } else { shell.detail = order.first }
+    }
+}
+#endif
+
 /// A note row that opens the note, with pin/archive/move/duplicate/delete actions and drag to folders.
 struct NoteLinkRow: View {
     let note: NoteItem
     /// Search words to highlight; the snippet then shows where they matched.
     var highlight: SearchQuery?
+    /// The tag whose list this is: not said again on every note.
+    var hiddenTag: String?
     @Environment(AppModel.self) private var model
     @Environment(ShellState.self) private var shell
+    @Environment(\.undoManager) private var undoManager
 
     var body: some View {
         ItemLink(item: .note(note.recordID)) {
-            NoteRow(note: note, highlight: highlight)
+            NoteRow(note: note, highlight: highlight, hiddenTag: hiddenTag)
         }
         .draggable(DragPayload.note(note.recordID))
         .swipeActions(edge: .leading) {
@@ -135,21 +167,38 @@ struct NoteLinkRow: View {
                     .tint(.orange)
             }
         }
-        .swipeActions(edge: .trailing) {
+        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
             Button("Delete", systemImage: "trash", role: .destructive, action: delete)
+                .tint(.red)
             Button(note.archived ? "Unarchive" : "Archive", systemImage: note.archived ? "tray.and.arrow.up" : "archivebox") { toggleArchive() }
                 .tint(model.appearance.accentColor)
         }
         .contextMenu {
-            if !note.archived {
-                Button(note.pinned ? "Unpin" : "Pin", systemImage: note.pinned ? "pin.slash" : "pin") { togglePin() }
+            let ids = targets
+            if ids.count == 1 {
+                if !note.archived {
+                    Button(note.pinned ? "Unpin" : "Pin", systemImage: note.pinned ? "pin.slash" : "pin") { togglePin() }
+                }
+                MoveToFolderMenu(noteID: note.recordID, current: note.folderID)
+                Button("Duplicate", systemImage: "plus.square.on.square") { duplicate() }
+                CopyLinkButton(item: .note(note.recordID))
+                Button(note.archived ? "Unarchive" : "Archive", systemImage: note.archived ? "tray.and.arrow.up" : "archivebox") { toggleArchive() }
+            } else {
+                Menu("Move to Folder", systemImage: "folder") { FolderMenuItems(noteIDs: ids) }
+                Button("Archive", systemImage: "archivebox") {
+                    shell.close(ids.map(DetailItem.note))
+                    for id in ids { model.setArchived(id, true) }
+                }
             }
-            MoveToFolderMenu(noteID: note.recordID, current: note.folderID)
-            Button("Duplicate", systemImage: "plus.square.on.square") { duplicate() }
-            Button(note.archived ? "Unarchive" : "Archive", systemImage: note.archived ? "tray.and.arrow.up" : "archivebox") { toggleArchive() }
             Divider()
             Button("Delete", systemImage: "trash", role: .destructive, action: delete)
+                .keyboardShortcut(.delete, modifiers: [])
         }
+    }
+
+    /// This note, or all that are chosen if it is one of them.
+    private var targets: [String] {
+        shell.targets(at: .note(note.recordID)).compactMap { if case .note(let id) = $0 { id } else { nil } }
     }
 
     private func toggleArchive() {
@@ -174,8 +223,9 @@ struct NoteLinkRow: View {
     }
 
     private func delete() {
-        if shell.detail == .note(note.recordID) { shell.detail = nil }
-        model.trashNote(note.recordID)
+        let items = shell.targets(at: .note(note.recordID))
+        shell.close(items)
+        model.trash(items, undoManager: undoManager)
     }
 }
 
@@ -183,15 +233,17 @@ struct NoteLinkRow: View {
 struct NoteRow: View {
     let note: NoteItem
     var highlight: SearchQuery?
+    var hiddenTag: String?
     @Environment(AppModel.self) private var model
 
     var body: some View {
+        let title = note.title.orUntitled(), tags = note.tagNames.filter { $0.lowercased() != hiddenTag?.lowercased() }
         VStack(alignment: .leading, spacing: 3) {
             HStack(spacing: 4) {
                 if note.pinned && !note.archived {
-                    Image(systemName: "pin.fill").font(.caption2).foregroundStyle(.orange)
+                    Image(systemName: "pin.fill").font(.caption2).modifier(ReadableOnSelection(style: .orange))
                 }
-                HighlightedText(note.title.orUntitled(), query: highlight).font(.headline).lineLimit(1)
+                HighlightedText(note.isTemplate ? NoteTemplates.readable(title) : title, query: highlight).font(.headline).lineLimit(1)
                 if model.hasUnseenConflict(RecordPath(.note, note.recordID)) {
                     ConflictBadge()
                 }
@@ -205,22 +257,22 @@ struct NoteRow: View {
                 }
             }
             HStack(alignment: .firstTextBaseline, spacing: 6) {
-                RelativeDateText(date: note.updated)
-                    .foregroundStyle(.tertiary)
+                NoteDateText(date: note.updated)
+                    .foregroundStyle(.secondary)
                     .fixedSize()
                 if let snippet = highlight?.snippet(in: note.plainText) {
                     HighlightedText(segments: snippet)
                         .foregroundStyle(.secondary)
                         .lineLimit(2)
                 } else {
-                    Text(note.preview.isEmpty ? String(localized: "No additional text") : note.preview)
+                    Text(note.preview.isEmpty ? String(localized: "No additional text") : note.isTemplate ? NoteTemplates.readable(note.preview) : note.preview)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                 }
             }
             .font(.subheadline)
-            if !note.tagNames.isEmpty {
-                Text(note.tagNames.map { "#\($0)" }.joined(separator: " "))
+            if !tags.isEmpty {
+                Text(tags.map { "#\($0)" }.joined(separator: " "))
                     .font(.caption)
                     .modifier(ReadableOnSelection(style: .tint))
                     .lineLimit(1)
@@ -234,24 +286,30 @@ struct NoteRow: View {
 struct MoveToFolderMenu: View {
     let noteID: String
     let current: String?
+
+    var body: some View {
+        Menu("Move to Folder", systemImage: "folder") { FolderMenuItems(noteIDs: [noteID], current: .some(current)) }
+    }
+}
+
+struct FolderMenuItems: View {
+    let noteIDs: [String]
+    /// The folder they are in, which gets the tick; nil when that is not one and the same.
+    var current: String??
     @Environment(AppModel.self) private var model
     @Query(filter: #Predicate<FolderItem> { $0.deletedAt == nil }, sort: \FolderItem.order) private var folders: [FolderItem]
 
     var body: some View {
-        Menu("Move to Folder", systemImage: "folder") {
-            Button("No Folder") { move(nil) }
-                .disabled(current == nil)
-            ForEach(flattened(parent: nil, depth: 0), id: \.0.recordID) { folder, depth in
-                Button(String(repeating: "    ", count: depth) + folder.name.orUntitled(String(localized: "Untitled Folder"))) {
-                    move(folder.recordID)
-                }
-                .disabled(folder.recordID == current)
-            }
+        item(nil, String(localized: "No Folder"))
+        ForEach(flattened(parent: nil, depth: 0), id: \.0.recordID) { folder, depth in
+            item(folder.recordID, String(repeating: "    ", count: depth) + folder.name.orUntitled(String(localized: "Untitled Folder")))
         }
     }
 
-    private func move(_ folder: String?) {
-        model.update(Note.self, id: noteID) { $0.folder = folder }
+    private func item(_ id: String?, _ title: String) -> some View {
+        Toggle(title, isOn: Binding(get: { current == .some(id) }, set: { _ in
+            for note in noteIDs { model.update(Note.self, id: note) { $0.folder = id } }
+        }))
     }
 
     private func flattened(parent: String?, depth: Int) -> [(FolderItem, Int)] {

@@ -366,6 +366,12 @@ public struct Project: NotebookRecord {
         if let deleted { w.set("deleted", timestamp: deleted) }
         return RecordFile(frontMatter: w.finish(extra: extra), body: body)
     }
+
+    /// `.done` is a completed project, `.cancelled` an archived one. Keeps `completed` consistent.
+    public mutating func setStatus(_ s: TodoStatus, now: Date = .now) {
+        status = s
+        completed = s.isOpen ? nil : (completed ?? Timestamp.truncated(now))
+    }
 }
 
 // MARK: - Folder (meta/folders/<id>.json)
