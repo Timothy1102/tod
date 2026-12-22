@@ -12,7 +12,7 @@ struct IntegrationTests {
         IndexStore(container: try IndexStore.makeContainer(name: "integration-\(UUID().uuidString)", inMemory: true))
     }
 
-    @Test func snapshotHoldsDatedOpenTodosInboxCountAndPinnedNotes() throws {
+    @Test func snapshotHoldsOpenTodosProjectsInboxCountAndPinnedNotes() throws {
         let store = try makeStore()
         let today = LocalDate(year: 2026, month: 12, day: 21)
         let project = Project(title: "Errands")
@@ -34,9 +34,13 @@ struct IntegrationTests {
         try store.save(Note(title: "Plain"))
 
         let snap = try store.widgetSnapshot(hasFolder: true, today: today)
-        #expect(snap.todos.map(\.title) == ["Pay rent", "Buy stamps"])
+        // Dated first, then the rest; done todos and subtasks are left out.
+        #expect(snap.todos.prefix(3).map(\.title) == ["Pay rent", "Buy stamps", "Next month"])
+        #expect(Set(snap.todos.dropFirst(3).map(\.title)) == ["Inbox 1", "Inbox 2"])
+        #expect(snap.projects?.map(\.title) == ["Errands"])
+        #expect(snap.todos[1].projectID == project.id)
         #expect(snap.todos.first?.time != nil)
-        #expect(snap.todos.last?.project == "Errands")
+        #expect(snap.todos[1].project == "Errands")
         #expect(snap.inboxCount == 3) // "Pay rent" has a deadline but no start: still in the Inbox
         #expect(snap.pinnedNotes.map(\.title) == ["Pinned"])
         #expect(snap.today(on: today.description).map(\.title) == ["Pay rent", "Buy stamps"])

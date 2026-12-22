@@ -13,7 +13,11 @@ struct NotebookEntry: TimelineEntry {
 
     var day: String { WidgetSnapshot.dayString(date) }
     var today: [WidgetSnapshot.Todo] { snapshot?.today(on: day, hiding: hidden) ?? [] }
-    var upcoming: [WidgetSnapshot.Todo] { snapshot?.upcoming(after: day, hiding: hidden) ?? [] }
+    /// The seven days after `day`.
+    var upcoming: [WidgetSnapshot.Todo] {
+        let last = Calendar.current.date(byAdding: .day, value: 7, to: date) ?? date
+        return snapshot?.upcoming(after: day, through: WidgetSnapshot.dayString(last), hiding: hidden) ?? []
+    }
 
     static func load(at date: Date = .now) -> NotebookEntry {
         NotebookEntry(date: date, snapshot: WidgetSnapshot.load(), hidden: SharedInbox.appGroup()?.pendingCompletions() ?? [])
@@ -24,12 +28,13 @@ struct NotebookEntry: TimelineEntry {
         snapshot: WidgetSnapshot(
             todos: [
                 .init(id: "1", title: "Call the bank", deadline: WidgetSnapshot.dayString(.now.addingTimeInterval(-86400)), priority: 3),
-                .init(id: "2", title: "Review the launch plan", start: WidgetSnapshot.dayString(.now), time: "10:00", project: "Launch"),
+                .init(id: "2", title: "Review the launch plan", start: WidgetSnapshot.dayString(.now), time: "10:00", project: "Launch", projectID: "p"),
                 .init(id: "3", title: "Buy stamps", start: WidgetSnapshot.dayString(.now)),
                 .init(id: "4", title: "Book the room", start: WidgetSnapshot.dayString(.now)),
                 .init(id: "5", title: "Send the invoice", deadline: WidgetSnapshot.dayString(.now.addingTimeInterval(86400))),
                 .init(id: "6", title: "Plan the offsite", start: WidgetSnapshot.dayString(.now.addingTimeInterval(3 * 86400))),
             ],
+            projects: [.init(id: "p", title: "Launch")],
             inboxCount: 2,
             pinnedNotes: [.init(id: "n", title: "Meeting notes", preview: "Discussed the launch plan and who follows up.", updated: .now)]
         ),

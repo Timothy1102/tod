@@ -89,8 +89,24 @@ struct WidgetSnapshotTests {
     @Test func upcomingIsSoonestFirstAndLeavesOutToday() {
         var s = snapshot
         s.todos.append(.init(id: "soon", title: "Due tomorrow", start: "2026-12-25", deadline: "2026-12-22", order: "a9"))
-        #expect(s.upcoming(after: "2026-12-21").map(\.id) == ["soon", "later"])
-        #expect(s.upcoming(after: "2026-12-21", hiding: ["soon"]).map(\.id) == ["later"])
+        s.todos.append(.init(id: "far", title: "Next month", start: "2027-01-20"))
+        s.todos.append(.init(id: "undated", title: "Some time"))
+        #expect(s.upcoming(after: "2026-12-21", through: "2026-12-28").map(\.id) == ["soon", "later"])
+        #expect(s.upcoming(after: "2026-12-21", through: "2026-12-28", hiding: ["soon"]).map(\.id) == ["later"])
+    }
+
+    @Test func groupsByProjectWithSomedayLast() {
+        let s = WidgetSnapshot(todos: [
+            .init(id: "w2", title: "Work 2", projectID: "work", order: "a2"),
+            .init(id: "later", title: "Some day", projectID: "work", someday: true, order: "a0"),
+            .init(id: "w1", title: "Work 1", start: "2027-05-01", projectID: "work", order: "a1"),
+            .init(id: "loose", title: "No project", order: "a9"),
+            .init(id: "h", title: "Home", projectID: "home"),
+        ], projects: [.init(id: "home", title: "Home"), .init(id: "empty", title: "Empty"), .init(id: "work", title: "Work")])
+        #expect(s.groups().map(\.project?.title) == [nil, "Home", "Work"])
+        #expect(s.groups().flatMap(\.todos).map(\.id) == ["loose", "h", "w1", "w2", "later"])
+        #expect(s.groups(projectID: "work", hiding: ["w1"]).flatMap(\.todos).map(\.id) == ["w2", "later"])
+        #expect(s.groups(projectID: "gone").isEmpty)
     }
 
     @Test func savesOnlyWhenContentChanges() throws {

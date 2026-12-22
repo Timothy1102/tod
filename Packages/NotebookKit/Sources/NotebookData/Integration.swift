@@ -7,20 +7,18 @@ import SwiftData
 // App Intents. Read-only queries; edits still go through `save` / `update`.
 
 extension IndexStore {
-    /// The summary the widgets show (PLAN.md 3.3). Open top-level todos dated up to `horizon` days ahead
-    /// (overdue included), the Inbox count, and pinned notes.
-    public func widgetSnapshot(hasFolder: Bool, today: LocalDate = .today(), horizon: Int = 7,
-                               maxTodos: Int = 100, maxNotes: Int = 12) throws -> WidgetSnapshot {
+    /// The summary the widgets show (PLAN.md 3.3). Open top-level todos (dated ones first, so a cut never
+    /// drops what is due), open projects, the Inbox count, and pinned notes.
+    public func widgetSnapshot(hasFolder: Bool, today: LocalDate = .today(),
+                               maxTodos: Int = 1000, maxNotes: Int = 12) throws -> WidgetSnapshot {
         let open = try context.fetch(FetchDescriptor<TodoItem>(predicate: #Predicate { $0.isOpen && $0.deletedAt == nil && $0.parentID == nil }))
         let projects = try context.fetch(FetchDescriptor<ProjectItem>(predicate: #Predicate { $0.deletedAt == nil }))
         let projectTitles = Dictionary(projects.map { ($0.recordID, $0.title) }, uniquingKeysWith: { a, _ in a })
-        let last = today.adding(days: horizon)
+        let openProjects = projects.filter(\.isOpen).sortedByOrder()
+        let openProjectIDs = Set(openProjects.map(\.recordID))
 
-        let dated = open.compactMap { t -> (PlanDate, TodoItem)? in
-            let dates = [t.startDate, t.deadlineDate].compactMap { $0 }
-            guard let first = dates.min(), first.day <= last else { return nil }
-            return (first, t)
-        }
+        let undated = PlanDate(LocalDate(year: 9999, month: 12, day: 31))
+        let dated = open.map { t in ([t.startDate, t.deadlineDate].compactMap { $0 }.min() ?? undated, t) }
         let todos = dated.sorted { $0.0 != $1.0 ? $0.0 < $1.0 : $0.1.order < $1.1.order }
             .prefix(maxTodos)
             .map { _, t in
@@ -29,7 +27,8 @@ extension IndexStore {
                 return WidgetSnapshot.Todo(
                     id: t.recordID, title: t.title, start: t.startDate?.day.description, deadline: t.deadlineDate?.day.description,
                     time: time, priority: t.priorityRank, project: t.projectID.flatMap { projectTitles[$0] }.flatMap { $0.isEmpty ? nil : $0 },
-                    order: t.order
+                    projectID: t.projectID.flatMap { openProjectIDs.contains($0) ? $0 : nil },
+                    someday: t.someday ? true : nil, order: t.order
                 )
             }
 
@@ -43,6 +42,7 @@ extension IndexStore {
         return WidgetSnapshot(
             hasFolder: hasFolder,
             todos: Array(todos),
+            projects: openProjects.map { WidgetSnapshot.Project(id: $0.recordID, title: $0.title) },
             inboxCount: SmartList.inbox.filter(open, today: today).count,
             pinnedNotes: pinned
         )

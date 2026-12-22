@@ -7,6 +7,7 @@ import WidgetKit
 struct NotebookWidgets: WidgetBundle {
     var body: some Widget {
         TodayWidget()
+        AllTodosWidget()
         QuickAddWidget()
         PinnedNoteWidget()
         NewTodoControl()
@@ -160,6 +161,8 @@ struct TodoRow: View {
     let todo: WidgetSnapshot.Todo
     let day: String
     let compact: Bool
+    /// False under a project's own heading, where the date says "Today" instead.
+    var showsProject = true
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
@@ -192,8 +195,12 @@ struct TodoRow: View {
         if !todo.isToday(day), let date = todo.firstDay.flatMap(Self.date) {
             parts.append(date.formatted(.dateTime.weekday(.abbreviated).day().month(.abbreviated)))
         }
+        if !showsProject {
+            if todo.isToday(day), !todo.isOverdue(day) { parts.append(String(localized: "Today")) }
+            if todo.someday == true { parts.append(String(localized: "Someday")) }
+        }
         if let time = todo.time { parts.append(time) }
-        if let project = todo.project { parts.append(project) }
+        if showsProject, let project = todo.project { parts.append(project) }
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 

@@ -2,9 +2,9 @@ import Foundation
 
 /// What the widgets show, written by the app into the App Group after changes and sync passes.
 ///
-/// Widgets cannot read the index, so the app hands them this small summary. It holds open todos dated
-/// up to a week ahead (not just today's), so a widget that has not been refreshed for a day or two
-/// still moves tomorrow's todos into Today at midnight.
+/// Widgets cannot read the index, so the app hands them this small summary. It holds all open top-level
+/// todos (not just today's), for the All Todos widget, and so that a widget that has not been refreshed for
+/// a day or two still moves tomorrow's todos into Today at midnight.
 public struct WidgetSnapshot: Codable, Hashable, Sendable {
     public struct Todo: Codable, Hashable, Sendable, Identifiable {
         public var id: String
@@ -18,11 +18,15 @@ public struct WidgetSnapshot: Codable, Hashable, Sendable {
         /// 0 none … 3 high.
         public var priority: Int
         public var project: String?
+        /// The open project the todo is in.
+        public var projectID: String?
+        public var someday: Bool?
         /// Manual order key (fractional index; compare as bytes).
         public var order: String
 
         public init(id: String, title: String, start: String? = nil, deadline: String? = nil, time: String? = nil,
-                    priority: Int = 0, project: String? = nil, order: String = "a0") {
+                    priority: Int = 0, project: String? = nil, projectID: String? = nil, someday: Bool? = nil,
+                    order: String = "a0") {
             self.id = id
             self.title = title
             self.start = start
@@ -30,6 +34,8 @@ public struct WidgetSnapshot: Codable, Hashable, Sendable {
             self.time = time
             self.priority = priority
             self.project = project
+            self.projectID = projectID
+            self.someday = someday
             self.order = order
         }
 
@@ -46,6 +52,24 @@ public struct WidgetSnapshot: Codable, Hashable, Sendable {
         public func isOverdue(_ day: String) -> Bool {
             deadline.map { $0 < day } ?? false
         }
+    }
+
+    public struct Project: Codable, Hashable, Sendable, Identifiable {
+        public var id: String
+        public var title: String
+
+        public init(id: String, title: String) {
+            self.id = id
+            self.title = title
+        }
+    }
+
+    /// The open todos of one project, or (`project` nil) those in none.
+    public struct Group: Sendable, Identifiable {
+        public var project: Project?
+        public var todos: [Todo]
+
+        public var id: String { project?.id ?? "" }
     }
 
     public struct Note: Codable, Hashable, Sendable, Identifiable {
@@ -66,14 +90,18 @@ public struct WidgetSnapshot: Codable, Hashable, Sendable {
     /// False until a sync folder is chosen.
     public var hasFolder: Bool
     public var todos: [Todo]
+    /// Open projects in sidebar order. Optional: a file written by an older build has none.
+    public var projects: [Project]?
     public var inboxCount: Int
     /// Pinned notes, most recently edited first.
     public var pinnedNotes: [Note]
 
-    public init(generated: Date = .now, hasFolder: Bool = true, todos: [Todo] = [], inboxCount: Int = 0, pinnedNotes: [Note] = []) {
+    public init(generated: Date = .now, hasFolder: Bool = true, todos: [Todo] = [], projects: [Project]? = nil,
+                inboxCount: Int = 0, pinnedNotes: [Note] = []) {
         self.generated = generated
         self.hasFolder = hasFolder
         self.todos = todos
+        self.projects = projects
         self.inboxCount = inboxCount
         self.pinnedNotes = pinnedNotes
     }
@@ -88,12 +116,26 @@ public struct WidgetSnapshot: Codable, Hashable, Sendable {
         }
     }
 
-    /// Dated todos not yet in Today on `day`, soonest first, then in manual order.
-    public func upcoming(after day: String, hiding: Set<String> = []) -> [Todo] {
-        todos.filter { !$0.isToday(day) && $0.firstDay != nil && !hiding.contains($0.id) }.sorted { a, b in
+    /// Todos dated after `day`, up to `last`, soonest first, then in manual order.
+    public func upcoming(after day: String, through last: String, hiding: Set<String> = []) -> [Todo] {
+        todos.filter { t in !t.isToday(day) && t.firstDay.map { $0 <= last } == true && !hiding.contains(t.id) }.sorted { a, b in
             if a.firstDay != b.firstDay { return a.firstDay! < b.firstDay! }
             return a.order != b.order ? Array(a.order.utf8).lexicographicallyPrecedes(b.order.utf8) : a.id < b.id
         }
+    }
+
+    /// Every open todo by project: first those in no project, then the projects in sidebar order, each in
+    /// manual order with Someday last. Empty groups are left out. `projectID`: only that project.
+    public func groups(projectID: String? = nil, hiding: Set<String> = []) -> [Group] {
+        let open = todos.filter { !hiding.contains($0.id) }.sorted { a, b in
+            let al = a.someday == true, bl = b.someday == true
+            if al != bl { return bl }
+            return a.order != b.order ? Array(a.order.utf8).lexicographicallyPrecedes(b.order.utf8) : a.id < b.id
+        }
+        let byProject = Dictionary(grouping: open) { $0.projectID ?? "" }
+        let all = [Group(project: nil, todos: byProject[""] ?? [])]
+            + (projects ?? []).map { Group(project: $0, todos: byProject[$0.id] ?? []) }
+        return all.filter { !$0.todos.isEmpty && (projectID == nil || $0.project?.id == projectID) }
     }
 
     /// `YYYY-MM-DD` for `date` in the current calendar.
@@ -147,4 +189,5 @@ public enum WidgetKind {
     public static let today = "Today"
     public static let quickAdd = "QuickAdd"
     public static let pinnedNote = "PinnedNote"
+    public static let allTodos = "AllTodos"
 }
