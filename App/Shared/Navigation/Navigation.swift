@@ -36,7 +36,7 @@ enum ListSelection: Hashable {
     }
 }
 
-/// The record shown in the detail column (Mac) or pushed screen (iPhone).
+/// A record that can be opened: a note in the detail column (Mac) or a pushed screen (iPhone), a todo in a dialog or sheet.
 enum DetailItem: Hashable {
     case note(String)
     case todo(String)
@@ -57,8 +57,19 @@ enum PhoneTab: Hashable {
 @Observable
 final class ShellState {
     // Mac
-    var selection: ListSelection? = .smart(.today)
-    var detail: DetailItem?
+    /// The main window opens todos in a dialog, and its detail column is for notes. The menu bar popup shows both beside its list.
+    let opensTodosInDialog: Bool
+    var selection: ListSelection? = .smart(.today) {
+        didSet { if selection != oldValue { focusedTodo = nil } }
+    }
+    var detail: DetailItem? {
+        didSet {
+            // An opened note takes over from the todo that was chosen or open.
+            guard case .note = detail else { return }
+            focusedTodo = nil
+            todoSheet = nil
+        }
+    }
     /// The search field's text (Mac toolbar, iPhone Search tab).
     var searchText = ""
 
@@ -70,18 +81,23 @@ final class ShellState {
     /// Bumped to move keyboard focus to the "New todo" field of the visible todo list.
     var focusNewTodo = 0
     /// Mac: bumped to put the cursor in the search field (⌘F).
-    var focusSearch = 0
+    var focusSearch = 0 {
+        didSet { todoSheet = nil }
+    }
 
-    /// Mac: the card chosen with the arrow keys on a board, while no todo is open beside it.
+    /// Mac: the row or card that is highlighted, by a click or the arrow keys, while its todo is not open.
     var focusedTodo: String?
     /// Mac: the cursor is in a board's or calendar's "New todo" field, which Escape closes.
     var isComposing = false
     /// Mac: the todo expanded for editing inside its list.
     var expandedTodo: String?
-    /// iPhone: the todo shown in the detail sheet.
+    /// The todo shown in the detail sheet (iPhone) or dialog (the Mac's main window).
     var todoSheet: String?
     /// Mac: the command palette (⌘K) is open.
-    var isPaletteShown = false
+    var isPaletteShown = false {
+        // It would appear behind the dialog.
+        didSet { if isPaletteShown { todoSheet = nil } }
+    }
     /// iPhone: the todo whose "When" is being chosen (from a swipe action).
     var scheduling: String?
 
@@ -95,21 +111,53 @@ final class ShellState {
         #endif
     }
 
-    /// The todo that menu commands act on: the open one, or the card chosen on a board.
+    init(opensTodosInDialog: Bool = false) {
+        self.opensTodosInDialog = opensTodosInDialog
+    }
+
+    /// Mac: what is open, whether in the dialog or beside the list.
+    var openItem: DetailItem? {
+        if opensTodosInDialog, let todoSheet { return .todo(todoSheet) }
+        return detail
+    }
+
+    /// The todo that menu commands act on and lists highlight: the open one, or the chosen row or card.
     var currentTodo: String? {
-        if case .todo(let id)? = detail { return id }
-        return detail == nil ? focusedTodo : nil
+        if case .todo(let id)? = openItem { return id }
+        return focusedTodo
+    }
+
+    /// Mac: the highlighted row of a list. Where todos open in a dialog, highlighting one doesn't open it,
+    /// so the arrow keys can go through them.
+    var listSelection: DetailItem? {
+        get { opensTodosInDialog ? currentTodo.map(DetailItem.todo) ?? detail : detail }
+        set {
+            if opensTodosInDialog, case .todo(let id)? = newValue {
+                focusedTodo = id
+            } else {
+                focusedTodo = nil
+                detail = newValue
+            }
+        }
+    }
+
+    /// Lets go of a todo that is being deleted, wherever it is open or chosen.
+    func close(todo id: String) {
+        if detail == .todo(id) { detail = nil }
+        if todoSheet == id { todoSheet = nil }
+        if focusedTodo == id { focusedTodo = nil }
+        if expandedTodo == id { expandedTodo = nil }
     }
 
     func path(_ tab: PhoneTab) -> Binding<[Route]> {
         Binding(get: { self.paths[tab] ?? [] }, set: { self.paths[tab] = $0 })
     }
 
-    /// Opens a record: in the detail column on the Mac; on iPhone a note is pushed onto the current tab
-    /// and a todo opens in a sheet.
+    /// Opens a record. On the Mac a note goes in the detail column and a todo in a dialog (beside the list in the
+    /// menu bar popup); on iPhone a note is pushed onto the current tab and a todo opens in a sheet.
     func open(_ item: DetailItem) {
         #if os(macOS)
-        detail = item
+        if opensTodosInDialog, case .todo(let id) = item { todoSheet = id } else { detail = item }
         #else
         switch item {
         case .note: paths[tab, default: []].append(.item(item))
@@ -262,6 +310,7 @@ extension ShellState {
         #if os(macOS)
         selection = list
         detail = nil
+        todoSheet = nil
         searchText = ""
         #else
         let tab: PhoneTab = list.showsTodos ? .todos : .notes
@@ -293,6 +342,7 @@ extension ShellState {
             selection = .smart(.inbox)
             detail = nil
         }
+        todoSheet = nil
         searchText = ""
         // Let a newly shown list appear before asking its field for focus.
         Task { @MainActor in
@@ -312,6 +362,7 @@ extension ShellState {
             searchText = ""
             selection = .smart(list)
             detail = nil
+            todoSheet = nil
             #else
             todoSheet = nil
             if list == .today {

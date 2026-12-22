@@ -14,8 +14,8 @@ struct ListLink<Label: View>: View {
     }
 }
 
-/// A row that opens a note or todo: selects it into the detail column on Mac, pushes it on iPhone.
-/// On iPhone a todo opens in a sheet rather than being pushed.
+/// A row that opens a note or todo: a selectable row on the Mac (where a click on a todo also opens it, see `TodoRow`).
+/// On iPhone a note is pushed and a todo opens in a sheet.
 struct ItemLink<Label: View>: View {
     let item: DetailItem
     @ViewBuilder let label: () -> Label
@@ -40,7 +40,7 @@ struct ItemLink<Label: View>: View {
     }
 }
 
-/// A list whose rows are `ItemLink`s: bound to the detail selection on Mac.
+/// A list whose rows are `ItemLink`s: bound to the highlighted or open record on Mac.
 struct ItemList<Content: View>: View {
     @Environment(ShellState.self) private var shell
     @ViewBuilder let content: () -> Content
@@ -48,7 +48,7 @@ struct ItemList<Content: View>: View {
     var body: some View {
         #if os(macOS)
         @Bindable var shell = shell
-        List(selection: $shell.detail, content: content)
+        List(selection: $shell.listSelection, content: content)
             .modifier(OnCanvas())
         #else
         CardList(content: content)

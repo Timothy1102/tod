@@ -19,7 +19,7 @@ struct MacCalendar: View {
     @FocusState private var isFocused: Bool
 
     private var span: TodoViewOptions.CalendarSpan { data.options.span }
-    /// The tray makes way for an open todo when the days would get too narrow to read.
+    /// The tray makes way for an open note when the days would get too narrow to read.
     private var hasRoomForTray: Bool { shell.detail == nil || width >= 760 }
 
     var body: some View {
@@ -351,7 +351,7 @@ struct CalendarChip: View {
                 .contentShape(.dragPreview, shape)
                 .contextMenu {
                     TodoMenuItems(todoID: id) {
-                        if shell.detail == .todo(id) { shell.detail = nil }
+                        shell.close(todo: id)
                         model.trashTodo(id)
                     }
                 }
@@ -366,7 +366,7 @@ struct CalendarChip: View {
 
     private var content: some View {
         let todo = entry.todo, color = entry.color(model, today: data.today), done = !todo.isOpen
-        let isSelected = shell.detail == .todo(todo.recordID) && entry.kind != .repeated
+        let isSelected = shell.openItem == .todo(todo.recordID) && entry.kind != .repeated
         return HStack(alignment: .firstTextBaseline, spacing: 4) {
             switch entry.kind {
             case .start: TodoCheckbox(todo: todo, font: .caption)
@@ -457,13 +457,13 @@ private struct UndatedTray: View {
     private func card(_ todo: TodoItem) -> some View {
         let id = todo.recordID
         return TodoCard(todo: todo, projectTitle: data.projectTitle(todo), today: data.today, subtasks: data.subtasks[id],
-                        isSelected: shell.detail == .todo(id))
+                        isSelected: shell.openItem == .todo(id))
             .font(.callout)
             .onTapGesture { shell.open(.todo(id)) }
             .contentShape(.dragPreview, RoundedRectangle(cornerRadius: BoardStyle.corner))
             .contextMenu {
                 TodoMenuItems(todoID: id) {
-                    if shell.detail == .todo(id) { shell.detail = nil }
+                    shell.close(todo: id)
                     model.trashTodo(id)
                 }
             }

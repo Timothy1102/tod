@@ -100,7 +100,11 @@ struct NotebookCommands: Commands {
                     Button("Done") { set(.done) }
                     Button("Cancelled") { set(.cancelled) }
                 }
-                Button("Edit in List") { if let todoID { shell?.expandedTodo = todoID } }
+                Button("Edit in List") {
+                    guard let todoID else { return }
+                    shell?.todoSheet = nil
+                    shell?.expandedTodo = todoID
+                }
                     .keyboardShortcut("e", modifiers: [.command, .option])
                     .disabled(shell?.visibleList.map { model.views[$0].layout != .list } == true)
                 Divider()

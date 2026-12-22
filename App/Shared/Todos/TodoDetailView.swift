@@ -28,7 +28,7 @@ private struct SourceNoteButton: View {
 }
 
 /// Every field of one todo. Each change is saved to the index as you make it.
-/// The detail column on the Mac; a sheet on iPhone.
+/// A dialog in the Mac's main window, beside the list in the menu bar popup; a sheet on iPhone.
 struct TodoDetailView: View {
     let todoID: String
     /// The menu bar popup: dates, status and the like are a row of chips, and the actions a bar on top.
@@ -207,17 +207,15 @@ struct TodoDetailView: View {
     private func delete() {
         model.trashTodo(todoID)
         #if os(macOS)
-        shell.detail = nil
+        shell.close(todo: todoID)
         #else
         dismiss()
         #endif
     }
 
     private func openSourceNote(_ noteID: String) {
-        #if os(iOS)
-        // The todo is in a sheet: close it so the note shows.
+        // Close the sheet or dialog so the note shows.
         shell.todoSheet = nil
-        #endif
         shell.open(.note(noteID))
     }
 }
@@ -303,6 +301,11 @@ struct SubtasksSection: View {
                         if !newTitle.trimmingCharacters(in: .whitespaces).isEmpty {
                             newTitle = ""
                             adding = true
+                            // The first subtask makes the list build this field anew, without the cursor. Put it back once that is done.
+                            Task {
+                                try? await Task.sleep(for: .milliseconds(50))
+                                adding = true
+                            }
                         }
                     }
             }
@@ -462,7 +465,7 @@ extension PlanDate {
 // MARK: - Mac inline editor
 
 #if os(macOS)
-/// A todo expanded in place in its list (double-click or Return): title, notes and the common fields.
+/// A todo expanded in place in its list (Return): title, notes and the common fields.
 /// Escape or Done closes it.
 struct TodoInlineEditor: View {
     let todoID: String
@@ -553,7 +556,7 @@ struct TodoInlineEditor: View {
                         Label("\(todo.commentCount)", systemImage: "text.bubble").foregroundStyle(.secondary).monospacedDigit()
                             .help("Comments: open Details to read them")
                     }
-                    Button("Details") { shell.detail = .todo(todoID) }.help("Show every field in the detail column")
+                    Button("Details") { shell.open(.todo(todoID)) }.help("Show every field")
                     Button("Done", action: close).keyboardShortcut(.defaultAction)
                 }
                 .menuStyle(.button)

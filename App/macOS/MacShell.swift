@@ -3,9 +3,9 @@ import NotebookData
 import NotebookEditor
 import SwiftUI
 
-/// The Mac window: sidebar · list · detail.
+/// The Mac window: sidebar · list · note. Todos open in a dialog over it.
 struct MacShell: View {
-    @State private var shell = ShellState()
+    @State private var shell = ShellState(opensTodosInDialog: true)
     @State private var prompts = PromptState()
     @FocusState private var searchFocused: Bool
     @FocusedValue(\.editor) private var editor
@@ -46,10 +46,10 @@ struct MacShell: View {
             .navigationSplitViewColumnWidth(min: 260, ideal: 340)
         } detail: {
             ZStack {
-                switch shell.detail {
-                case .note(let id): NoteEditorView(noteID: id).id(id)
-                case .todo(let id): TodoDetailView(todoID: id).id(id)
-                case nil: ContentUnavailableView("No Selection", systemImage: "square.dashed", description: Text("Select a note or todo."))
+                if case .note(let id)? = shell.detail {
+                    NoteEditorView(noteID: id).id(id)
+                } else {
+                    ContentUnavailableView("No Selection", systemImage: "square.dashed", description: Text("Select a note."))
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -60,7 +60,7 @@ struct MacShell: View {
                 if case .beside = columns {
                     ToolbarItem(placement: .primaryAction) {
                         Button("Close", systemImage: "xmark") { shell.detail = nil }
-                            .help("Back to the whole board or calendar (Esc)")
+                            .help("Close the note (Esc)")
                     }
                 }
             }
@@ -69,6 +69,9 @@ struct MacShell: View {
         .searchable(text: $shell.searchText, placement: .toolbar, prompt: "Search notes and todos")
         .searchFocused($searchFocused)
         .onChange(of: shell.focusSearch) { searchFocused = true }
+        .sheet(isPresented: Binding(get: { shell.todoSheet != nil }, set: { if !$0 { shell.todoSheet = nil } })) {
+            if let id = shell.todoSheet { TodoDialog(todoID: id).id(id) }
+        }
         .overlay(alignment: .bottom) { CompletionToastView() }
         .overlay(alignment: .top) {
             if shell.isPaletteShown {
@@ -91,14 +94,12 @@ struct MacShell: View {
         .focusedSceneValue(\.shell, shell)
     }
 
-    /// A board or calendar takes the whole window until something is opened. Search results are a list again.
+    /// Todos take the whole window until a note is opened. Lists with notes in them, search results included,
+    /// keep the note's column.
     private var columns: ColumnArranger.Mode {
-        guard let list = shell.selection, model.views[list].layout != .list, SearchQuery(shell.searchText).isEmpty else { return .list }
-        switch shell.detail {
-        case nil: return .full
-        case .todo: return .beside(wide: false)
-        case .note: return .beside(wide: true)
-        }
+        guard let list = shell.selection, list.showsTodos, SearchQuery(shell.searchText).isEmpty else { return .list }
+        let isList = model.views[list].layout == .list
+        return shell.detail == nil ? .full(isList: isList) : .beside(isList: isList)
     }
 
     /// Choosing a list in the sidebar clears the detail and the search.

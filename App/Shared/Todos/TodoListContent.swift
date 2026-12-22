@@ -73,12 +73,12 @@ struct TodoListContent: View {
         #if os(macOS)
         // Return expands the selected todo for editing in place; Escape (in the editor) closes it.
         .onKeyPress(.return) {
-            guard !NSApp.isTyping, case .todo(let id) = shell.detail, shell.expandedTodo != id else { return .ignored }
+            guard !NSApp.isTyping, let id = shell.currentTodo, shell.expandedTodo != id else { return .ignored }
             withAnimation(.snappy(duration: 0.2)) { shell.expandedTodo = id }
             return .handled
         }
-        .onChange(of: shell.detail) { _, new in
-            if let expanded = shell.expandedTodo, new != .todo(expanded) {
+        .onChange(of: shell.currentTodo) { _, new in
+            if let expanded = shell.expandedTodo, new != expanded {
                 withAnimation(.snappy(duration: 0.2)) { shell.expandedTodo = nil }
             }
         }
@@ -300,14 +300,11 @@ struct TodoLinkRow: View {
 
     var body: some View {
         ItemLink(item: .todo(todo.recordID)) {
-            TodoRow(todo: todo, projectTitle: projectTitle, today: today, subtasks: subtasks, highlight: highlight)
+            TodoRow(todo: todo, projectTitle: projectTitle, today: today, subtasks: subtasks, highlight: highlight, open: open)
         }
         #if os(macOS)
         // Dragging reorders within the list and can drop on a project or smart list in the sidebar.
         .itemProvider { NSItemProvider(object: DragPayload.todo(todo.recordID) as NSString) }
-        .simultaneousGesture(TapGesture(count: 2).onEnded {
-            withAnimation(.snappy(duration: 0.2)) { shell.expandedTodo = todo.recordID }
-        })
         #endif
         .swipeActions(edge: .leading) {
             Button(todo.isOpen ? "Complete" : "Reopen", systemImage: todo.isOpen ? "checkmark" : "arrow.uturn.backward") {
@@ -323,9 +320,13 @@ struct TodoLinkRow: View {
         .contextMenu { TodoMenuItems(todoID: todo.recordID, onDelete: delete) }
     }
 
+    /// What a click does besides highlighting the row. Elsewhere the row itself opens the todo.
+    private var open: (() -> Void)? {
+        shell.opensTodosInDialog ? { shell.open(.todo(todo.recordID)) } : nil
+    }
+
     private func delete() {
-        if shell.detail == .todo(todo.recordID) { shell.detail = nil }
-        if shell.expandedTodo == todo.recordID { shell.expandedTodo = nil }
+        shell.close(todo: todo.recordID)
         model.trashTodo(todo.recordID)
     }
 }
@@ -427,6 +428,8 @@ struct TodoRow: View {
     var today = LocalDate.today()
     var subtasks: (done: Int, total: Int)?
     var highlight: SearchQuery?
+    /// Called on a click beside the checkbox.
+    var open: (() -> Void)?
     @Environment(AppModel.self) private var model
     @Environment(\.dynamicTypeSize) private var typeSize
 
@@ -438,50 +441,77 @@ struct TodoRow: View {
         HStack(alignment: .firstTextBaseline, spacing: 10) {
             TodoCheckbox(todo: todo)
 
-            VStack(alignment: .leading, spacing: 3) {
-                HStack(alignment: .firstTextBaseline, spacing: 4) {
-                    if todo.priority != .none {
-                        Text(todo.priority.marks).modifier(ReadableOnSelection(style: todo.priority.color)).fontWeight(.bold)
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack(alignment: .firstTextBaseline, spacing: 4) {
+                        if todo.priority != .none {
+                            Text(todo.priority.marks).modifier(ReadableOnSelection(style: todo.priority.color)).fontWeight(.bold)
+                        }
+                        HighlightedText(todo.title.orUntitled(), query: highlight)
+                            .strikethrough(done)
+                            .foregroundStyle(done ? .secondary : .primary)
+                        if model.hasUnseenConflict(RecordPath(.todo, todo.recordID)) {
+                            ConflictBadge()
+                        }
                     }
-                    HighlightedText(todo.title.orUntitled(), query: highlight)
-                        .strikethrough(done)
-                        .foregroundStyle(done ? .secondary : .primary)
-                    if model.hasUnseenConflict(RecordPath(.todo, todo.recordID)) {
-                        ConflictBadge()
+                    if let highlight, !highlight.hasMatch(in: todo.title), let snippet = highlight.snippet(in: todo.notes) ?? highlight.snippet(in: todo.commentText) {
+                        HighlightedText(segments: snippet)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(2)
+                    }
+                    if !details.isEmpty {
+                        // At the largest text sizes the details wrap instead of being cut off.
+                        let large = typeSize.isAccessibilitySize
+                        let layout = large ? AnyLayout(FlowLayout(spacing: 10)) : AnyLayout(HStackLayout(spacing: 10))
+                        layout { ForEach(details.indices, id: \.self) { details[$0] } }
+                            .labelStyle(CompactLabelStyle())
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(large ? nil : 1)
                     }
                 }
-                if let highlight, !highlight.hasMatch(in: todo.title), let snippet = highlight.snippet(in: todo.notes) ?? highlight.snippet(in: todo.commentText) {
-                    HighlightedText(segments: snippet)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(2)
+                // Read as one sentence: symbols and colours say the rest to the eye only.
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(Text(facts.spoken(model)))
+                Spacer(minLength: 0)
+                if todo.hasReminders && todo.isOpen {
+                    Image(systemName: "bell.fill").font(.caption2).foregroundStyle(.tertiary)
+                        .accessibilityHidden(true)
                 }
-                if !details.isEmpty {
-                    // At the largest text sizes the details wrap instead of being cut off.
-                    let large = typeSize.isAccessibilitySize
-                    let layout = large ? AnyLayout(FlowLayout(spacing: 10)) : AnyLayout(HStackLayout(spacing: 10))
-                    layout { ForEach(details.indices, id: \.self) { details[$0] } }
-                        .labelStyle(CompactLabelStyle())
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(large ? nil : 1)
+                if !todo.notes.isEmpty {
+                    Image(systemName: "note.text").font(.caption).foregroundStyle(.tertiary)
+                        .accessibilityHidden(true)
                 }
             }
-            // Read as one sentence: symbols and colours say the rest to the eye only.
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel(Text(facts.spoken(model)))
-            Spacer(minLength: 0)
-            if todo.hasReminders && todo.isOpen {
-                Image(systemName: "bell.fill").font(.caption2).foregroundStyle(.tertiary)
-                    .accessibilityHidden(true)
-            }
-            if !todo.notes.isEmpty {
-                Image(systemName: "note.text").font(.caption).foregroundStyle(.tertiary)
-                    .accessibilityHidden(true)
-            }
+            .modifier(OpensOnClick(open: open))
         }
         .opacity(done && model.lingering.contains(todo.recordID) ? 0.6 : 1)
         .animation(.snappy(duration: 0.25), value: done)
+    }
+}
+
+/// Opens a row's todo on a click, next to the list's own handling, which highlights the row.
+/// Not on the whole row: a click on the checkbox would open the todo too.
+private struct OpensOnClick: ViewModifier {
+    let open: (() -> Void)?
+
+    func body(content: Content) -> some View {
+        if let open {
+            content
+                .contentShape(RowArea())
+                .simultaneousGesture(TapGesture().onEnded(open))
+                .accessibilityAction(.default, open)
+        } else {
+            content
+        }
+    }
+
+    /// Reaches over the list's margins above, below and after the text, so that no part of the row only highlights it.
+    private struct RowArea: Shape {
+        func path(in rect: CGRect) -> Path {
+            Path(CGRect(x: rect.minX, y: rect.minY - 8, width: rect.width + 16, height: rect.height + 16))
+        }
     }
 }
 

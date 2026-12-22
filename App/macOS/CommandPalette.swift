@@ -250,7 +250,7 @@ struct CommandPalette: View {
                     }
                 }
                 out.append(command("deletetodo", String(localized: "Delete Todo"), "trash", "remove") {
-                    shell.detail = nil
+                    shell.close(todo: id)
                     model.trashTodo(id)
                 })
             }

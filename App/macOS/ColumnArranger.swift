@@ -1,8 +1,8 @@
 import AppKit
 import SwiftUI
 
-/// Gives a board or calendar the room of the list *and* the detail column, and brings the detail column in
-/// beside it when something is opened.
+/// Gives todos (a list, board or calendar) the room of the list *and* the detail column, and brings the detail
+/// column in beside them when a note is opened.
 ///
 /// `NavigationSplitView` has no way to hide only its detail column, and changing the number of columns loses
 /// the list, so this moves the divider of the split view underneath. It sits in the background of the middle column.
@@ -10,10 +10,18 @@ struct ColumnArranger: NSViewRepresentable {
     enum Mode: Equatable {
         /// List and detail, as usual.
         case list
-        /// Only the middle column.
-        case full
-        /// The middle column wide, the detail narrow beside it. A note gets more room than a todo.
-        case beside(wide: Bool)
+        /// Only the middle column. `isList`: it shows a list, not a board or calendar.
+        case full(isList: Bool)
+        /// The middle column wide, the note beside it.
+        case beside(isList: Bool)
+
+        /// See `arrange()`: a list's column must not be seen moving.
+        var hasList: Bool {
+            switch self {
+            case .list: true
+            case .full(let isList), .beside(let isList): isList
+            }
+        }
     }
 
     let mode: Mode
@@ -36,7 +44,7 @@ struct ColumnArranger: NSViewRepresentable {
         /// What the columns were last arranged for. Nil in a new window, which may come back as it was left:
         /// with the detail hidden, though it now shows a list.
         private var applied: Mode?
-        /// Kept across launches, as the app may be quit while a board has the list's column.
+        /// Kept across launches, as the app may be quit while todos have the note's column too.
         private var listWidth: CGFloat {
             get { UserDefaults.standard.object(forKey: "listColumnWidth") as? CGFloat ?? 340 }
             set { UserDefaults.standard.set(newValue, forKey: "listColumnWidth") }
@@ -45,7 +53,6 @@ struct ColumnArranger: NSViewRepresentable {
             get { UserDefaults.standard.bool(forKey: "boardHadColumns") }
             set { UserDefaults.standard.set(newValue, forKey: "boardHadColumns") }
         }
-        private var todoWidth: CGFloat = 380
         private var isWaiting = false
         /// The columns are still on their way. The next arrangement waits: interrupting a column that is being
         /// hidden leaves it at a width nobody chose.
@@ -75,16 +82,11 @@ struct ColumnArranger: NSViewRepresentable {
             return nil
         }
 
-        /// Keeps the widths the user gave the list and the todo beside a board.
-        private func rememberWidths(_ split: NSSplitViewController) {
-            guard !split.splitViewItems[2].isCollapsed else { return }
-            let columns = split.splitView.arrangedSubviews
-            switch applied {
+        /// Keeps the width the user gave the list.
+        private func rememberWidth(_ split: NSSplitViewController) {
+            guard applied == .list, !split.splitViewItems[2].isCollapsed else { return }
             // What is visible of the list: its column reaches under the sidebar.
-            case .list: listWidth = max(columns[1].frame.maxX - sidebarWidth(split), 260)
-            case .beside(wide: false): todoWidth = max(columns[2].frame.width, 320)
-            default: break
-            }
+            listWidth = max(split.splitView.arrangedSubviews[1].frame.maxX - sidebarWidth(split), 260)
         }
 
         private func sidebarWidth(_ split: NSSplitViewController) -> CGFloat {
@@ -103,18 +105,18 @@ struct ColumnArranger: NSViewRepresentable {
             // move ends, and asks it for rows it no longer has. So only a board or calendar sees its column move, and
             // only in a visible window: in a hidden one, or with the display asleep, the move would not end.
             let isVisible = window?.occlusionState.contains(.visible) == true && CGDisplayIsAsleep(CGMainDisplayID()) == 0
-            let animates = applied.map { $0 != .list } == true && mode != .list && !reduceMotion && isVisible
-            rememberWidths(split)
+            let animates = applied?.hasList == false && !mode.hasList && !reduceMotion && isVisible
+            rememberWidth(split)
             applied = mode
             boardWasLast = mode != .list
             let sidebar = sidebarWidth(split), width = view.bounds.width
-            // Where the middle column ends. The board keeps enough room to be one in a small window, and so does the todo.
+            // Where the middle column ends. The board keeps enough room to be one in a small window, and so does the note.
             let end: CGFloat? = switch mode {
             case .list: min(sidebar + listWidth, max(width - 300, sidebar + 260))
-            case .beside(let wide): max(width - view.dividerThickness - (wide ? max(width * 0.45, 420) : todoWidth), sidebar + 400)
+            case .beside: max(width - view.dividerThickness - max(width * 0.45, 420), sidebar + 400)
             case .full: nil
             }
-            let hidesDetail = mode == .full
+            let hidesDetail = end == nil
             guard animates else {
                 detail.isCollapsed = hidesDetail
                 if let end { view.setPosition(end, ofDividerAt: 1) }

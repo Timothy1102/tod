@@ -78,8 +78,8 @@ struct BoardView: View {
             return press.modifiers.contains(.option) ? moveSelected(press.key, columns) : select(press.key, columns)
         }
         .onKeyPress(.return) {
-            guard !NSApp.isTyping, let id = shell.focusedTodo, shell.detail == nil else { return .ignored }
-            shell.detail = .todo(id)
+            guard !NSApp.isTyping, let id = shell.focusedTodo, shell.openItem != .todo(id) else { return .ignored }
+            shell.open(.todo(id))
             return .handled
         }
         .onKeyPress(.escape) {
@@ -88,8 +88,8 @@ struct BoardView: View {
             return .handled
         }
         // Back from the open todo, whose fields had the keyboard.
-        .onChange(of: shell.detail) {
-            guard shell.detail == nil else { return }
+        .onChange(of: shell.openItem) {
+            guard shell.openItem == nil else { return }
             Task { if !NSApp.isTyping { isFocused = true } }
         }
         .onChange(of: composing) {
@@ -102,7 +102,7 @@ struct BoardView: View {
 
     nonisolated private static func columnWidth(_ length: CGFloat, count: Int) -> CGFloat {
         guard length >= 560 else { return max(length * 0.86, 240) }
-        // Three columns stay in view together, also beside an open todo.
+        // Three columns stay in view together, also beside something open.
         let least: CGFloat = count <= 3 ? 200 : 250
         let count = CGFloat(max(count, 1))
         return min(max((length - 32 - 12 * (count - 1)) / count, least), 420)
@@ -124,7 +124,7 @@ struct BoardView: View {
     }
 
     private var selected: String? {
-        if case .todo(let id) = shell.detail { return id }
+        if case .todo(let id) = shell.openItem { return id }
         return shell.focusedTodo
     }
 
@@ -176,7 +176,7 @@ struct BoardView: View {
         return nil
     }
 
-    /// Arrows go through the cards; the todo open beside the board follows.
+    /// Arrows go through the cards; a todo open beside the board (in the menu bar popup) follows.
     private func select(_ key: KeyEquivalent, _ columns: [BoardColumn]) -> KeyPress.Result {
         guard let at = position(columns) else {
             guard let first = columns.first(where: { !$0.todos.isEmpty })?.todos.first else { return .ignored }
@@ -199,7 +199,7 @@ struct BoardView: View {
 
     private func choose(_ id: String) {
         shell.focusedTodo = id
-        if shell.detail != nil { shell.detail = .todo(id) }
+        if shell.detail != nil && !shell.opensTodosInDialog { shell.detail = .todo(id) }
     }
 
     /// ⌥ with an arrow moves the card itself.
@@ -606,7 +606,7 @@ private struct BoardCardRow: View {
                     }
                 }
                 TodoMenuItems(todoID: id) {
-                    if shell.detail == .todo(id) { shell.detail = nil }
+                    shell.close(todo: id)
                     model.trashTodo(id)
                 }
             }
