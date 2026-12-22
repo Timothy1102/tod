@@ -207,7 +207,8 @@ struct SubtaskProgress {
 
 /// The "New todo" field. Understands quick-add text (`tomorrow 5pm !high #tag @project`) and shows
 /// what it recognised as chips; tapping a chip's × keeps those words in the title instead.
-/// Return adds the todo and keeps the field focused for the next one.
+/// A description field appears under it while you type. Return adds the todo and keeps the field
+/// focused for the next one.
 struct NewTodoField: View {
     let context: ListSelection
     /// What the todo still needs to belong where it is added.
@@ -215,8 +216,11 @@ struct NewTodoField: View {
     @Environment(AppModel.self) private var model
     @Environment(ShellState.self) private var shell
     @State private var title = ""
+    @State private var notes = ""
     @State private var ignoring: Set<String> = []
-    @FocusState private var focused: Bool
+    @FocusState private var focused: Field?
+
+    private enum Field { case title, notes }
 
     var body: some View {
         let parse = model.quickAddParser(ignoring: ignoring).parse(title)
@@ -224,18 +228,27 @@ struct NewTodoField: View {
             HStack {
                 Image(systemName: "plus.circle.fill").foregroundStyle(.tint).imageScale(.large).accessibilityHidden(true)
                 TextField("New todo", text: $title)
-                    .focused($focused)
-                    .onSubmit {
-                        // Keep the keyboard up for the next todo; Return on an empty field lets it go.
-                        if model.createTodo(title: title, in: context, parse: parse, finish: finish) != nil {
-                            title = ""
-                            ignoring = []
-                            focused = true
-                        } else {
-                            focused = false
-                        }
-                    }
+                    .focused($focused, equals: .title)
+                    .onSubmit { add(parse) }
                     .submitLabel(.done)
+            }
+            if focused != nil || !title.isEmpty || !notes.isEmpty {
+                HStack(alignment: .firstTextBaseline) {
+                    TextField("Description", text: $notes, axis: .vertical)
+                        .lineLimit(1...4)
+                        .font(.callout)
+                        .focused($focused, equals: .notes)
+                        .onSubmit { add(parse) }
+                    #if os(iOS)
+                    // Return starts a new line in the description, so it needs its own way to add.
+                    if focused == .notes {
+                        Button("Add") { add(parse) }
+                            .buttonStyle(.borderless)
+                            .disabled(title.trimmingCharacters(in: .whitespaces).isEmpty)
+                    }
+                    #endif
+                }
+                .padding(.leading, 30)
             }
             if !parse.tokens.isEmpty {
                 QuickAddChips(result: parse) { texts in
@@ -247,16 +260,29 @@ struct NewTodoField: View {
         }
         .animation(.snappy(duration: 0.15), value: parse.tokens.isEmpty)
         .onChange(of: title) { if title.isEmpty { ignoring = [] } }
-        .onChange(of: shell.focusNewTodo) { focused = true }
+        .onChange(of: shell.focusNewTodo) { focused = .title }
         #if os(iOS)
         // Opening a todo pushes a screen without making this list disappear, and the field
         // would take focus back (keyboard up) on return. Let go of focus on any navigation.
         // Not on the Mac: clicking a todo gives the list the focus, and this would take it away again,
         // leaving the arrow keys without effect.
-        .onChange(of: shell.paths) { focused = false }
-        .onChange(of: shell.detail) { focused = false }
+        .onChange(of: shell.paths) { focused = nil }
+        .onChange(of: shell.detail) { focused = nil }
         #endif
-        .onDisappear { focused = false }
+        .onDisappear { focused = nil }
+    }
+
+    /// Keeps the keyboard up for the next todo; Return on empty fields lets it go.
+    private func add(_ parse: QuickAddResult) {
+        if model.createTodo(title: title, in: context, parse: parse, notes: notes, finish: finish) != nil {
+            title = ""
+            notes = ""
+            ignoring = []
+            focused = .title
+        } else {
+            // A description alone stays, waiting for its title.
+            focused = notes.isEmpty ? nil : .title
+        }
     }
 }
 

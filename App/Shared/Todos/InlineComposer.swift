@@ -13,10 +13,13 @@ struct InlineComposer: View {
     @Environment(AppModel.self) private var model
     @Environment(ShellState.self) private var shell
     @State private var title = ""
+    @State private var notes = ""
     @State private var ignoring: Set<String> = []
     /// In an area a todo needs one of its projects.
     @State private var project: String?
-    @FocusState private var focused: Bool
+    @FocusState private var focused: Field?
+
+    private enum Field { case title, notes }
 
     var body: some View {
         let parse = model.quickAddParser(ignoring: ignoring).parse(title)
@@ -24,8 +27,18 @@ struct InlineComposer: View {
         VStack(alignment: .leading, spacing: 8) {
             TextField("New todo", text: $title)
                 .textFieldStyle(.plain)
-                .focused($focused)
+                .focused($focused, equals: .title)
                 .submitLabel(.done)
+                .onSubmit { add(parse) }
+                .onKeyPress(.escape) {
+                    close()
+                    return .handled
+                }
+            TextField("Description", text: $notes, axis: .vertical)
+                .textFieldStyle(.plain)
+                .lineLimit(1...4)
+                .font(.callout)
+                .focused($focused, equals: .notes)
                 .onSubmit { add(parse) }
                 .onKeyPress(.escape) {
                     close()
@@ -55,14 +68,14 @@ struct InlineComposer: View {
         .overlay(shape.strokeBorder(model.appearance.accentColor, lineWidth: 1.5))
         .onAppear {
             project = data.areaProjects.first?.recordID
-            focused = true
+            focused = .title
         }
         .onChange(of: title) { if title.isEmpty { ignoring = [] } }
         .onDisappear { shell.isComposing = false }
         .onChange(of: focused) { _, now in
-            shell.isComposing = now
-            // Clicking elsewhere closes an empty field.
-            if !now && title.isEmpty { close() }
+            shell.isComposing = now != nil
+            // Clicking elsewhere closes an empty composer.
+            if now == nil && title.isEmpty && notes.isEmpty { close() }
         }
     }
 
@@ -72,14 +85,15 @@ struct InlineComposer: View {
     }
 
     private func add(_ parse: QuickAddResult) {
-        let id = model.createTodo(title: title, in: data.selection, parse: parse) { todo in
+        let id = model.createTodo(title: title, in: data.selection, parse: parse, notes: notes) { todo in
             data.fitQuickFilters(&todo)
             if needsProject, todo.project == nil { todo.project = project }
             place(&todo)
         }
         guard id != nil else { return close() }
         title = ""
+        notes = ""
         ignoring = []
-        focused = true
+        focused = .title
     }
 }

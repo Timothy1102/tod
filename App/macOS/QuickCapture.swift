@@ -17,6 +17,12 @@ enum CaptureKind: Hashable {
 final class QuickCaptureState {
     var kind: CaptureKind = .todo
     var text = ""
+    /// The todo's description.
+    var notes = ""
+    /// Which field has the cursor, for the keys read by the controller.
+    var inDescription = false
+    /// Bumped to move the cursor to the description.
+    var focusDescription = 0
     /// Quick-add words the user un-chipped (kept in the title).
     var ignoring: Set<String> = []
     /// Bumped every time the panel is shown, so the field takes focus.
@@ -27,6 +33,7 @@ final class QuickCaptureState {
 ///
 /// - Return files the todo (or note) and hides the panel; ⌘Return also opens it in the main window.
 /// - Tab switches between todo and note.
+/// - ⇧Return goes to the todo's description, and starts a new line in it.
 /// - Escape clears the text, then hides. Clicking elsewhere hides it and keeps the text.
 ///
 /// The panel is built once and reused, so the hotkey shows it without delay.
@@ -65,6 +72,7 @@ final class QuickCaptureController {
         // Opening it again soon after it was dismissed keeps what was typed; otherwise start fresh.
         if let hiddenAt, Date.now.timeIntervalSince(hiddenAt) > Self.keepText {
             state.text = ""
+            state.notes = ""
             state.ignoring = []
             state.kind = .todo
         }
@@ -115,16 +123,25 @@ final class QuickCaptureController {
         let mods = event.modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting([.capsLock, .numericPad, .function])
         switch event.keyCode {
         case 36, 76: // Return, Enter
+            if state.kind == .todo, !mods.isDisjoint(with: [.shift, .option]), !mods.contains(.command) {
+                if state.inDescription {
+                    (panel.firstResponder as? NSTextView)?.insertNewlineIgnoringFieldEditor(nil)
+                } else {
+                    state.focusDescription += 1
+                }
+                return true
+            }
             submit(openAfter: mods.contains(.command))
             return true
         case 48 where mods.subtracting(.shift).isEmpty: // Tab, Shift-Tab
             withAnimation(.snappy(duration: 0.15)) { state.kind.toggle() }
             return true
         case 53: // Escape
-            if state.text.isEmpty {
+            if state.text.isEmpty && state.notes.isEmpty {
                 hide()
             } else {
                 state.text = ""
+                state.notes = ""
                 state.ignoring = []
             }
             return true
@@ -145,13 +162,14 @@ final class QuickCaptureController {
         switch state.kind {
         case .todo:
             let parse = model.quickAddParser(ignoring: state.ignoring).parse(text)
-            guard let id = model.createTodo(title: text, in: nil, parse: parse) else { return }
+            guard let id = model.createTodo(title: text, in: nil, parse: parse, notes: state.notes) else { return }
             item = .todo(id)
         case .note:
             guard let id = model.createNote(in: nil, title: text) else { return }
             item = .note(id)
         }
         state.text = ""
+        state.notes = ""
         state.ignoring = []
         hide()
         // The app is usually in the background here: write the file now rather than after the idle delay.
@@ -167,7 +185,7 @@ final class QuickCapturePanel: NSPanel {
 
     init() {
         super.init(
-            contentRect: NSRect(x: 0, y: 0, width: QuickCaptureView.width + 2 * QuickCaptureView.margin, height: 220),
+            contentRect: NSRect(x: 0, y: 0, width: QuickCaptureView.width + 2 * QuickCaptureView.margin, height: 300),
             styleMask: [.borderless, .nonactivatingPanel, .fullSizeContentView],
             backing: .buffered,
             defer: false
@@ -203,7 +221,9 @@ struct QuickCaptureView: View {
     @Bindable var state: QuickCaptureState
     let submit: (_ openAfter: Bool) -> Void
     @Environment(AppModel.self) private var model
-    @FocusState private var focused: Bool
+    @FocusState private var focused: Field?
+
+    private enum Field { case title, notes }
 
     var body: some View {
         let parse = model.quickAddParser(ignoring: state.ignoring).parse(state.text)
@@ -212,7 +232,7 @@ struct QuickCaptureView: View {
                 HStack(spacing: 12) {
                     Button {
                         withAnimation(.snappy(duration: 0.15)) { state.kind.toggle() }
-                        focused = true
+                        focused = .title
                     } label: {
                         Image(systemName: state.kind == .todo ? "checkmark.circle" : "note.text")
                             .font(.system(size: 22, weight: .medium))
@@ -227,8 +247,16 @@ struct QuickCaptureView: View {
                     TextField(state.kind == .todo ? "New todo" : "New note", text: $state.text)
                         .textFieldStyle(.plain)
                         .font(.system(size: 22))
-                        .focused($focused)
+                        .focused($focused, equals: .title)
                         .onSubmit { submit(false) }
+                }
+                if state.kind == .todo {
+                    TextField("Description", text: $state.notes, axis: .vertical)
+                        .textFieldStyle(.plain)
+                        .lineLimit(1...4)
+                        .font(.system(size: 14))
+                        .focused($focused, equals: .notes)
+                        .padding(.leading, 40)
                 }
                 if state.kind == .todo && !parse.tokens.isEmpty {
                     QuickAddChips(result: parse) { state.ignoring.formUnion($0.map { $0.lowercased() }) }
@@ -238,6 +266,7 @@ struct QuickCaptureView: View {
                 HStack(spacing: 14) {
                     hint("⇥", state.kind == .todo ? "Note" : "Todo")
                     hint("↩", "Add")
+                    if state.kind == .todo { hint("⇧↩", "Description") }
                     hint("⌘↩", "Add and Open")
                     Spacer()
                     if state.kind == .todo {
@@ -259,7 +288,10 @@ struct QuickCaptureView: View {
         }
         .padding(Self.margin)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .onChange(of: state.shown, initial: true) { focused = true }
+        .onChange(of: state.shown, initial: true) { focused = .title }
+        .onChange(of: state.focusDescription) { focused = .notes }
+        .onChange(of: focused) { state.inDescription = focused == .notes }
+        .onChange(of: state.kind) { if state.kind == .note { focused = .title } }
         .onChange(of: state.text) { if state.text.isEmpty { state.ignoring = [] } }
     }
 

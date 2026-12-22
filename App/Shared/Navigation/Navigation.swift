@@ -150,14 +150,17 @@ extension AppModel {
     /// A new todo from quick-add text, placed in the list being shown (Today gets today's date,
     /// a project gets the project, …). Dates, priority, tags and project typed in the text win.
     ///
+    /// - Parameter notes: the description typed beside the title.
     /// - Parameter finish: what the place it was added in still asks for (a board's column, a day, quick filters).
     @discardableResult
     func createTodo(title text: String, in context: ListSelection?, parse: QuickAddResult? = nil,
-                    finish: (inout Todo) -> Void = { _ in }) -> String? {
+                    notes: String = "", finish: (inout Todo) -> Void = { _ in }) -> String? {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return nil }
         do {
             var todo = Todo(title: text, order: try store.orderAfterLast(TodoItem.self, key: \.order))
+            let notes = notes.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !notes.isEmpty { todo.body = notes + "\n" }
             switch context {
             case .smart(.today): todo.start = PlanDate(.today())
             case .smart(.someday): todo.someday = true

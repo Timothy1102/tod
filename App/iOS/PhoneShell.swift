@@ -185,6 +185,7 @@ struct QuickAddSheet: View {
     @Query(filter: #Predicate<ProjectItem> { $0.deletedAt == nil }) private var projects: [ProjectItem]
     @State private var kind: Kind = .todo
     @State private var text = ""
+    @State private var notes = ""
     @State private var ignoring: Set<String> = []
     /// Choices made with the chips; they win over the text.
     @State private var when: ScheduleChoice?
@@ -212,6 +213,8 @@ struct QuickAddSheet: View {
                     .onSubmit { add(parse) }
 
                 if kind == .todo {
+                    TextField("Description", text: $notes, axis: .vertical)
+                        .lineLimit(1...3)
                     if !parse.tokens.isEmpty {
                         QuickAddChips(result: parse) { ignoring.formUnion($0.map { $0.lowercased() }) }
                     }
@@ -232,7 +235,7 @@ struct QuickAddSheet: View {
                 }
             }
         }
-        .presentationDetents(typeSize.isAccessibilitySize ? [.large] : [.height(kind == .todo ? 300 : 230)])
+        .presentationDetents(typeSize.isAccessibilitySize ? [.large] : [.height(kind == .todo ? 350 : 230)])
         .onAppear { focused = true }
         .onChange(of: text) { if text.isEmpty { ignoring = [] } }
     }
@@ -329,7 +332,7 @@ struct QuickAddSheet: View {
     private func add(_ parse: QuickAddResult) {
         switch kind {
         case .todo:
-            guard let id = model.createTodo(title: text, in: context, parse: parse) else { return }
+            guard let id = model.createTodo(title: text, in: context, parse: parse, notes: notes) else { return }
             if when != nil || priority != nil || projectID != nil || remind != nil || repeats != nil {
                 if let when { model.schedule(id, when) }
                 model.update(Todo.self, id: id) { t in
