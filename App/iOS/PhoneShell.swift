@@ -154,7 +154,7 @@ struct SearchScreen: View {
                 Label("Put \u{201C}quotes\u{201D} around words that belong together.", systemImage: "quote.opening")
                 Label("Type #tag to show only things with that tag.", systemImage: "number")
             } header: {
-                Text("Search titles, note text and todo notes")
+                Text("Search titles, note text, todo notes and comments")
             }
             .foregroundStyle(.secondary)
             .font(.subheadline)

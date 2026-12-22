@@ -118,7 +118,7 @@ extension AppModel {
             SpotlightRecord(key: "note/\($0.recordID)", title: $0.title.orUntitled(), text: $0.plainText, keywords: $0.tagNames, updated: $0.updated)
         }
         records += todos.map { t in
-            var text = t.notes
+            var text = [t.notes, t.commentText].filter { !$0.isEmpty }.joined(separator: "\n")
             if let d = t.deadlineDate { text = String(localized: "Due \(d.displayText)") + (text.isEmpty ? "" : "\n" + text) }
             if !t.isOpen { text = String(localized: "Completed") + (text.isEmpty ? "" : "\n" + text) }
             return SpotlightRecord(key: "todo/\(t.recordID)", title: t.title.orUntitled(), text: text, keywords: t.tagNames, updated: t.updated)

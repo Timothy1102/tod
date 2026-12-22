@@ -171,6 +171,28 @@ struct TwoDeviceSyncTests {
         }
     }
 
+    @Test func commentsWrittenOfflineOnBothSurvive() async throws {
+        let d = try TwoDevices()
+        let todo = Todo(title: "Call the bank")
+        await d.mac.save(todo)
+        try await d.mac.sync()
+        try await d.phone.sync()
+
+        for device in [d.mac, d.phone] {
+            var t = try #require(await device.get(Todo.self, todo.id))
+            d.clock.advance(10)
+            t.addComment("From the \(device.name)", now: d.clock.now)
+            await device.save(t)
+        }
+        try await d.mac.sync()
+        #expect(try await d.phone.sync().conflicts.isEmpty)
+        try await d.mac.sync()
+
+        for device in [d.mac, d.phone] {
+            #expect(await device.get(Todo.self, todo.id)?.comments.map(\.text) == ["From the mac", "From the phone"], "on \(device.name)")
+        }
+    }
+
     @Test func sameNoteEditedOnBothKeepsLoserInHistory() async throws {
         let d = try TwoDevices()
         let note = Note(title: "Plan", body: "v1\n")

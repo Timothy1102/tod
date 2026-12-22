@@ -146,6 +146,9 @@ public final class TodoItem {
     public var sourceNoteID: String?
     public var sourceAnchor: String?
     public var repeats: Bool = false
+    public var commentCount: Int = 0
+    /// The comments' text, one after the other, for search.
+    public var commentText: String = ""
 
     init(_ t: Todo) {
         recordID = t.id
@@ -176,6 +179,8 @@ public final class TodoItem {
         sourceNoteID = t.source?.note
         sourceAnchor = t.source?.block
         repeats = t.repeats != nil
+        commentCount = t.comments.count
+        commentText = t.comments.map(\.text).joined(separator: "\n")
     }
 
     public var status: TodoStatus { TodoStatus(rawValue: statusRaw) ?? .todo }

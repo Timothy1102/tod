@@ -254,6 +254,15 @@ private struct VersionDetail: View {
             if !todo.body.isEmpty {
                 Text(todo.body).textSelection(.enabled)
             }
+            if !todo.comments.isEmpty {
+                Text("Comments").font(.headline)
+                ForEach(todo.comments) { comment in
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(comment.text).textSelection(.enabled)
+                        Text(comment.created.formatted(date: .abbreviated, time: .shortened)).font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+            }
         default:
             Text(RecordCodec.encodeString(version.content, kind: version.path.kind))
                 .font(.system(.callout, design: .monospaced))

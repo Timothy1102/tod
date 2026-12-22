@@ -136,6 +136,8 @@ final class AppModel {
     @ObservationIgnored var drainingInbox = false
     /// Folder and tag counts for the sidebar and the tag fields.
     var stats = AppModel.savedStats()
+    /// Comments being written, by todo, so closing the todo doesn't lose them.
+    @ObservationIgnored var commentDrafts: [String: String] = [:]
     @ObservationIgnored var statsTask: Task<Void, Never>?
 
     init() {

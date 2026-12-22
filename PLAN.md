@@ -107,6 +107,7 @@ Legend: **MVP** = needed before you can use it daily. **v1** = soon after. **Lat
 | Smart lists: **Inbox**, **Today**, **Upcoming**, **Anytime**, **Someday**, **Logbook** (completed) | MVP |
 | Projects (a list of todos with its own notes, deadline, progress ring) | MVP |
 | Subtasks (simple checklist inside a todo) | MVP |
+| Comments: dated remarks on a todo or subtask, with edit and delete | Built |
 | Manual drag-to-reorder; overdue highlighting; swipe actions (complete, schedule, delete) | MVP |
 | **Natural-language quick add**: `Call the bank tomorrow 5pm !high #finance` → parsed into fields, with live preview chips | MVP |
 | Recurring todos (daily / weekly on chosen days / monthly / yearly / "N days after completion") | v1 |
@@ -365,6 +366,10 @@ source: { note: 7C0E…, block: t-91b2 }
 created: 2026-12-21T09:20:00Z
 updated: 2026-12-21T09:20:00Z
 completed: null
+comments:                    # only when there are any
+  - id: 5D20…
+    created: 2026-12-21T15:02:00Z
+    text: "They call back on Tuesday."
 ---
 Ask about the transfer limit.
 ```
@@ -373,6 +378,7 @@ Details that matter:
 
 - **IDs are UUIDs generated on the device**, stable forever, used in deep links and references.
 - **Date-only values are stored as `2026-12-21`, not as an instant.** A deadline of "21 December" must not shift when you travel.
+- **Comments merge one by one** (by `id`), so comments written on two offline devices are all kept. An edited one also has `edited`. The next occurrence of a repeating todo starts without comments.
 - **`order` is a fractional index**, so reordering one item rewrites one file.
 
 ### 6.4 In-memory document model

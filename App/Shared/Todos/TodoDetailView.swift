@@ -70,6 +70,12 @@ struct TodoDetailView: View {
     }
 
     private func form(_ todo: TodoItem) -> some View {
+        ScrollViewReader { scroll in
+            fields(todo) { id in withAnimation { scroll.scrollTo(id, anchor: .bottom) } }
+        }
+    }
+
+    private func fields(_ todo: TodoItem, reveal: @escaping (CommentField) -> Void) -> some View {
         Form {
             if model.hasUnseenConflict(RecordPath(.todo, todoID)) {
                 Section {
@@ -149,6 +155,8 @@ struct TodoDetailView: View {
                     model.update(Todo.self, id: todoID) { $0.tags = new }
                 }
             }
+
+            CommentsSection(todoID: todoID, reveal: reveal)
 
             Section {
                 Button("Version History…", systemImage: "clock.arrow.circlepath") { showingHistory = true }
@@ -502,6 +510,10 @@ struct TodoInlineEditor: View {
                     if todo.hasReminders { Image(systemName: "bell.fill").foregroundStyle(.secondary).help("Has reminders") }
                     if !subtasks.isEmpty {
                         Text("\(subtasks.filter { !$0.isOpen }.count)/\(subtasks.count)").foregroundStyle(.secondary).monospacedDigit()
+                    }
+                    if todo.commentCount > 0 {
+                        Label("\(todo.commentCount)", systemImage: "text.bubble").foregroundStyle(.secondary).monospacedDigit()
+                            .help("Comments: open Details to read them")
                     }
                     Button("Details") { shell.detail = .todo(todoID) }.help("Show every field in the detail column")
                     Button("Done", action: close).keyboardShortcut(.defaultAction)

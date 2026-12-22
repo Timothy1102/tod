@@ -97,7 +97,7 @@ public final class IndexStore: LocalRecordStore {
 
     /// Bump when what the `*Item` projections derive changes (plain text, previews, …), so existing
     /// indexes recompute them once instead of keeping values made by older code.
-    public static let projectionVersion = 5
+    public static let projectionVersion = 6
 
     /// Recomputes every projection if they were made by an older `projectionVersion`. Returns whether it did.
     @discardableResult

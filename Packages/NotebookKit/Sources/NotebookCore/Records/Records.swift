@@ -160,6 +160,7 @@ public struct Todo: NotebookRecord {
     public static let knownKeys = [
         "id", "type", "title", "status", "priority", "start", "deadline", "someday", "project", "parent",
         "tags", "reminders", "recurrence", "order", "source", "created", "updated", "completed", "deleted",
+        "comments",
     ]
 
     public var id: String
@@ -185,6 +186,8 @@ public struct Todo: NotebookRecord {
     public var updated: Date
     public var completed: Date?
     public var deleted: Date?
+    /// Oldest first.
+    public var comments: [TodoComment]
     /// Markdown notes.
     public var body: String
     public var extra: FMMap
@@ -212,6 +215,7 @@ public struct Todo: NotebookRecord {
         self.updated = t
         self.completed = status.isOpen ? nil : t
         self.deleted = nil
+        self.comments = []
         self.body = body
         self.extra = FMMap()
     }
@@ -241,6 +245,7 @@ public struct Todo: NotebookRecord {
         updated = r.timestamp("updated") ?? created
         completed = r.timestamp("completed")
         deleted = r.timestamp("deleted")
+        comments = TodoComment.list(file.frontMatter["comments"])
         body = file.body
         extra = Todo.unknownKeys(of: file.frontMatter)
     }
@@ -272,6 +277,8 @@ public struct Todo: NotebookRecord {
         w.set("updated", timestamp: updated)
         w.set("completed", timestamp: completed)
         if let deleted { w.set("deleted", timestamp: deleted) }
+        // Only when there are any, so files without comments stay byte for byte the same.
+        if !comments.isEmpty { w.set("comments", .array(comments.map(\.value))) }
         return RecordFile(frontMatter: w.finish(extra: extra), body: body)
     }
 

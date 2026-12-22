@@ -5,6 +5,7 @@ import Foundation
 ///
 /// - Front-matter keys merge independently: if only one side changed a key, that change wins;
 ///   if both changed it differently, the side with the later `updated` wins.
+/// - A todo's comments merge one by one, so comments added on both sides are all kept.
 /// - The body is one unit: if only one side changed it, take that side; if both did,
 ///   the newer side wins and the other is returned as `loser` for version history.
 /// - `updated` becomes the later of the two.
@@ -55,6 +56,10 @@ public enum RecordMerge {
                 value = r
             } else if r == b {
                 value = l
+            } else if k == "comments", kind == .todo {
+                let comments = TodoComment.merge(base: b, local: l, remote: r, localIsNewer: localIsNewer)
+                if comments.conflict { conflicted.append(k) }
+                value = comments.value
             } else {
                 conflicted.append(k)
                 value = localIsNewer ? l : r

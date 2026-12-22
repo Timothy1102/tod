@@ -420,7 +420,7 @@ struct TodoRow: View {
                         ConflictBadge()
                     }
                 }
-                if let highlight, !highlight.hasMatch(in: todo.title), let snippet = highlight.snippet(in: todo.notes) {
+                if let highlight, !highlight.hasMatch(in: todo.title), let snippet = highlight.snippet(in: todo.notes) ?? highlight.snippet(in: todo.commentText) {
                     HighlightedText(segments: snippet)
                         .font(.caption)
                         .foregroundStyle(.secondary)
@@ -510,6 +510,7 @@ struct TodoFacts {
         if let subtasks, subtasks.total > 0 { parts.append(String(localized: "\(subtasks.done) of \(subtasks.total) subtasks done")) }
         if todo.hasReminders && todo.isOpen { parts.append(String(localized: "Has reminders")) }
         if !todo.notes.isEmpty { parts.append(String(localized: "Has notes")) }
+        if todo.commentCount > 0 { parts.append(String(localized: "Comments: \(todo.commentCount)")) }
         if !todo.tagNames.isEmpty { parts.append(String(localized: "Tags: \(todo.tagNames.joined(separator: ", "))")) }
         if model.hasUnseenConflict(RecordPath(.todo, todo.recordID)) { parts.append(String(localized: "Edited on two devices")) }
         return parts.joined(separator: ", ")
@@ -541,6 +542,9 @@ struct TodoFacts {
         }
         if let subtasks, subtasks.total > 0 {
             out.append(AnyView(Label("\(subtasks.done)/\(subtasks.total)", systemImage: "checklist")))
+        }
+        if todo.commentCount > 0 {
+            out.append(AnyView(Label("\(todo.commentCount)", systemImage: "text.bubble")))
         }
         if !todo.tagNames.isEmpty {
             out.append(AnyView(Text(todo.tagNames.map { "#\($0)" }.joined(separator: " "))))

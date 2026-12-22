@@ -251,6 +251,7 @@ extension Todo {
         t.updated = t.created
         t.setStatus(.todo)
         t.deleted = nil
+        t.comments = [] // They are about the occurrence they were written on.
         t.someday = false
         t.start = start.map(moved)
         t.deadline = deadline.map(moved)
@@ -276,6 +277,7 @@ extension Todo {
         t.updated = t.created
         t.setStatus(.todo)
         t.deleted = nil
+        t.comments = []
         return t
     }
 

@@ -183,6 +183,14 @@ public enum TidyExport {
                 text += l.isEmpty ? "\n" : pad + "  " + l + "\n"
             }
         }
+        for comment in todo.comments {
+            // A quote per comment, under the todo it belongs to.
+            text += "\n"
+            for l in "\(LocalDate(comment.created)): \(comment.text)".split(separator: "\n", omittingEmptySubsequences: false) {
+                text += pad + "  > \(l)\n"
+            }
+        }
+        if !todo.comments.isEmpty { text += "\n" }
         var seen = seen
         seen.insert(todo.id)
         for child in (children[todo.id] ?? []).sorted(by: { $0.order < $1.order }) where !seen.contains(child.id) {

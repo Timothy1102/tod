@@ -2,7 +2,7 @@ import Foundation
 import NotebookCore
 import SwiftData
 
-// Global search over the index: notes (title + text), todos (title + notes) and projects.
+// Global search over the index: notes (title + text), todos (title + notes + comments) and projects.
 //
 // The database finds the records that contain every word (`localizedStandardContains`) and, for
 // notes, every `#tag`; `SearchQuery.matches` then checks the rest. Reading thousands of matching notes out of the
@@ -12,7 +12,7 @@ import SwiftData
 
 extension SearchQuery {
     public func matches(_ n: NoteItem) -> Bool { matches(fields: [n.title, n.plainText], tags: n.tagNames) }
-    public func matches(_ t: TodoItem) -> Bool { matches(fields: [t.title, t.notes], tags: t.tagNames) }
+    public func matches(_ t: TodoItem) -> Bool { matches(fields: [t.title, t.notes, t.commentText], tags: t.tagNames) }
     public func matches(_ p: ProjectItem) -> Bool { matches(fields: [p.title, p.notes], tags: p.tagNames) }
 
     /// Title matches first, then the most recently edited.
@@ -58,10 +58,13 @@ extension SearchQuery {
         return fetch
     }
 
-    /// Live todos and subtasks with every word in the title or the notes.
+    /// Live todos and subtasks with every word in the title, the notes or the comments.
     public var todoPredicate: Predicate<TodoItem> {
         terms.reduce(#Predicate { $0.deletedAt == nil }) { rest, term in
-            #Predicate { rest.evaluate($0) && ($0.title.localizedStandardContains(term) || $0.notes.localizedStandardContains(term)) }
+            #Predicate {
+                rest.evaluate($0) && ($0.title.localizedStandardContains(term) || $0.notes.localizedStandardContains(term)
+                    || $0.commentText.localizedStandardContains(term))
+            }
         }
     }
 

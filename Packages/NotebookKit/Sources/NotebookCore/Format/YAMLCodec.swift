@@ -173,8 +173,11 @@ public enum YAMLCodec {
             case "\r": out += "\\r"
             case "\t": out += "\\t"
             default:
-                if u.value < 0x20 || u.value == 0x7F {
+                if u.value < 0x20 || (0x7F...0x9F).contains(u.value) {
                     out += String(format: "\\x%02X", u.value)
+                } else if [0x2028, 0x2029, 0xFEFF, 0xFFFE, 0xFFFF].contains(u.value) {
+                    // YAML reads the first two as line breaks and may refuse the others.
+                    out += String(format: "\\u%04X", u.value)
                 } else {
                     out.unicodeScalars.append(u)
                 }
