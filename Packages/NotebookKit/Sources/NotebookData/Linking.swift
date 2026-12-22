@@ -12,7 +12,7 @@ extension IndexStore {
         guard let note = try record(Note.self, id: noteID) else { return [] }
         let keys = NoteLinks.keys(pointingTo: noteID, title: note.title)
         return try context.fetch(FetchDescriptor<NoteItem>(predicate: NoteItem.mayLink(to: noteID), sortBy: [SortDescriptor(\.updated, order: .reverse)]))
-            .filter { $0.recordID != noteID && !$0.links.isEmpty && $0.links.contains(where: keys.contains) }
+            .filter { $0.recordID != noteID && !$0.linkKeys.isEmpty && $0.linkKeys.contains(where: keys.contains) }
     }
 
     /// The live note a `[[Title]]` link means: an exact (case-insensitive) title match, the most recently edited
@@ -154,6 +154,6 @@ extension NoteItem {
 
     public static func backlinks(to noteID: String, title: String, in notes: [NoteItem]) -> [NoteItem] {
         let keys = NoteLinks.keys(pointingTo: noteID, title: title)
-        return notes.filter { $0.deletedAt == nil && $0.recordID != noteID && !$0.links.isEmpty && $0.links.contains(where: keys.contains) }
+        return notes.filter { $0.deletedAt == nil && $0.recordID != noteID && !$0.linkKeys.isEmpty && $0.linkKeys.contains(where: keys.contains) }
     }
 }

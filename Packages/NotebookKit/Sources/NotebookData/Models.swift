@@ -7,6 +7,11 @@ import SwiftData
 // `RecordEntry` is the source of truth inside the index: the record's current content
 // plus what the sync engine needs. The `*Item` models are query-friendly projections of it
 // that the UI reads with `@Query`; they are rewritten whenever the entry changes.
+//
+// A list can still hold an item for a moment after its record was removed (its file is gone, or the
+// trash was emptied on another device). SwiftData then still answers for plain values, but reading a
+// stored array stops the app. So the arrays stay inside this module, and views read the safe
+// versions at the end of this file.
 
 @Model
 public final class RecordEntry {
@@ -59,7 +64,8 @@ public final class NoteItem {
     @Attribute(.unique) public var recordID: String
     public var title: String
     public var folderID: String?
-    public var tags: [String]
+    /// Read `tagNames` instead where the item may be on screen.
+    var tags: [String]
     public var pinned: Bool
     public var archived: Bool
     public var deletedAt: Date?
@@ -69,7 +75,8 @@ public final class NoteItem {
     public var plainText: String
     public var preview: String
     /// What the note links to (`NoteLinks.References.keys`): `id:<note id>` and `title:<lowercased [[title]]>`.
-    public var links: [String] = []
+    /// Read `linkKeys` instead where the item may be on screen.
+    var links: [String] = []
     /// The tags as one text the database can search: lowercased, each between line breaks (see `tagKey`).
     public var tagText: String = ""
     /// `TemplateKind` raw value; nil for ordinary notes.
@@ -126,7 +133,8 @@ public final class TodoItem {
     public var someday: Bool
     public var projectID: String?
     public var parentID: String?
-    public var tags: [String]
+    /// Read `tagNames` instead where the item may be on screen.
+    var tags: [String]
     public var hasReminders: Bool
     public var order: String
     public var completedAt: Date?
@@ -183,7 +191,8 @@ public final class ProjectItem {
     public var statusRaw: String
     public var areaID: String?
     public var deadline: String?
-    public var tags: [String]
+    /// Read `tagNames` instead where the item may be on screen.
+    var tags: [String]
     public var order: String
     public var deletedAt: Date?
     public var created: Date
@@ -277,4 +286,24 @@ public final class FilterItem {
     public var saved: SavedFilter {
         (try? SavedFilter.decode(content, fallbackID: recordID)) ?? SavedFilter(id: recordID, name: name)
     }
+}
+
+// MARK: - Arrays that are safe to read after a record was removed
+
+extension PersistentModel {
+    /// The record was removed from the index while something still held on to this item.
+    var isGone: Bool { modelContext == nil }
+}
+
+extension NoteItem {
+    public var tagNames: [String] { isGone ? [] : tags }
+    var linkKeys: [String] { isGone ? [] : links }
+}
+
+extension TodoItem {
+    public var tagNames: [String] { isGone ? [] : tags }
+}
+
+extension ProjectItem {
+    public var tagNames: [String] { isGone ? [] : tags }
 }

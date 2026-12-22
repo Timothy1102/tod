@@ -244,7 +244,7 @@ struct FlowLayout: Layout {
         for row in arrange(subviews, width: bounds.width) {
             var x = bounds.minX
             for i in row.indices {
-                let size = subviews[i].sizeThatFits(.unspecified)
+                let size = size(of: subviews[i], within: bounds.width)
                 subviews[i].place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(size))
                 x += size.width + spacing
             }
@@ -252,12 +252,20 @@ struct FlowLayout: Layout {
         }
     }
 
+    /// A child wider than a whole row wraps its own text instead of sticking out.
+    private func size(of subview: LayoutSubview, within width: CGFloat) -> CGSize {
+        let ideal = subview.sizeThatFits(.unspecified)
+        guard ideal.width > width else { return ideal }
+        let fitted = subview.sizeThatFits(ProposedViewSize(width: width, height: nil))
+        return CGSize(width: min(fitted.width, width), height: fitted.height)
+    }
+
     private struct Row { var indices: [Int] = []; var width: CGFloat = 0; var height: CGFloat = 0 }
 
     private func arrange(_ subviews: Subviews, width: CGFloat) -> [Row] {
         var rows: [Row] = [Row()]
         for i in subviews.indices {
-            let size = subviews[i].sizeThatFits(.unspecified)
+            let size = size(of: subviews[i], within: width)
             let extra = rows[rows.count - 1].indices.isEmpty ? size.width : size.width + spacing
             if rows[rows.count - 1].width + extra > width, !rows[rows.count - 1].indices.isEmpty {
                 rows.append(Row())

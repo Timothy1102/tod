@@ -145,7 +145,7 @@ struct TodoDetailView: View {
             }
 
             Section("Tags") {
-                TagsField(tags: todo.tags, suggestions: model.stats.tags.map(\.name)) { new in
+                TagsField(tags: todo.tagNames, suggestions: model.stats.tags.map(\.name)) { new in
                     model.update(Todo.self, id: todoID) { $0.tags = new }
                 }
             }

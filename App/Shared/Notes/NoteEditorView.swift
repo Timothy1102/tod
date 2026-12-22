@@ -215,8 +215,8 @@ struct NoteEditorView: View {
                 Label(folder.name.orUntitled(String(localized: "Untitled Folder")), systemImage: "folder")
             }
             Text("Edited \(note.updated.formatted(.relative(presentation: .named)))")
-            if !note.tags.isEmpty {
-                Button(note.tags.map { "#\($0)" }.joined(separator: " ")) { showingTags = true }
+            if !note.tagNames.isEmpty {
+                Button(note.tagNames.map { "#\($0)" }.joined(separator: " ")) { showingTags = true }
                     .buttonStyle(.borderless)
                     .foregroundStyle(.tint)
             }
@@ -227,7 +227,7 @@ struct NoteEditorView: View {
     }
 
     private func tagsEditor(_ note: NoteItem) -> some View {
-        TagsEditorSheet(tags: note.tags) { new in
+        TagsEditorSheet(tags: note.tagNames) { new in
             model.update(Note.self, id: noteID) { $0.tags = new }
         }
     }

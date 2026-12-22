@@ -72,6 +72,8 @@ final class ShellState {
     /// Mac: bumped to put the cursor in the search field (⌘F).
     var focusSearch = 0
 
+    /// Mac: the card chosen with the arrow keys on a board, while no todo is open beside it.
+    var focusedTodo: String?
     /// Mac: the todo expanded for editing inside its list.
     var expandedTodo: String?
     /// iPhone: the todo shown in the detail sheet.
@@ -80,6 +82,22 @@ final class ShellState {
     var isPaletteShown = false
     /// iPhone: the todo whose "When" is being chosen (from a swipe action).
     var scheduling: String?
+
+    /// The list on screen, for the menus and quick add.
+    var visibleList: ListSelection? {
+        #if os(macOS)
+        return selection
+        #else
+        if case .list(let list)? = paths[tab]?.last { return list }
+        return tab == .today ? .smart(.today) : nil
+        #endif
+    }
+
+    /// The todo that menu commands act on: the open one, or the card chosen on a board.
+    var currentTodo: String? {
+        if case .todo(let id)? = detail { return id }
+        return detail == nil ? focusedTodo : nil
+    }
 
     func path(_ tab: PhoneTab) -> Binding<[Route]> {
         Binding(get: { self.paths[tab] ?? [] }, set: { self.paths[tab] = $0 })
@@ -129,8 +147,11 @@ extension AppModel {
 
     /// A new todo from quick-add text, placed in the list being shown (Today gets today's date,
     /// a project gets the project, …). Dates, priority, tags and project typed in the text win.
+    ///
+    /// - Parameter finish: what the place it was added in still asks for (a board's column, a day, quick filters).
     @discardableResult
-    func createTodo(title text: String, in context: ListSelection?, parse: QuickAddResult? = nil) -> String? {
+    func createTodo(title text: String, in context: ListSelection?, parse: QuickAddResult? = nil,
+                    finish: (inout Todo) -> Void = { _ in }) -> String? {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return nil }
         do {
@@ -145,6 +166,7 @@ extension AppModel {
             (parse ?? quickAddParser().parse(text)).apply(to: &todo)
             // After the text, so it only fills in what was not typed.
             if case .filter(let id) = context { try store.record(SavedFilter.self, id: id)?.filter.prefill(&todo) }
+            finish(&todo)
             try store.save(todo)
             return todo.id
         } catch {

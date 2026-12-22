@@ -12,7 +12,7 @@ struct PhoneShell: View {
         TabView(selection: $shell.tab) {
             Tab("Today", systemImage: "star", value: PhoneTab.today) {
                 NavigationStack(path: shell.path(.today)) {
-                    TodoListContent(selection: .smart(.today), showsPinnedNotes: true)
+                    TodoScreen(selection: .smart(.today), showsPinnedNotes: true)
                         .homeScreenChrome()
                         .modifier(RouteDestinations())
                 }
@@ -49,8 +49,8 @@ struct PhoneShell: View {
             }
         }
         .overlay(alignment: .bottom) {
-            // Above the tab bar and the floating +.
-            CompletionToastView().padding(.bottom, 170)
+            // Above the tab bar, and above the floating + on the first screens.
+            CompletionToastView().padding(.bottom, shell.paths[shell.tab]?.isEmpty == false ? 100 : 170)
         }
         .modifier(OpensRequestedItems())
         .prompts(prompts)
@@ -79,6 +79,7 @@ private struct HomeScreenChrome: ViewModifier {
         content
             // Room under the last row so the floating + never covers it.
             .contentMargins(.bottom, 88, for: .scrollContent)
+            .environment(\.roomBelow, 88)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     SyncStatusView(compact: true)
@@ -309,9 +310,7 @@ struct QuickAddSheet: View {
     }
 
     private var context: ListSelection {
-        if shell.tab == .today { return .smart(.today) }
-        if case .list(let selection)? = shell.paths[shell.tab]?.last { return selection }
-        return .smart(.inbox)
+        shell.visibleList ?? .smart(.inbox)
     }
 
     private var contextProject: String? {

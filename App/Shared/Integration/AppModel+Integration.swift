@@ -115,13 +115,13 @@ extension AppModel {
         let notes = (try? store.context.fetch(FetchDescriptor<NoteItem>(predicate: #Predicate { $0.deletedAt == nil }))) ?? []
         let todos = (try? store.context.fetch(FetchDescriptor<TodoItem>(predicate: #Predicate { $0.deletedAt == nil }))) ?? []
         var records = notes.map {
-            SpotlightRecord(key: "note/\($0.recordID)", title: $0.title.orUntitled(), text: $0.plainText, keywords: $0.tags, updated: $0.updated)
+            SpotlightRecord(key: "note/\($0.recordID)", title: $0.title.orUntitled(), text: $0.plainText, keywords: $0.tagNames, updated: $0.updated)
         }
         records += todos.map { t in
             var text = t.notes
             if let d = t.deadlineDate { text = String(localized: "Due \(d.displayText)") + (text.isEmpty ? "" : "\n" + text) }
             if !t.isOpen { text = String(localized: "Completed") + (text.isEmpty ? "" : "\n" + text) }
-            return SpotlightRecord(key: "todo/\(t.recordID)", title: t.title.orUntitled(), text: text, keywords: t.tags, updated: t.updated)
+            return SpotlightRecord(key: "todo/\(t.recordID)", title: t.title.orUntitled(), text: text, keywords: t.tagNames, updated: t.updated)
         }
         try? await spotlight.update(records)
     }

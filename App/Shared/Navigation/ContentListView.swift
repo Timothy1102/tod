@@ -9,8 +9,7 @@ struct ContentListView: View {
 
     var body: some View {
         switch selection {
-        case .smart, .project, .filter: TodoListContent(selection: selection)
-        case .area(let id): AreaContent(areaID: id)
+        case .smart, .project, .area, .filter: TodoScreen(selection: selection)
         case .allNotes, .folder, .archive, .templates: NoteListContent(selection: selection)
         case .tag(let tag): TagContent(tag: tag)
         case .trash: TrashContent()
@@ -34,8 +33,8 @@ struct TagContent: View {
 
     var body: some View {
         let key = tag.lowercased()
-        let taggedTodos = todos.filter { $0.isOpen && $0.tags.contains { $0.lowercased() == key } }
-        let taggedNotes = notes.filter { !$0.archived && !$0.isTemplate && $0.tags.contains { $0.lowercased() == key } }
+        let taggedTodos = todos.filter { $0.isOpen && $0.tagNames.contains { $0.lowercased() == key } }
+        let taggedNotes = notes.filter { !$0.archived && !$0.isTemplate && $0.tagNames.contains { $0.lowercased() == key } }
         let today = LocalDate.today()
         ItemList {
             Section {

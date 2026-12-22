@@ -59,7 +59,7 @@ extension IndexStore {
 
 extension TodoFilter {
     public func matches(_ t: TodoItem, areaOfProject: [String: String], today: LocalDate, lingering: Set<String> = []) -> Bool {
-        matches(isOpen: t.isOpen || lingering.contains(t.recordID), tags: t.tags, priority: t.priority, project: t.projectID,
+        matches(isOpen: t.isOpen || lingering.contains(t.recordID), tags: t.tagNames, priority: t.priority, project: t.projectID,
                 area: t.projectID.flatMap { areaOfProject[$0] }, start: t.startDate, deadline: t.deadlineDate, today: today)
     }
 }
@@ -74,23 +74,27 @@ extension SavedFilter {
         let open = mine.filter { $0.isOpen || lingering.contains($0.recordID) }.sortedByOrder()
         let done = mine.filter { !$0.isOpen && !lingering.contains($0.recordID) }
             .sorted { ($0.completedAt ?? $0.updated) > ($1.completedAt ?? $1.updated) }
-        return sorted(open) + done
+        return open.sorted(by: sort) + done
     }
+}
 
-    /// Ties keep the manual order they come in.
-    private func sorted(_ todos: [TodoItem]) -> [TodoItem] {
+extension Array where Element == TodoItem {
+    /// In the given order. Ties keep the order they come in, and undated todos come last either way round.
+    public func sorted(by sort: FilterSort, reversed: Bool = false) -> [TodoItem] {
         func stable<K>(_ key: (TodoItem) -> K, _ before: (K, K) -> Bool) -> [TodoItem] {
-            todos.enumerated().map { (offset: $0.offset, key: key($0.element), todo: $0.element) }
-                .sorted { before($0.key, $1.key) || (!before($1.key, $0.key) && $0.offset < $1.offset) }
+            let ordered = reversed ? { (a: K, b: K) in before(b, a) } : before
+            return enumerated().map { (offset: $0.offset, key: key($0.element), todo: $0.element) }
+                .sorted { ordered($0.key, $1.key) || (!ordered($1.key, $0.key) && $0.offset < $1.offset) }
                 .map(\.todo)
         }
         switch sort {
-        case .manual: return todos
+        case .manual: return self
         case .date:
-            let never = PlanDate(LocalDate(year: 9999, month: 12, day: 31))
-            return stable({ [$0.startDate, $0.deadlineDate].compactMap { $0 }.min() ?? never }, <)
+            let none = PlanDate(LocalDate(year: reversed ? 0 : 9999, month: 12, day: 31))
+            return stable({ [$0.startDate, $0.deadlineDate].compactMap { $0 }.min() ?? none }, <)
         case .priority: return stable(\.priorityRank, >)
         case .title: return stable(\.title) { $0.localizedStandardCompare($1) == .orderedAscending }
+        case .created: return stable(\.created, >)
         }
     }
 }

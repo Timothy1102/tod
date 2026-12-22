@@ -225,13 +225,18 @@ struct CommandPalette: View {
         let model = model, shell = shell, prompts = prompts, openSettings = openSettings, undoManager = undoManager, editor = editor
         var out: [PaletteEntry] = []
         // What is open comes first: its commands are the likeliest.
-        switch shell.detail {
+        switch shell.currentTodo.map(DetailItem.todo) ?? shell.detail {
         case .todo(let id)?:
             if let todo = try? model.store.record(Todo.self, id: id) {
                 let open = todo.status.isOpen
+                let working = todo.status == .inProgress
                 out += [
                     command("complete", open ? String(localized: "Complete Todo") : String(localized: "Reopen Todo"), "checkmark.circle", "done finish", shortcut: "⌘↩") {
                         model.toggleDone(id, undoManager: undoManager)
+                    },
+                    command("inprogress", working ? String(localized: "Mark Todo as To Do") : String(localized: "Mark Todo as In Progress"),
+                            working ? "circle" : "circle.lefthalf.filled", "status start working doing", shortcut: working ? "" : "⌥⌘P") {
+                        model.setStatus(id, working ? .todo : .inProgress, undoManager: undoManager)
                     },
                     command("today", String(localized: "Start Todo Today"), "star", "schedule when", shortcut: "⌘T") { model.schedule(id, .today) },
                     command("tomorrow", String(localized: "Start Todo Tomorrow"), "sunrise", "schedule when", shortcut: "⌥⌘T") { model.schedule(id, .tomorrow) },
@@ -289,6 +294,17 @@ struct CommandPalette: View {
                 format("maketodo", String(localized: "Make Todo from Line"), "checklist") { $0.makeTodoFromLine() },
             ]
         }
+        // The other ways to look at the list on screen.
+        var layouts: [PaletteEntry] = []
+        if let list = shell.visibleList, list.layouts.count > 1 {
+            for (i, layout) in TodoViewOptions.Layout.allCases.enumerated() where list.layouts.contains(layout) && model.views[list].layout != layout {
+                layouts.append(command("layout-\(layout.rawValue)", String(localized: layout.commandTitle), layout.symbol, "view layout kanban columns month week",
+                                       shortcut: "⌃⌘\(i + 1)") {
+                    shell.searchText = ""
+                    model.views[list].layout = layout
+                })
+            }
+        }
         // Reads best right after opening the palette: making things, then going places.
         let creating = [
             command("newnote", String(localized: "New Note"), "square.and.pencil", "create add", shortcut: "⌘N") { shell.newNote(model) },
@@ -314,7 +330,7 @@ struct CommandPalette: View {
             command("settings", String(localized: "Settings…"), "gearshape", "preferences options accent font", shortcut: "⌘,") { openSettings() },
         ]
         out = out.isEmpty ? creating : Array(out.prefix(2)) + creating + Array(out.dropFirst(2))
-        out += other
+        out += layouts + other
         if model.backup.isOn {
             out.append(command("backup", String(localized: "Back Up Now"), "externaldrive.badge.icloud") { Task { await model.backUpNow() } })
         }

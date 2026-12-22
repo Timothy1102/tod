@@ -107,4 +107,43 @@ struct IndexStoreTests {
         #expect(history.first?.content.body == "from A\n")
         #expect(try b.record(Note.self, id: note.id)?.body == "from B\n")
     }
+
+    /// A list on screen still holds its items for a moment after their files disappeared.
+    /// Everything a view reads from them must answer; SwiftData stops the app for a stored array.
+    @Test func itemsOfRemovedRecordsCanStillBeRead() async throws {
+        let folder = try tempFolder()
+        let store = try makeStore()
+        let engine = SyncEngine(folder: folder, store: store)
+        let project = Project(title: "Move")
+        var todo = Todo(title: "Pack"); todo.tags = ["home"]; todo.project = project.id
+        var note = Note(title: "List", body: "See [[Pack]]\n"); note.tags = ["home"]
+        var filter = SavedFilter(name: "Home"); filter.filter.tags = ["home"]
+        try store.save(project); try store.save(todo); try store.save(note); try store.save(filter)
+        try await engine.sync()
+
+        let todoItem = try #require(try store.context.fetch(FetchDescriptor<TodoItem>()).first)
+        let noteItem = try #require(try store.context.fetch(FetchDescriptor<NoteItem>()).first)
+        let projectItem = try #require(try store.context.fetch(FetchDescriptor<ProjectItem>()).first)
+        let filterItem = try #require(try store.context.fetch(FetchDescriptor<FilterItem>()).first)
+        #expect(todoItem.tagNames == ["home"])
+        #expect(noteItem.tagNames == ["home"])
+
+        for path in [project.path, todo.path, note.path, filter.path] { try folder.remove(path) }
+        #expect(try await engine.sync().removed.count == 4)
+        #expect(try store.context.fetchCount(FetchDescriptor<TodoItem>()) == 0)
+
+        #expect(todoItem.title == "Pack")
+        #expect(todoItem.tagNames.isEmpty)
+        #expect(noteItem.tagNames.isEmpty)
+        #expect(noteItem.linkKeys.isEmpty)
+        #expect(projectItem.tagNames.isEmpty)
+        #expect(filterItem.saved.name == "Home")
+        // What the lists, the board, the calendar and the search do with them.
+        #expect(SearchQuery("#home").matches(todoItem) == false)
+        #expect(SearchQuery("pack").matches(todoItem))
+        for layout in TodoViewOptions.Layout.allCases {
+            var options = TodoViewOptions(); options.layout = layout; options.tags = ["home"]
+            _ = TodoArrangement([todoItem], scope: .project(project.id), options: options, projects: [projectItem], today: .today(), lingering: [])
+        }
+    }
 }

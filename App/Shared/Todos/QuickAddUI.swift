@@ -143,7 +143,7 @@ struct CompletionToastView: View {
                                 .foregroundStyle(.secondary)
                         }
                     }
-                    Button("Undo") { model.reopen(toast.todoID) }
+                    Button("Undo") { model.reopen(toast.todoID, to: toast.before) }
                         .fontWeight(.semibold)
                         .buttonStyle(.borderless)
                 }
@@ -151,6 +151,8 @@ struct CompletionToastView: View {
                 .padding(.horizontal, 16)
                 .padding(.vertical, 10)
                 .glassEffect(.regular, in: Capsule())
+                // A long title must not make it touch the edges of the screen.
+                .padding(.horizontal, 16)
                 .padding(.bottom, 12)
                 .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
             }

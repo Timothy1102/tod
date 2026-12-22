@@ -73,6 +73,8 @@ enum DragPayload {
     static func note(_ id: String) -> String { "notebook-note:\(id)" }
     static func todo(_ id: String) -> String { "notebook-todo:\(id)" }
 
+    /// A deadline in the calendar. The lists in the sidebar don't take it: they would change the start date.
+    static func deadline(_ id: String) -> String { "notebook-deadline:\(id)" }
     static func project(_ id: String) -> String { "notebook-project:\(id)" }
 
     static func projectIDs(_ items: [String]) -> [String] { items.compactMap { $0.hasPrefix("notebook-project:") ? String($0.dropFirst(17)) : nil } }

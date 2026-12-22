@@ -23,6 +23,7 @@ extension FilterSort {
         case .date: "Date"
         case .priority: "Priority"
         case .title: "Title"
+        case .created: "Date Created"
         }
     }
 }

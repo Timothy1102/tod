@@ -82,6 +82,8 @@ public enum FilterSort: String, Sendable, Hashable, CaseIterable {
     case date
     case priority
     case title
+    /// Newest first.
+    case created
 }
 
 /// A saved view of todos (`meta/filters/<id>.json`).

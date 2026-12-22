@@ -89,12 +89,20 @@ struct NotebookCommands: Commands {
             .disabled(off)
         }
         CommandMenu("Todo") {
-            let todoID: String? = if case .todo(let id)? = shell?.detail { id } else { nil }
+            let todoID = shell?.currentTodo
             Group {
                 Button("Complete") { if let todoID { model.toggleDone(todoID, undoManager: undoManager) } }
                     .keyboardShortcut(.return, modifiers: .command)
+                Menu("Status") {
+                    let set = { (s: TodoStatus) in if let todoID { model.setStatus(todoID, s, undoManager: undoManager) } }
+                    Button("To Do") { set(.todo) }
+                    Button("In Progress") { set(.inProgress) }.keyboardShortcut("p", modifiers: [.command, .option])
+                    Button("Done") { set(.done) }
+                    Button("Cancelled") { set(.cancelled) }
+                }
                 Button("Edit in List") { if let todoID { shell?.expandedTodo = todoID } }
                     .keyboardShortcut("e", modifiers: [.command, .option])
+                    .disabled(shell?.visibleList.map { model.views[$0].layout != .list } == true)
                 Divider()
                 Button("Start Today") { if let todoID { model.schedule(todoID, .today) } }
                     .keyboardShortcut("t")
@@ -105,6 +113,11 @@ struct NotebookCommands: Commands {
                 Button("Someday") { if let todoID { model.schedule(todoID, .someday) } }
                     .keyboardShortcut("s", modifiers: [.command, .option])
                 Button("Clear Date") { if let todoID { model.schedule(todoID, .clear) } }
+                Menu("Deadline") {
+                    DeadlineMenuItems(hasDeadline: true) { day in
+                        if let todoID { model.moveDeadline(todoID, to: day, undoManager: undoManager) }
+                    }
+                }
                 Divider()
                 Menu("Repeat") {
                     ForEach(RepeatPreset.allCases) { preset in
@@ -122,6 +135,16 @@ struct NotebookCommands: Commands {
             .disabled(todoID == nil || editor?.isFocused == true)
         }
         CommandGroup(after: .toolbar) {
+            let list = shell?.visibleList
+            ForEach(Array(TodoViewOptions.Layout.allCases.enumerated()), id: \.element) { i, layout in
+                Toggle(isOn: Binding(
+                    get: { list.map { $0.layouts.count > 1 && model.views[$0].layout == layout } ?? false },
+                    set: { _ in if let list { model.views[list].layout = layout } }
+                )) { Text(layout.commandTitle) }
+                    .keyboardShortcut(KeyEquivalent(Character("\(i + 1)")), modifiers: [.command, .control])
+                    .disabled(list.map { $0.layouts.count < 2 || !$0.layouts.contains(layout) } ?? true)
+            }
+            Divider()
             #if os(macOS)
             Button("Bigger Note Text") { model.appearance.textSizeStep += 1 }
                 .keyboardShortcut("+")

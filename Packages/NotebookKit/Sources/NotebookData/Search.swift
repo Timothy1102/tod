@@ -11,9 +11,9 @@ import SwiftData
 // FTS index can replace the first step if it ever gets slow (PLAN.md 9.4).
 
 extension SearchQuery {
-    public func matches(_ n: NoteItem) -> Bool { matches(fields: [n.title, n.plainText], tags: n.tags) }
-    public func matches(_ t: TodoItem) -> Bool { matches(fields: [t.title, t.notes], tags: t.tags) }
-    public func matches(_ p: ProjectItem) -> Bool { matches(fields: [p.title, p.notes], tags: p.tags) }
+    public func matches(_ n: NoteItem) -> Bool { matches(fields: [n.title, n.plainText], tags: n.tagNames) }
+    public func matches(_ t: TodoItem) -> Bool { matches(fields: [t.title, t.notes], tags: t.tagNames) }
+    public func matches(_ p: ProjectItem) -> Bool { matches(fields: [p.title, p.notes], tags: p.tagNames) }
 
     /// Title matches first, then the most recently edited.
     public func ranked<T>(_ items: [T], title: (T) -> String, updated: (T) -> Date) -> [T] {

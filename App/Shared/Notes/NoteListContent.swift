@@ -219,8 +219,8 @@ struct NoteRow: View {
                 }
             }
             .font(.subheadline)
-            if !note.tags.isEmpty {
-                Text(note.tags.map { "#\($0)" }.joined(separator: " "))
+            if !note.tagNames.isEmpty {
+                Text(note.tagNames.map { "#\($0)" }.joined(separator: " "))
                     .font(.caption)
                     .foregroundStyle(.tint)
                     .lineLimit(1)

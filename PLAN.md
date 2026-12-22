@@ -2,7 +2,7 @@
 
 > Working title: **The Notebook**. A personal notes + todo app for macOS and iOS, synced through a folder in iCloud Drive.
 > Status: planning draft, written 2026-12-21, revised the same day for the **zero-cost constraint**.
-> Phases 1–10 are built (state and open checks in [README.md](README.md)). What comes next is in **section 15**, added 2026-12-22.
+> Phases 1–10 and 13 are built (state and open checks in [README.md](README.md)). What comes next is in **section 15**, added 2026-12-22.
 
 ## How to use this document
 
@@ -114,7 +114,7 @@ Legend: **MVP** = needed before you can use it daily. **v1** = soon after. **Lat
 | Mirror reminders into Apple Reminders so alerts fire on every device (9.2) | v1 |
 | Filters and saved views (by tag, priority, project, date range) | v1 |
 | Areas (group projects: Work, Personal, …) | v1 |
-| Kanban board by status (Mac/iPad), calendar view with drag-to-reschedule | Later |
+| Kanban board by status, calendar view with drag-to-reschedule | Built (Phase 13) |
 | Show calendar events next to todos in Today (EventKit, read-only) | Later |
 | Time estimates and a "plan my day" view | Later |
 
@@ -615,7 +615,7 @@ Rules that stay in force: zero cost (section 0), nothing silently lost (7.2), an
 |---|---|---|---|---|
 | **11** | **Settle in** | 1–2 sessions, then two weeks of use | — | The checklist is ticked on your real Mac and iPhone, and your real notebook is in use. |
 | **12** | **Import from Apple Notes and Reminders** | 1 | 11 | A folder of your Apple Notes arrives with its images; your Reminders lists arrive as todos. |
-| **13** | **Board and calendar views** | 2 | 11 | You can drag a todo to "In Progress", or to Thursday, and the other device agrees. |
+| **13** | **Board and calendar views** (built) | 2 | 11 | You can drag a todo to "In Progress", or to Thursday, and the other device agrees. |
 | **14** | **Calendar events and planning the day** | 1–2 | 13 | Today shows your meetings, and you can fill the gaps between them with todos. |
 | **15** | **Slash menu and tables** | 2 | 11 | You can make and edit a table on both devices, and it is an ordinary Markdown table on disk. |
 | **16** | **Scanning, text in images, voice notes** | 2 | 15 | A photographed page is found by a word printed on it. |
@@ -650,6 +650,8 @@ No new features. The README still lists real-device checks and leftovers, and Ph
 - **Tests:** a sample Notes export with images, a missing image and a name with spaces and accents.
 
 #### Phase 13 — Board and calendar views
+
+> Built on 2026-12-22, before Phase 11. It goes a little further than the text below: Inbox, Today and Someday also have a board, Upcoming and Anytime a board and a calendar, a board can have columns by priority or project, and every list has sorting and filters of its own.
 
 Both are other ways to look at an existing list, not new places: a List / Board / Calendar switch on projects, saved filters and areas, plus Calendar on Upcoming. The choice is remembered per device.
 

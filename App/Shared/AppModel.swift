@@ -83,6 +83,8 @@ final class AppModel {
     var mirrorProblem: String?
     /// Todos completed a moment ago: they stay in their list briefly, checked, before leaving.
     private(set) var lingering: Set<String> = []
+    /// What the lingering todos were before: a card stays in its column until it leaves.
+    private(set) var statusBefore: [String: TodoStatus] = [:]
     /// "Completed … Undo", shown after completing a todo.
     var completionToast: CompletionToast?
     /// Notifications are turned off for the app in System Settings.
@@ -110,6 +112,8 @@ final class AppModel {
     let notifications = ReminderNotifications()
     /// Accent colour, note font and size, light or dark.
     let appearance = Appearance()
+    /// List, board or calendar, per list.
+    let views = TodoViewStore()
 
     func report(_ error: any Error) {
         errorMessage = error.localizedDescription
@@ -422,6 +426,8 @@ struct CompletionToast: Identifiable, Equatable {
     let title: String
     /// When a repeating todo is due again.
     var next: String?
+    /// What Undo goes back to.
+    var before = TodoStatus.todo
 }
 
 extension AppModel {
@@ -436,31 +442,45 @@ extension AppModel {
         }
     }
 
-    func complete(_ id: String, title: String, undoManager: UndoManager? = nil) {
+    /// - Parameter lingers: false when it was dropped on a Done column, where it shows at once.
+    func complete(_ id: String, title: String, lingers: Bool = true, undoManager: UndoManager? = nil) {
+        let old = (try? store.record(Todo.self, id: id))?.status ?? .todo
+        let before = old.isOpen ? old : .todo
+        if lingers {
+            // Before the change, so a card has no moment in which it belongs to another column.
+            statusBefore[id] = before
+            lingering.insert(id)
+        }
         update(Todo.self, id: id) { $0.setStatus(.done) }
-        lingering.insert(id)
         let next = (try? store.nextOccurrence(after: id)).flatMap { $0.start ?? $0.deadline }?.displayText
-        let toast = CompletionToast(todoID: id, title: title.orUntitled(), next: next)
+        let toast = CompletionToast(todoID: id, title: title.orUntitled(), next: next, before: before)
         completionToast = toast
         // The toast is easy to miss with VoiceOver: it appears away from the focus and goes by itself.
         let spoken = String(localized: "Completed “\(toast.title)”") + (next.map { ". " + String(localized: "Next: \($0)") } ?? "")
         AccessibilityNotification.Announcement(spoken).post()
         undoManager?.registerUndo(withTarget: self) { model in
-            MainActor.assumeIsolated { model.reopen(id) }
+            MainActor.assumeIsolated { model.reopen(id, to: before) }
         }
         undoManager?.setActionName(String(localized: "Complete Todo"))
         let toastID = toast.id
         Task { [weak self] in
             try? await Task.sleep(for: AppConfig.completionLinger)
             self?.lingering.remove(id)
+            self?.statusBefore[id] = nil
             try? await Task.sleep(for: AppConfig.toastDuration - AppConfig.completionLinger)
             if let self, completionToast?.id == toastID { completionToast = nil }
         }
     }
 
-    func reopen(_ id: String) {
-        update(Todo.self, id: id) { $0.setStatus(.todo) }
+    func reopen(_ id: String, to status: TodoStatus = .todo) {
+        update(Todo.self, id: id) { $0.setStatus(status) }
+        stopLingering(id)
+    }
+
+    /// The todo is where it belongs now; its "Completed" message no longer applies.
+    func stopLingering(_ id: String) {
         lingering.remove(id)
+        statusBefore[id] = nil
         if completionToast?.todoID == id { completionToast = nil }
     }
 }

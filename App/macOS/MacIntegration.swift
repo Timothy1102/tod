@@ -128,3 +128,9 @@ struct CapturesOpenWindow: ViewModifier {
         content.onAppear { MacIntegration.shared.openWindow = openWindow }
     }
 }
+
+extension NSApplication {
+    /// The keys belong to a text field or a note. A list or board around the field hears them first,
+    /// so its own shortcuts have to stand back.
+    var isTyping: Bool { (currentEvent?.window ?? keyWindow)?.firstResponder is NSText }
+}
