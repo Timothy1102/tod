@@ -37,7 +37,7 @@ if is_running; then
   for _ in {1..20}; do is_running || break; sleep 0.5; done
 fi
 
-echo "→ Installing to $DEST…"
+echo "→ Installing to ${DEST}…"
 STAGING="$(mktemp -d)"
 trap 'rm -rf "$STAGING"' EXIT
 ditto "$APP" "$STAGING/Tod.app"

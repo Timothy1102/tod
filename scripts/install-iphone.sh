@@ -52,7 +52,7 @@ xcodebuild \
 APP="build/DerivedData/Build/Products/Release-iphoneos/Tod.app"
 BUNDLE_ID="$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$APP/Info.plist")"
 
-echo "→ Installing $BUNDLE_ID…"
+echo "→ Installing ${BUNDLE_ID}…"
 xcrun devicectl device install app --device "$DEVICE" "$APP"
 xcrun devicectl device process launch --device "$DEVICE" "$BUNDLE_ID" >/dev/null 2>&1 || true
 

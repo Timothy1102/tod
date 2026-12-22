@@ -90,7 +90,7 @@ struct CompleteTodoFromWidgetIntent: AppIntent {
         // the snapshot when it applies the completion).
         if var snapshot = WidgetSnapshot.load() {
             snapshot.todos.removeAll { $0.id == todoID }
-            try? snapshot.save()
+            _ = try? snapshot.save()
         }
         DarwinNotification.post(SharedInbox.didChangeNotification)
         WidgetCenter.shared.reloadAllTimelines()

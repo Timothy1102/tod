@@ -250,15 +250,16 @@ extension AppModel {
 
     #if os(iOS)
     /// Asks iOS for a moment in the background later, to sync and refresh the widgets. iOS decides when.
-    func scheduleBackgroundRefresh() {
+    /// Not on the main thread, as handing in the request can take a while.
+    @concurrent nonisolated static func scheduleBackgroundRefresh() async {
         let request = BGAppRefreshTaskRequest(identifier: AppConfig.refreshTaskID)
         request.earliestBeginDate = .now.addingTimeInterval(20 * 60)
-        try? BGTaskScheduler.shared.submit(request)
+        try? await BGTaskScheduler.shared.submitTaskRequest(request)
     }
 
     /// The background refresh: apply queued actions, sync, update reminders and widgets.
     func backgroundRefresh() async {
-        scheduleBackgroundRefresh()
+        await Self.scheduleBackgroundRefresh()
         applySharedInbox()
         await syncNow(automatic: true)
         await updateReminders()

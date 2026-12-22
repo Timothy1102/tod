@@ -179,7 +179,7 @@ final class AppModel {
             status = .failed("Could not open the local index: \(error.localizedDescription)")
         }
         // Derived fields (plain text for search, previews) made by an older version are recomputed once.
-        try? store.reprojectIfNeeded(key: "projectionVersion.\(AppConfig.indexName)")
+        _ = try? store.reprojectIfNeeded(key: "projectionVersion.\(AppConfig.indexName)")
         store.onLocalChange = { [weak self] in
             guard let self else { return }
             pendingChanges = store.dirtyCount
@@ -378,7 +378,7 @@ final class AppModel {
         #if os(iOS)
         // On the Mac the app keeps running (menu bar), so it keeps syncing.
         periodic?.cancel()
-        scheduleBackgroundRefresh()
+        Task { await Self.scheduleBackgroundRefresh() }
         #endif
         // Widgets and Spotlight see the latest state as soon as the app leaves the screen.
         reminderUpdate?.cancel()

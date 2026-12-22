@@ -56,11 +56,11 @@ final class ShareModel {
             if let t = item.attributedContentText?.string, !t.isEmpty { texts.append(t) }
             for provider in item.attachments ?? [] {
                 if provider.hasItemConformingToTypeIdentifier(UTType.url.identifier),
-                   let url = try? await provider.loadItem(forTypeIdentifier: UTType.url.identifier) as? URL {
+                   let url = await provider.load(URL.self) {
                     if url.isFileURL { continue }
                     urls.append(url)
                 } else if provider.hasItemConformingToTypeIdentifier(UTType.plainText.identifier),
-                          let text = try? await provider.loadItem(forTypeIdentifier: UTType.plainText.identifier) as? String {
+                          let text = await provider.loadText() {
                     texts.append(text)
                 }
             }
@@ -155,5 +155,29 @@ struct ShareView: View {
             }
         }
         .onChange(of: model.loading) { if !model.loading { titleFocused = true } }
+    }
+}
+
+private extension NSItemProvider {
+    /// The shared item as a link or text, or nil if it can't be read as one.
+    @MainActor
+    func load<T: _ObjectiveCBridgeable & Sendable>(_ type: T.Type) async -> T? where T._ObjectiveCType: NSItemProviderReading {
+        await withCheckedContinuation { done in
+            _ = loadObject(ofClass: type) { item, _ in done.resume(returning: item) }
+        }
+    }
+
+    /// Plain text. Apps that attach it with `NSItemProvider(item:typeIdentifier:)` send an archived string,
+    /// which `loadObject` can't read.
+    @MainActor
+    func loadText() async -> String? {
+        if let text = await load(String.self) { return text }
+        guard let type = registeredTypeIdentifiers.first(where: { UTType($0)?.conforms(to: .plainText) == true }) else { return nil }
+        let data: Data? = await withCheckedContinuation { done in
+            _ = loadDataRepresentation(forTypeIdentifier: type) { data, _ in done.resume(returning: data) }
+        }
+        guard let data else { return nil }
+        let item = try? NSKeyedUnarchiver.unarchivedObject(ofClasses: [NSString.self, NSAttributedString.self], from: data)
+        return (item as? String) ?? (item as? NSAttributedString)?.string ?? String(data: data, encoding: .utf8)
     }
 }

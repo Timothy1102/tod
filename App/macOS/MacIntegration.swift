@@ -53,9 +53,9 @@ final class MacIntegration {
         model.becameActive()
 
         // Built once the launch is over, so that the main window comes first and the panel is ready for the hotkey.
-        Task { @MainActor in
+        Task { @MainActor [weak self] in
             try? await Task.sleep(for: .milliseconds(300))
-            _ = self.capture
+            _ = self?.capture
             KeyboardShortcuts.onKeyDown(for: .quickCapture) { [weak self] in self?.capture?.toggle() }
         }
 
