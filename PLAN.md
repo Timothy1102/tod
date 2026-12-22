@@ -26,7 +26,7 @@ What a free Apple ID ("Personal Team") cannot do, and what the plan does instead
 |---|---|---|
 | CloudKit, iCloud containers, iCloud key-value store | No "automatic" database sync | **Sync through plain files in a folder you pick in iCloud Drive.** No entitlement needed; iCloud Drive moves the files (section 7). |
 | Push notifications | A device is not woken when the other one changes something | The app syncs when it is open, when it returns to the foreground, and opportunistically in the background. Reminders can optionally be mirrored into Apple Reminders so they fire everywhere (9.2). |
-| iPhone builds that last | **An iPhone app signed with a free Apple ID stops launching after 7 days** | A one-command script rebuilds and reinstalls from the Mac; reinstalling over the app keeps its data. Budget ~1 minute a week (section 11). |
+| iPhone builds that last | **An iPhone app signed with a free Apple ID stops launching after 7 days** | The Mac rebuilds and reinstalls it by itself before that (`auto-refresh-iphone.sh`); reinstalling over the app keeps its data (section 11). |
 | TestFlight / App Store | No over-the-air install | Install from the Mac by cable or Wi-Fi. |
 | More than 10 App IDs / 3 devices | Each extension (widget, share extension) uses one App ID | Fine: app + widget + share extension = 3. |
 
@@ -69,7 +69,7 @@ One app that holds everything you write down and everything you need to do, and 
 | Menu bar | `NSStatusItem` + resizable `NSPanel` hosting SwiftUI + global hotkey + floating quick-capture panel | Native, small amount of code. |
 | Project setup | **XcodeGen** (`project.yml`) + local Swift packages | The Xcode project is generated from a text file, so it can be created and changed from the command line. Most logic lives in packages that build and test with plain `swift test`. |
 | Dependencies | As few as possible, all open source: `KeyboardShortcuts` (global hotkey), `swift-markdown` (Markdown parsing), `Yams` (YAML front matter) | Fewer moving parts, zero cost. |
-| Signing / install | Free Apple ID. Mac: build and run locally. iPhone: install from the Mac, refresh weekly | Section 0. |
+| Signing / install | Free Apple ID. Mac: build and run locally. iPhone: install from the Mac, which then renews it weekly by itself | Section 0. |
 
 ---
 
@@ -232,6 +232,7 @@ Under the zero-cost rule these run on Apple's **on-device model** (Foundation Mo
 the-notebook/
 ├── project.yml                  # XcodeGen spec → generates TheNotebook.xcodeproj (not committed)
 ├── scripts/install-iphone.sh    # one-command rebuild + reinstall (the weekly refresh)
+├── scripts/auto-refresh-iphone.sh  # the Mac does that refresh by itself
 ├── App/                         # the single multiplatform app target (iPhone, iPad, Mac)
 │   ├── Shared/                  # App entry, scenes, navigation, feature views
 │   ├── macOS/                   # menu bar popup, quick-capture NSPanel, hotkey, launch-at-login
@@ -547,13 +548,19 @@ Order rationale: the sync engine comes first because everything sits on it and i
    ```
 6. Optional, for the Google Drive backup: the free Google Drive desktop app on the Mac.
 
-**The weekly iPhone refresh.** With free signing the iPhone app stops launching 7 days after it was installed. With the phone on the same Wi-Fi or plugged in, one command rebuilds and reinstalls it:
+**The weekly iPhone refresh.** With free signing the iPhone app stops launching 7 days after it was signed. Install it once by hand, then let the Mac renew it:
 
 ```bash
 ./scripts/install-iphone.sh
 ```
 
-Your data is unaffected (it is in iCloud Drive, and reinstalling over the app keeps its local index too). Never delete the app to "fix" an expiry — just reinstall over it. There are free community tools that automate this refresh in the background; they are optional and I'd only look at them if the weekly command becomes annoying.
+```bash
+./scripts/auto-refresh-iphone.sh on
+```
+
+A background job (launchd) checks every 15 minutes while the Mac is awake. With 3 days or less left it rebuilds the code you last installed, freshly signed, and installs it once the iPhone is reachable (same Wi-Fi or cable). It works from its own copy of that code in `~/Library/Application Support/Tod iPhone Refresh`, so unfinished edits in the project never reach the phone. With 36 hours left and no success it shows a notification. `status` shows the expiry date and the last attempts. The Mac and iPhone still have to meet at least once in those last 3 days.
+
+Your data is unaffected (it is in iCloud Drive, and reinstalling over the app keeps its local index too). Never delete the app to "fix" an expiry — just reinstall over it.
 
 ---
 
@@ -581,7 +588,7 @@ I made a recommendation on each so the plan is complete; overrule any before Pha
 | iCloud Drive behaves unexpectedly with a picked folder (slow propagation, evicted files, stale bookmark) | Medium | It is the first thing tested, on real devices, in Phase 0 — before any design depends on it. All access is coordinated and off the main thread; "not downloaded" is never treated as "deleted". |
 | Sync bugs lose or duplicate data | Medium | Engine is pure logic with a scenario test suite; conflicts always preserve the losing version; the folder can be put under version control or mirrored to Google Drive as a safety net; keep using your current notes app until Phase 6 passes the checklist. |
 | Custom editor takes longer than planned or feels janky | Medium | Own phase; staged scope; spike first; model/mapping logic is unit-tested separately from the view. |
-| Forgetting the weekly refresh and finding the iPhone app won't open | High, low impact | Data is safe; one command fixes it. A reminder todo in the app itself, recurring weekly. |
+| Forgetting the weekly refresh and finding the iPhone app won't open | High, low impact | The Mac renews it by itself and warns when it can't (section 11). Data is safe; one command fixes it. |
 | App Groups unavailable on the free account → no widgets or share extension | Low–medium | Checked in Phase 0; those features are post-MVP and optional. |
 | Thousands of small files slow down the first sync on a new device | Low at personal scale | Only changed files are parsed; old completed todos can later be compacted into yearly archive files. |
 | Scope creep (this plan is large) | High | Phases 0–6 are the MVP; everything else waits until you've used it for two weeks. |

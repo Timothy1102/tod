@@ -74,7 +74,9 @@ Packages/NotebookKit/
                             Spotlight indexer, Apple Reminders mirror (EventKit), attachment storage, storage size
   NotebookShared            Foundation-only bits the extensions share with the app: deep links,
                             the App Group inbox, the widget snapshot
-scripts/install-iphone.sh   weekly iPhone refresh (Release app)
+scripts/install-iphone.sh   build the Release app and install it on the iPhone
+scripts/auto-refresh-iphone.sh  on | off | status | now: the Mac renews the iPhone app before its free
+                            7-day signature runs out
 scripts/install-mac.sh      build the Release app and install it in /Applications
 docs/sync-checklist.md      the manual two-device checklist, and switching to the real folder
 ```
