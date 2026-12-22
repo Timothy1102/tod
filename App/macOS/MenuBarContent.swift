@@ -21,17 +21,39 @@ final class MenuBarState {
     var focusSearch = 0
     /// Bumped each time the popup opens: "today" may have changed since.
     private(set) var opened = 0
-    /// Too narrow for two panes: the details cover the list.
-    var isNarrow = false
+    /// The todos as a list or as a board.
+    private(set) var layout = TodoViewOptions.Layout(rawValue: UserDefaults.standard.string(forKey: layoutKey) ?? "") ?? .list {
+        didSet { UserDefaults.standard.set(layout.rawValue, forKey: Self.layoutKey) }
+    }
+    static let layouts: [TodoViewOptions.Layout] = [.list, .board]
+    /// What fits side by side at the popup's width.
+    var room = Room.listAndDetails
+
+    enum Room: Int {
+        case onePane, listAndDetails, boardAndDetails
+
+        init(width: CGFloat) {
+            self = width < 620 ? .onePane : width < MenuBarContent.boardWidth + MenuBarContent.detailWidth ? .listAndDetails : .boardAndDetails
+        }
+    }
+
+    /// Search results are a list in either layout.
+    var showsBoard: Bool { tab == .todos && layout == .board && SearchQuery(shell.searchText).isEmpty }
+
+    /// Too narrow for two panes: the details cover the list or board.
+    var isNarrow: Bool { isNarrow(in: room) }
+
+    func isNarrow(in room: Room) -> Bool { room.rawValue < (showsBoard ? Room.boardAndDetails : .listAndDetails).rawValue }
 
     /// What was open in the other tab.
     @ObservationIgnored private var remembered: [Tab: DetailItem] = [:]
     private static let tabKey = "menuBar.tab"
+    private static let layoutKey = "menuBar.layout"
 
     func willShow() {
         opened += 1
-        // Ready to type a todo, unless something is open.
-        if tab == .todos, shell.detail == nil, shell.searchText.isEmpty { focusNewTodo() }
+        // Ready to type a todo, unless something is open. A board has no field until you ask for one.
+        if tab == .todos, layout == .list, shell.detail == nil, shell.searchText.isEmpty { focusNewTodo() }
     }
 
     func show(_ new: Tab) {
@@ -44,6 +66,14 @@ final class MenuBarState {
         tab = new
         // Where only one pane fits, a tab shows its list.
         shell.detail = isNarrow ? nil : remembered[new]
+    }
+
+    func show(_ new: TodoViewOptions.Layout) {
+        show(.todos)
+        guard new != layout, Self.layouts.contains(new) else { return }
+        layout = new
+        // An open todo would hide the board that was asked for.
+        if isNarrow { shell.detail = nil }
     }
 
     /// Something was opened from a link, a search or the other list: its tab comes along.
@@ -65,11 +95,12 @@ final class MenuBarState {
         focusNewTodo()
     }
 
-    /// Escape: leaves the search, then the details if they cover the list. False when there is nothing to leave.
+    /// Escape: leaves the search, then the details if they take room from the list or board.
+    /// False when there is nothing to leave.
     func goBack() -> Bool {
         if !shell.searchText.isEmpty {
             shell.searchText = ""
-        } else if isNarrow, shell.detail != nil {
+        } else if isNarrow || showsBoard, shell.detail != nil {
             shell.detail = nil
         } else {
             return false
@@ -102,10 +133,12 @@ struct MenuBarContent: View {
     let openSettings: () -> Void
     @Environment(AppModel.self) private var model
     @AppStorage("menuBar.listWidth") private var savedListWidth = 300.0
+    @AppStorage("menuBar.boardDetailWidth") private var savedDetailWidth = 360.0
     @FocusState private var searching: Bool
 
-    /// Below this the list and the details take turns.
-    private nonisolated static let twoPanes: CGFloat = 620
+    /// The least that shows three columns, and the least for the details.
+    nonisolated static let boardWidth: CGFloat = 660
+    nonisolated static let detailWidth: CGFloat = 340
 
     var body: some View {
         VStack(spacing: 0) {
@@ -113,7 +146,7 @@ struct MenuBarContent: View {
                 header
                 Divider()
                 GeometryReader { geo in panes(width: geo.size.width) }
-                    .onGeometryChange(for: Bool.self) { $0.size.width < Self.twoPanes } action: { state.isNarrow = $0 }
+                    .onGeometryChange(for: MenuBarState.Room.self) { .init(width: $0.size.width) } action: { state.room = $0 }
                     .overlay(alignment: .bottom) { toasts }
                 if let error = model.errorMessage { errorBar(error) }
             } else {
@@ -144,9 +177,9 @@ struct MenuBarContent: View {
 
     private var header: some View {
         HStack(spacing: 8) {
-            if state.isNarrow, state.shell.detail != nil {
+            if state.isNarrow || state.showsBoard, state.shell.detail != nil {
                 Button("Back", systemImage: "chevron.left") { state.shell.detail = nil }
-                    .help("Back to the list (Esc)")
+                    .help(state.showsBoard ? "Back to the whole board (Esc)" : "Back to the list (Esc)")
             }
             Picker("Show", selection: Binding(get: { state.tab }, set: { state.show($0) })) {
                 Text("Todos").tag(MenuBarState.Tab.todos)
@@ -156,6 +189,15 @@ struct MenuBarContent: View {
             .labelsHidden()
             .fixedSize()
             .help("Todos (⌘1), Notes (⌘2)")
+            if state.tab == .todos {
+                Picker("Layout", selection: Binding(get: { state.layout }, set: { state.show($0) })) {
+                    ForEach(MenuBarState.layouts, id: \.self) { Label($0.label, systemImage: $0.symbol).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .fixedSize()
+                .help("List (⌃⌘1), Board (⌃⌘2)")
+            }
             searchField
             MenuBarListOptions(state: state)
             Button("New Note", systemImage: "square.and.pencil") { state.newNote(model) }
@@ -189,17 +231,21 @@ struct MenuBarContent: View {
 
     /// Both panes keep their identity in either arrangement, so resizing never closes the note being written.
     private func panes(width: CGFloat) -> some View {
-        let narrow = width < Self.twoPanes
-        let listWidth = narrow ? width : min(max(savedListWidth, 220), width - 340)
-        let showsDetail = !narrow || state.shell.detail != nil
+        let narrow = state.isNarrow(in: .init(width: width))
+        let isOpen = state.shell.detail != nil
+        // A board has the whole width until something is opened.
+        let listWidth = narrow || (state.showsBoard && !isOpen) ? width
+            : state.showsBoard ? min(max(width - savedDetailWidth, Self.boardWidth), width - Self.detailWidth)
+            : min(max(savedListWidth, 220), width - Self.detailWidth)
+        let showsDetail = isOpen || !(narrow || state.showsBoard)
         return ZStack(alignment: .topLeading) {
             list
                 .frame(width: listWidth)
                 .accessibilityHidden(narrow && showsDetail)
             detail
-                .frame(width: narrow ? width : width - listWidth)
+                .frame(width: listWidth < width ? width - listWidth : narrow ? width : Self.detailWidth)
                 .background(Color(nsColor: .textBackgroundColor))
-                .overlay(alignment: .leading) { if !narrow { divider(listWidth) } }
+                .overlay(alignment: .leading) { if !narrow { divider(width) } }
                 .offset(x: narrow ? 0 : listWidth)
                 .opacity(showsDetail ? 1 : 0)
                 .allowsHitTesting(showsDetail)
@@ -208,7 +254,7 @@ struct MenuBarContent: View {
     }
 
     /// Drag it to share the width differently.
-    private func divider(_ listWidth: CGFloat) -> some View {
+    private func divider(_ width: CGFloat) -> some View {
         Rectangle()
             .fill(.separator)
             .frame(width: 1)
@@ -218,7 +264,11 @@ struct MenuBarContent: View {
                     .contentShape(Rectangle())
                     .pointerStyle(.columnResize)
                     .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .global).onChanged { drag in
-                        savedListWidth = max(drag.location.x, 220)
+                        if state.showsBoard {
+                            savedDetailWidth = max(width - drag.location.x, Self.detailWidth)
+                        } else {
+                            savedListWidth = max(drag.location.x, 220)
+                        }
                     })
             }
     }
@@ -231,6 +281,8 @@ struct MenuBarContent: View {
             VStack(spacing: 0) {
                 MenuBarScopeBar(state: state)
                 switch state.tab {
+                case .todos where state.layout == .board:
+                    MenuBarBoard(state: state)
                 case .todos:
                     MenuBarTodoList(state: state)
                         .menuBarList()

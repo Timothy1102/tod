@@ -123,7 +123,7 @@ Legend: **MVP** = needed before you can use it daily. **v1** = soon after. **Lat
 
 | Feature | Stage |
 |---|---|
-| **Mac menu bar popup**: quick-add field, all todos and all notes with their details, resizable, open main window | MVP |
+| **Mac menu bar popup**: quick-add field, all todos (list or board) and all notes with their details, resizable, open main window | MVP |
 | **Global hotkey** (configurable) → floating Spotlight-style quick-capture panel over any app | MVP |
 | iPhone: prominent "+" that opens quick add with the keyboard already up | MVP |
 | Home Screen and Lock Screen widgets (Today list, quick add, pinned note) | v1 |

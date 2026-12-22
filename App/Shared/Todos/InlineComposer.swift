@@ -11,6 +11,7 @@ struct InlineComposer: View {
     let place: (inout Todo) -> Void
     let close: () -> Void
     @Environment(AppModel.self) private var model
+    @Environment(ShellState.self) private var shell
     @Environment(\.colorScheme) private var scheme
     @State private var title = ""
     @State private var ignoring: Set<String> = []
@@ -58,7 +59,9 @@ struct InlineComposer: View {
             focused = true
         }
         .onChange(of: title) { if title.isEmpty { ignoring = [] } }
+        .onDisappear { shell.isComposing = false }
         .onChange(of: focused) { _, now in
+            shell.isComposing = now
             // Clicking elsewhere closes an empty field.
             if !now && title.isEmpty { close() }
         }

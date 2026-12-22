@@ -141,6 +141,9 @@ final class AppModel {
     /// Comments being written, by todo, so closing the todo doesn't lose them.
     @ObservationIgnored var commentDrafts: [String: String] = [:]
     @ObservationIgnored var statsTask: Task<Void, Never>?
+    /// The room everything takes; nil until it was first measured.
+    var storage: StorageUsage?
+    @ObservationIgnored var storageTask: Task<Void, Never>?
 
     init() {
         do {
@@ -298,6 +301,9 @@ final class AppModel {
         // nothing would otherwise leave completions made in Reminders unapplied until the next edit.
         if lastReport?.changedLocalIndex == true || (firstPass && lastReport != nil) {
             scheduleReminderUpdate()
+        }
+        if firstPass || lastReport.map({ $0.changedLocalIndex || !$0.written.isEmpty }) == true {
+            refreshStorage(after: .seconds(1))
         }
         if let r = lastReport, r.changedLocalIndex || !r.written.isEmpty || backupIsDue {
             scheduleBackup()

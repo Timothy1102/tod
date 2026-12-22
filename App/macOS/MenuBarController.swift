@@ -219,18 +219,20 @@ final class MenuBarController: NSObject, NSWindowDelegate {
         let mods = event.modifierFlags.intersection([.command, .shift, .option, .control])
 
         if event.keyCode == 53, mods.isEmpty { // Escape
-            if isInNote || text?.delegate is NSSearchField { return false }
+            if isInNote || text?.delegate is NSSearchField || state.shell.isComposing { return false }
             escape()
             return true
         }
         switch (mods, event.charactersIgnoringModifiers?.lowercased()) {
         case (.command, "1"): state.show(.todos)
         case (.command, "2"): state.show(.notes)
+        case ([.command, .control], "1"): state.show(.list)
+        case ([.command, .control], "2"): state.show(.board)
         case (.command, "n"): state.newNote(model)
         case ([.command, .shift], "n"): state.newTodo()
         case (.command, "f") where !isInNote, ([.command, .option], "f"): state.focusSearch += 1
         case (.command, "\r"):
-            guard case .todo(let id) = state.shell.detail else { return false }
+            guard let id = state.shell.currentTodo else { return false }
             model.toggleDone(id, undoManager: panel.undoManager)
         case (.command, "o"): openMainWindow()
         case (.command, ","): openSettings()

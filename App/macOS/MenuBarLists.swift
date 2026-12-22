@@ -98,12 +98,47 @@ struct MenuBarTodoList: View {
     }
 }
 
+/// Every todo in the popup as a board, the same one as in the main window.
+struct MenuBarBoard: View {
+    let state: MenuBarState
+    @Environment(AppModel.self) private var model
+    @Query(filter: #Predicate<TodoItem> { $0.deletedAt == nil && $0.parentID == nil }) private var todos: [TodoItem]
+    @Query(filter: #Predicate<TodoItem> { $0.deletedAt == nil && $0.parentID != nil }) private var subtasks: [TodoItem]
+    @Query(filter: #Predicate<ProjectItem> { $0.deletedAt == nil }) private var projects: [ProjectItem]
+    @AppStorage(MenuBarListOptions.columnsKey) private var columns = TodoViewOptions.Grouping.status
+
+    var body: some View {
+        // Read here, so the board is up to date when the popup opens on a new day.
+        let _ = state.opened
+        BoardView(data: data)
+            // Another project is another board: it starts at its first column.
+            .id(state.project)
+    }
+
+    private var data: TodoScreenData {
+        let today = LocalDate.today()
+        var options = TodoViewOptions(layout: .board)
+        options.boardGrouping = columns
+        // Todos added to a board of everything go where the list's "New todo" field puts them.
+        let selection = state.project.map { ListSelection.project($0) } ?? .smart(.inbox)
+        return TodoScreenData(
+            selection: selection, options: options,
+            todos: TodoArrangement(todos, scope: state.project.map { .project($0) } ?? .all, options: options, projects: projects,
+                                   today: today, lingering: model.lingering),
+            projects: projects.sortedByOrder(),
+            projectTitles: Dictionary(projects.map { ($0.recordID, $0.title) }, uniquingKeysWith: { a, _ in a }),
+            subtasks: SubtaskProgress(subtasks), usualSort: .manual, filterIncludesCompleted: false, today: today)
+    }
+}
+
 /// How the list on screen is arranged: todos by date, project, … or one project; notes by date or title, or one folder.
 struct MenuBarListOptions: View {
     static let groupingKey = "menuBar.grouping"
+    static let columnsKey = "menuBar.columns"
 
     @Bindable var state: MenuBarState
     @AppStorage(groupingKey) private var grouping = TodoViewOptions.Grouping.date
+    @AppStorage(columnsKey) private var columns = TodoViewOptions.Grouping.status
     @AppStorage("noteSort") private var sort = NoteSort.edited
     @Query(filter: #Predicate<ProjectItem> { $0.deletedAt == nil }) private var projects: [ProjectItem]
     @Query(filter: #Predicate<FolderItem> { $0.deletedAt == nil }) private var folders: [FolderItem]
@@ -112,10 +147,19 @@ struct MenuBarListOptions: View {
         Menu("List Options", systemImage: "line.3.horizontal.decrease") {
             switch state.tab {
             case .todos:
-                Picker("Group By", selection: $grouping) {
-                    ForEach([TodoViewOptions.Grouping.date, .project, .priority, .status, .none], id: \.self) { Text($0.label).tag($0) }
+                if state.layout == .board {
+                    // One project can't be split by project.
+                    let choices: [TodoViewOptions.Grouping] = state.project == nil ? [.status, .priority, .project] : [.status, .priority]
+                    Picker("Columns", selection: Binding(get: { choices.contains(columns) ? columns : .status }, set: { columns = $0 })) {
+                        ForEach(choices, id: \.self) { Text($0.label).tag($0) }
+                    }
+                    .pickerStyle(.inline)
+                } else {
+                    Picker("Group By", selection: $grouping) {
+                        ForEach([TodoViewOptions.Grouping.date, .project, .priority, .status, .none], id: \.self) { Text($0.label).tag($0) }
+                    }
+                    .pickerStyle(.inline)
                 }
-                .pickerStyle(.inline)
                 if !projects.isEmpty {
                     Picker("Project", selection: $state.project) {
                         Text("All Projects").tag(String?.none)

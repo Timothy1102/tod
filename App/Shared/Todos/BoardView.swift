@@ -87,6 +87,11 @@ struct BoardView: View {
             shell.detail = nil
             return .handled
         }
+        // Back from the open todo, whose fields had the keyboard.
+        .onChange(of: shell.detail) {
+            guard shell.detail == nil else { return }
+            Task { if !NSApp.isTyping { isFocused = true } }
+        }
         .onChange(of: composing) {
             guard composing == nil else { return }
             // The arrows work again at once, unless the field closed because you went to another one.

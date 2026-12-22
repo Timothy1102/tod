@@ -74,6 +74,8 @@ final class ShellState {
 
     /// Mac: the card chosen with the arrow keys on a board, while no todo is open beside it.
     var focusedTodo: String?
+    /// Mac: the cursor is in a board's or calendar's "New todo" field, which Escape closes.
+    var isComposing = false
     /// Mac: the todo expanded for editing inside its list.
     var expandedTodo: String?
     /// iPhone: the todo shown in the detail sheet.

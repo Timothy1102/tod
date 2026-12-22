@@ -13,6 +13,7 @@ struct MacSettingsView: View {
             Tab("Sync & Backup", systemImage: "arrow.triangle.2.circlepath.icloud") {
                 SettingsPane {
                     SyncFolderSection()
+                    StorageSection()
                     BackupSettingsSection()
                 }
             }

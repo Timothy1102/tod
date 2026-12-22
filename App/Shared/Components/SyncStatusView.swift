@@ -11,6 +11,7 @@ struct SyncStatusView: View {
     @State private var confirmingRebuild = false
     #if os(iOS)
     @State private var showingAppearance = false
+    @State private var showingStorage = false
     #endif
 
     var body: some View {
@@ -23,6 +24,10 @@ struct SyncStatusView: View {
                 if let r = model.lastReport, !r.pendingDownloads.isEmpty {
                     Text("\(r.pendingDownloads.count) file(s) still downloading from iCloud")
                 }
+                #if os(macOS)
+                // What it is made of is in Settings ▸ Sync & Backup.
+                if let storage = model.storage { Text("Storage used: \(storage.total.fileSizeText)") }
+                #endif
             }
             if let failures = model.lastReport?.failures, !failures.isEmpty {
                 Section("Not synced") {
@@ -60,6 +65,10 @@ struct SyncStatusView: View {
             Section {
                 ReminderDeliveryMenu()
                 Button("Appearance…", systemImage: "paintpalette") { showingAppearance = true }
+                Button { showingStorage = true } label: {
+                    Label("Storage…", systemImage: "internaldrive")
+                    if let storage = model.storage { Text(storage.total.fileSizeText) }
+                }
             }
             #endif
             Divider()
@@ -77,6 +86,7 @@ struct SyncStatusView: View {
         .fixedSize()
         #if os(iOS)
         .sheet(isPresented: $showingAppearance) { AppearanceSheet() }
+        .sheet(isPresented: $showingStorage) { StorageSheet() }
         #endif
         .confirmationDialog("Rebuild the index?", isPresented: $confirmingRebuild, titleVisibility: .visible) {
             Button("Rebuild") { Task { await model.rebuildIndex() } }
