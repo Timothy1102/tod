@@ -36,8 +36,12 @@ struct NotebookCommands: Commands {
                     .keyboardShortcut(KeyEquivalent(Character("\(i + 1)")))
             }
             Divider()
+            Button("Today’s Note") { if let shell { model.openDailyNote(shell: shell) } }
+                .keyboardShortcut("d", modifiers: [.command, .shift])
+                .disabled(shell == nil || !model.hasFolder)
             Button("All Notes") { go(.allNotes) }
                 .keyboardShortcut("0")
+            Button("Templates") { go(.templates) }
             Button("Archive") { go(.archive) }
             Button("Recently Deleted") { go(.trash) }
         }

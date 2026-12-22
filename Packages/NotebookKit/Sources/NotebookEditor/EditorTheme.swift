@@ -15,6 +15,8 @@ final class EditorTheme {
 
     let bodyFont: PlatformFont
     var bodySize: CGFloat { bodyFont.pointSize }
+    /// Pictures of the note's images, loaded in the background.
+    let images = AttachmentImages()
 
     init(bodyFont: PlatformFont? = nil) {
         #if canImport(UIKit)
@@ -127,6 +129,9 @@ final class EditorTheme {
             p.paragraphSpacing = codeShape & CodeShape.bottom != 0 ? (bodySize * 0.8).rounded() : 0
         case .divider:
             p.minimumLineHeight = (bodySize * 1.6).rounded()
+        case .image, .file:
+            p.paragraphSpacingBefore = (bodySize * 0.4).rounded()
+            p.paragraphSpacing = (bodySize * 0.5).rounded()
         default:
             break
         }
@@ -162,10 +167,29 @@ final class EditorTheme {
             a[.nbLink] = link
             color = Self.accent
             a[.underlineStyle] = NSUnderlineStyle.single.rawValue
-            if let url = URL(string: link), url.scheme != nil { a[.link] = url }
+            // Clicks on links are handled by the editor (`EditorEngine.link(at:)`); `.link` makes the
+            // Mac show the pointing hand and lets the text view report the click.
+            if let url = URL(string: link) { a[.link] = url }
         }
         a[.foregroundColor] = color
         return a
+    }
+
+    /// An image or file: the attachment character in a paragraph of that kind.
+    func attachment(_ block: BlockStyle) -> NSAttributedString {
+        let a = NSMutableAttributedString(attachment: NotebookAttachment(kind: block.kind, images: images))
+        a.addAttributes(attributes(block: block, marks: [], link: nil), range: NSRange(location: 0, length: a.length))
+        return a
+    }
+
+    /// `[[Title]]` text: drawn like a link.
+    func styleWikiLink(_ title: String, into a: inout [NSAttributedString.Key: Any]) {
+        a[.foregroundColor] = Self.accent
+        a[.underlineStyle] = NSUnderlineStyle.single.rawValue
+        var c = URLComponents()
+        c.scheme = "x-notebook-wiki"
+        c.path = title
+        if let url = c.url { a[.link] = url }
     }
 
     /// A paragraph separator: it looks like the end of `paragraph` and carries the block style

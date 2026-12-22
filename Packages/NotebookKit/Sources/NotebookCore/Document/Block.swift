@@ -19,8 +19,11 @@ public struct BlockDocument: Equatable, Sendable {
     /// The text without any formatting, one block per line (search, previews, AI).
     public var plainText: String {
         blocks.compactMap { b -> String? in
-            if case .divider = b.kind { return nil }
-            return b.content.plainText
+            switch b.kind {
+            case .divider, .image: return nil
+            case .file(_, let name): return name
+            default: return b.content.plainText
+            }
         }
         .joined(separator: "\n")
     }
@@ -38,6 +41,11 @@ public struct Block: Equatable, Sendable {
         /// The content is the code, with no marks; lines are separated by "\n".
         case code(language: String)
         case divider
+        /// An image on a line of its own: `![alt](source)`. The content is empty; `source` is
+        /// usually `../attachments/<file>` (see `AttachmentPath`), but any URL is kept.
+        case image(source: String, alt: String)
+        /// A file from `attachments/` on a line of its own: `[name](../attachments/<file>)`.
+        case file(source: String, name: String)
 
         public var isList: Bool {
             switch self {
@@ -49,8 +57,16 @@ public struct Block: Equatable, Sendable {
         /// Blocks whose content can carry inline marks.
         public var hasInlineMarks: Bool {
             switch self {
-            case .code, .divider: false
+            case .code, .divider, .image, .file: false
             default: true
+            }
+        }
+
+        /// An image or a file: a whole line that is one object rather than text.
+        public var isAttachment: Bool {
+            switch self {
+            case .image, .file: true
+            default: false
             }
         }
     }

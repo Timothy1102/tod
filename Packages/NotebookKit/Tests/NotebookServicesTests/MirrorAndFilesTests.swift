@@ -178,3 +178,27 @@ struct NotePDFTests {
     }
 }
 #endif
+
+@Suite("Attachment files")
+struct AttachmentFilesTests {
+    @Test func storeAndResolve() throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: "att-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let image = try AttachmentFiles.store(data: Data([1, 2, 3]), fileExtension: "PNG", name: nil, in: root)
+        #expect(image.isImage)
+        #expect(image.fileName.hasSuffix(".png"))
+        #expect(image.block == .image(source: "../attachments/\(image.fileName)", alt: ""))
+        let url = try #require(AttachmentFiles.url(forSource: AttachmentPath.source(fileName: image.fileName), in: root))
+        #expect(try Data(contentsOf: url) == Data([1, 2, 3]))
+
+        let src = root.appending(path: "Report final.pdf")
+        try Data("pdf".utf8).write(to: src)
+        let file = try AttachmentFiles.store(copyOf: src, in: root)
+        #expect(!file.isImage)
+        #expect(file.displayName == "Report final.pdf")
+        #expect(file.block == .file(source: "../attachments/\(file.fileName)", name: "Report final.pdf"))
+
+        #expect(AttachmentFiles.unreferenced(in: root, bodies: ["![](../attachments/\(image.fileName))"]) == [file.fileName])
+        #expect(AttachmentFiles.url(forSource: "https://x.y/a.png", in: root) == nil)
+    }
+}

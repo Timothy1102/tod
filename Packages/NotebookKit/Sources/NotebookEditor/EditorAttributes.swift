@@ -46,6 +46,9 @@ enum EditorText {
     static let lineSeparatorUnit: unichar = 0x2028
     static let sentinel = "\u{FEFF}"
     static let sentinelUnit: unichar = 0xFEFF
+    /// U+FFFC, the character an image or file is drawn in place of.
+    static let attachmentCharacter = "\u{FFFC}"
+    static let attachmentUnit: unichar = 0xFFFC
 }
 
 /// The block attribute: one value shared by every character of a paragraph.

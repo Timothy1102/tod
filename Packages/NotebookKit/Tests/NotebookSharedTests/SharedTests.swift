@@ -5,7 +5,7 @@ import Testing
 @Suite("Deep links")
 struct DeepLinkTests {
     @Test func roundTripsEveryKind() throws {
-        let links: [DeepLink] = [.note("7C0E4A1B-1111-2222-3333-444455556666"), .todo("A91B"), .list("today"), .newTodo, .newNote, .search("bank #finance")]
+        let links: [DeepLink] = [.note("7C0E4A1B-1111-2222-3333-444455556666"), .todo("A91B"), .list("today"), .newTodo, .newNote, .search("bank #finance"), .daily]
         for link in links {
             for scheme in [DeepLink.releaseScheme, DeepLink.debugScheme] {
                 #expect(DeepLink(url: link.url(scheme: scheme)) == link)

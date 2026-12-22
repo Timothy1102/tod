@@ -4,7 +4,8 @@ import Foundation
 
 public struct Note: NotebookRecord {
     public static let kind = RecordKind.note
-    public static let knownKeys = ["id", "type", "title", "created", "updated", "folder", "tags", "pinned", "archived", "deleted"]
+    public static let knownKeys = ["id", "type", "title", "created", "updated", "folder", "tags", "pinned", "archived",
+                                   "daily", "template", "deleted"]
 
     public var id: String
     public var title: String
@@ -15,6 +16,10 @@ public struct Note: NotebookRecord {
     public var pinned: Bool
     public var archived: Bool
     public var deleted: Date?
+    /// Set on a daily note: the day it is for (`daily: 2026-12-21`).
+    public var daily: LocalDate?
+    /// Set on a template (`template: true`, or `template: daily` for the one daily notes start from).
+    public var template: TemplateKind?
     /// Markdown.
     public var body: String
     public var extra: FMMap
@@ -31,6 +36,8 @@ public struct Note: NotebookRecord {
         self.pinned = pinned
         self.archived = archived
         self.deleted = nil
+        self.daily = nil
+        self.template = nil
         self.body = body
         self.extra = FMMap()
     }
@@ -39,6 +46,8 @@ public struct Note: NotebookRecord {
         let r = FieldReader(fm: file.frontMatter)
         id = r.nonEmptyString("id") ?? fallbackID
         title = r.string("title") ?? Note.titleFromBody(file.body) ?? ""
+        daily = r.string("daily").flatMap { LocalDate($0.trimmingCharacters(in: .whitespaces)) }
+        template = file.frontMatter["template"].flatMap(TemplateKind.init)
         let created = r.timestamp("created") ?? Date(timeIntervalSince1970: 0)
         self.created = created
         updated = r.timestamp("updated") ?? created
@@ -62,6 +71,8 @@ public struct Note: NotebookRecord {
         w.set("tags", tags)
         w.set("pinned", pinned)
         w.set("archived", archived)
+        w.setIfPresent("daily", daily?.description)
+        if let template { w.set("template", template.value) }
         if let deleted { w.set("deleted", timestamp: deleted) }
         return RecordFile(frontMatter: w.finish(extra: extra), body: body)
     }

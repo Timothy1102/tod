@@ -1,7 +1,7 @@
 import Foundation
 
 /// Links into the app: `notebook://note/<id>`, `notebook://todo/<id>`, `notebook://list/today`,
-/// `notebook://new/todo`, `notebook://new/note`, `notebook://search?q=…` (PLAN.md 3.4).
+/// `notebook://new/todo`, `notebook://new/note`, `notebook://search?q=…`, `notebook://daily` (today's note) (PLAN.md 3.4).
 ///
 /// The Dev build uses the `notebook-dev` scheme so the two apps never open each other's links.
 public enum DeepLink: Hashable, Sendable {
@@ -12,6 +12,8 @@ public enum DeepLink: Hashable, Sendable {
     case newTodo
     case newNote
     case search(String)
+    /// Today's daily note (made if needed).
+    case daily
 
     public static let releaseScheme = "notebook"
     public static let debugScheme = "notebook-dev"
@@ -28,6 +30,7 @@ public enum DeepLink: Hashable, Sendable {
         case ("list", let name?): self = .list(name.lowercased())
         case ("new", "todo"?), ("new", nil): self = .newTodo
         case ("new", "note"?): self = .newNote
+        case ("daily", _): self = .daily
         case ("search", _):
             let q = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "q" }?.value
             self = .search(q ?? "")
@@ -45,6 +48,7 @@ public enum DeepLink: Hashable, Sendable {
         case .newTodo: c.host = "new"; c.path = "/todo"
         case .newNote: c.host = "new"; c.path = "/note"
         case .search(let q): c.host = "search"; c.queryItems = [URLQueryItem(name: "q", value: q)]
+        case .daily: c.host = "daily"
         }
         return c.url!
     }

@@ -67,6 +67,9 @@ extension AppModel {
         case .newNote:
             guard let id = createNote(in: nil) else { return }
             pendingOpen = .note(id)
+        case .daily:
+            guard let id = dailyNoteID() else { return }
+            pendingOpen = .note(id)
         case .list, .search, .newTodo:
             pendingLink = link
         }

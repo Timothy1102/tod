@@ -13,6 +13,8 @@ enum ListSelection: Hashable {
     case project(String)
     case tag(String)
     case archive
+    /// Note templates.
+    case templates
     case trash
 
     /// New todos created while this list is shown land in it.
@@ -25,7 +27,7 @@ enum ListSelection: Hashable {
 
     var showsNotes: Bool {
         switch self {
-        case .allNotes, .folder, .archive: true
+        case .allNotes, .folder, .archive, .templates: true
         default: false
         }
     }
@@ -260,7 +262,7 @@ extension ShellState {
             #endif
         case .note(let id): open(.note(id))
         case .todo(let id): open(.todo(id))
-        case .newNote: break
+        case .newNote, .daily: break  // made by the model, then opened through `open(_:)`
         }
     }
 }

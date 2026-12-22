@@ -16,7 +16,7 @@ struct MenuBarContent: View {
 
     private static var recentNotes: FetchDescriptor<NoteItem> {
         var d = FetchDescriptor<NoteItem>(
-            predicate: #Predicate { $0.deletedAt == nil && !$0.archived },
+            predicate: #Predicate { $0.deletedAt == nil && !$0.archived && $0.templateRaw == nil },
             sortBy: [SortDescriptor(\.updated, order: .reverse)]
         )
         d.fetchLimit = 8

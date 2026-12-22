@@ -59,6 +59,7 @@ enum DocumentMapping {
 
     /// Inline content as editor text in a paragraph of the given style.
     static func content(_ content: InlineText, style: BlockStyle, theme: EditorTheme) -> NSAttributedString {
+        if style.kind.isAttachment { return theme.attachment(style) }
         let out = NSMutableAttributedString()
         for run in content.runs {
             let marks = style.kind.hasInlineMarks ? run.marks : []
@@ -105,6 +106,13 @@ enum DocumentMapping {
             if style.isCode {
                 if codeStyle == nil { codeStyle = style }
                 codeLines.append(storedText(ns.substring(with: contentRange)))
+            } else if style.kind.isAttachment {
+                flushCode()
+                // The attachment, and any text typed next to it that has not been moved to a line of its own yet.
+                let raw = ns.substring(with: contentRange)
+                if raw.contains(EditorText.attachmentCharacter) { blocks.append(Block(style.kind, id: style.id)) }
+                let extra = inlineText(in: text, range: contentRange, kind: .paragraph)
+                if !extra.isEmpty { blocks.append(Block(.paragraph, extra)) }
             } else {
                 flushCode()
                 blocks.append(Block(style.kind, inlineText(in: text, range: contentRange, kind: style.kind), indent: style.indent, id: style.id))
@@ -144,6 +152,8 @@ enum DocumentMapping {
         var out = s
         if out.contains("\u{2028}") { out = out.replacingOccurrences(of: "\u{2028}", with: "\n") }
         if out.contains("\u{FEFF}") { out = out.replacingOccurrences(of: "\u{FEFF}", with: "") }
+        // Attachment characters only mean something on an attachment's own line.
+        if out.contains(EditorText.attachmentCharacter) { out = out.replacingOccurrences(of: EditorText.attachmentCharacter, with: "") }
         return out
     }
 }

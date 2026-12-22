@@ -2,6 +2,7 @@
 import AppKit
 import NotebookCore
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// The Mac text view: a TextKit 2 `NSTextView` driven by `EditorEngine`.
 final class EditorTextView: NSTextView, EditorHost {
@@ -92,7 +93,7 @@ final class EditorTextView: NSTextView, EditorHost {
         return ok
     }
 
-    // MARK: Checkboxes
+    // MARK: Checkboxes, linked todos, attachments
 
     override func mouseDown(with event: NSEvent) {
         if let engine, let layout = textLayoutManager {
@@ -103,8 +104,51 @@ final class EditorTextView: NSTextView, EditorHost {
                 engine.toggleChecklistItem(atParagraphStart: start)
                 return
             }
+            if let anchor = engine.linkedTodoBadge(at: p, layoutManager: layout), let open = controller?.openLink {
+                open(.todo(anchor: anchor))
+                return
+            }
+            // Double-click an image or file to open it.
+            if event.clickCount == 2, let i = engine.characterIndex(at: p, layoutManager: layout), let a = engine.attachment(at: i),
+               let open = controller?.openLink {
+                open(.attachment(a.source))
+                return
+            }
         }
         super.mouseDown(with: event)
+    }
+
+    // MARK: Dropping files and images
+
+    override var acceptableDragTypes: [NSPasteboard.PasteboardType] {
+        var types = super.acceptableDragTypes
+        if controller?.storeAttachment != nil { types += [.fileURL, .png, .tiff] }
+        return types
+    }
+
+    override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
+        if (sender.draggingSource as AnyObject?) !== self, let inputs = attachmentInputs(from: sender.draggingPasteboard), !inputs.isEmpty,
+           let controller, controller.storeAttachment != nil {
+            let index = characterIndexForInsertion(at: convert(sender.draggingLocation, from: nil))
+            setSelectedRange(engine?.clamped(NSRange(location: index, length: 0)) ?? NSRange(location: index, length: 0))
+            controller.insertAttachments(inputs)
+            return true
+        }
+        return super.performDragOperation(sender)
+    }
+
+    /// Files (from Finder) or a picture (copied from another app) on a pasteboard.
+    func attachmentInputs(from pb: NSPasteboard) -> [AttachmentInput]? {
+        if let urls = pb.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL], !urls.isEmpty {
+            return urls.map { AttachmentInput.file($0) }
+        }
+        if pb.string(forType: .string) == nil {
+            if let png = pb.data(forType: .png) { return [.data(png, fileExtension: "png", name: nil)] }
+            if let tiff = pb.data(forType: .tiff), let rep = NSBitmapImageRep(data: tiff), let png = rep.representation(using: .png, properties: [:]) {
+                return [.data(png, fileExtension: "png", name: nil)]
+            }
+        }
+        return nil
     }
 
     // MARK: Copy and paste (Markdown on the pasteboard, so formatting survives)
@@ -130,6 +174,8 @@ final class EditorTextView: NSTextView, EditorHost {
         let pb = NSPasteboard.general
         if let md = pb.string(forType: Self.markdownType) {
             engine.insert(markdown: md, replacing: selectedRange())
+        } else if let controller, controller.storeAttachment != nil, let inputs = attachmentInputs(from: pb), !inputs.isEmpty {
+            controller.insertAttachments(inputs)
         } else if let s = pb.string(forType: .string) {
             engine.insert(plainText: s, replacing: selectedRange())
         }
@@ -212,11 +258,12 @@ struct PlatformTextEditor: NSViewRepresentable {
 }
 
 @MainActor
-final class EditorCoordinator: NSObject, NSTextViewDelegate, NSTextStorageDelegate, NSTextLayoutManagerDelegate {
+final class EditorCoordinator: NSObject, NSTextViewDelegate, NSTextStorageDelegate, NSTextLayoutManagerDelegate, EditorPlatformCommands {
     let controller: EditorController
     let engine: EditorEngine
     let session: EditorSession
     nonisolated(unsafe) private var metrics: EditorMetrics
+    nonisolated let decorations = EditorDecorations()
     private weak var textView: EditorTextView?
 
     init(controller: EditorController) {
@@ -229,10 +276,64 @@ final class EditorCoordinator: NSObject, NSTextViewDelegate, NSTextStorageDelega
         controller.engine = engine
         engine.onStateChange = { [weak self] in self?.controller.refresh() }
         engine.onTextChange = { [weak self] in self?.session.textChanged() }
+        engine.onMakeTodo = { [weak self] anchor, title, checked in
+            // The anchor is in the note before the todo points at it.
+            self?.session.flush()
+            self?.controller.makeTodo?(anchor, title, checked)
+        }
         controller.flushHandler = { [weak self] in self?.session.flush() }
         controller.focusHandler = { [weak self] in
             guard let view = self?.textView else { return }
             view.window?.makeFirstResponder(view)
+        }
+        controller.platformCommands = self
+        controller.caretRectProvider = { [weak self] in self?.caretRect() }
+        controller.decorationsHandler = { [weak self] anchors in
+            self?.decorations.linkedAnchors = anchors
+            self?.redrawDecorations()
+        }
+        decorations.linkedAnchors = controller.linkedAnchors
+        if let resolve = controller.resolveAttachment { theme.images.setResolver(resolve) }
+        theme.images.onChange = { [weak self] source in self?.engine.refreshAttachments(source: source) }
+    }
+
+    /// The caret in the scroll view's coordinates, top-left origin (SwiftUI's).
+    private func caretRect() -> CGRect? {
+        guard let view = textView, let scroll = view.enclosingScrollView, let window = view.window else { return nil }
+        let screen = view.firstRect(forCharacterRange: NSRange(location: view.selectedRange().location, length: 0), actualRange: nil)
+        guard screen != .zero else { return nil }
+        let inWindow = window.convertFromScreen(screen)
+        var r = scroll.convert(inWindow, from: nil)
+        if !scroll.isFlipped { r.origin.y = scroll.bounds.height - r.maxY }
+        return r
+    }
+
+    private func redrawDecorations() {
+        guard let view = textView, let layout = view.textLayoutManager, let content = layout.textContentManager else { return }
+        layout.invalidateLayout(for: content.documentRange)
+        view.needsDisplay = true
+    }
+
+    // MARK: EditorPlatformCommands
+
+    var canTakePhoto: Bool { false }
+    func choosePhotos() { chooseFiles() }
+    func takePhoto() {}
+
+    func chooseFiles() {
+        let panel = NSOpenPanel()
+        panel.allowsMultipleSelection = true
+        panel.canChooseDirectories = false
+        panel.message = String(localized: "Choose images or files to add to the note.")
+        panel.prompt = String(localized: "Attach")
+        let finish: (NSApplication.ModalResponse) -> Void = { [weak self] response in
+            guard response == .OK else { return }
+            self?.controller.insertAttachments(panel.urls.map { AttachmentInput.file($0) })
+        }
+        if let window = textView?.window {
+            panel.beginSheetModal(for: window) { response in MainActor.assumeIsolated { finish(response) } }
+        } else {
+            finish(panel.runModal())
         }
     }
 
@@ -281,7 +382,22 @@ final class EditorCoordinator: NSObject, NSTextViewDelegate, NSTextStorageDelega
         textView.hasMarkedText() ? new : engine.clamped(new)
     }
 
+    func textView(_ textView: NSTextView, clickedOnLink link: Any, at charIndex: Int) -> Bool {
+        guard let open = controller.openLink, let target = engine.link(at: charIndex) else { return false }
+        open(target)
+        return true
+    }
+
     func textView(_ textView: NSTextView, doCommandBy selector: Selector) -> Bool {
+        // While notes are suggested for a `[[`: arrows choose, Return or Tab links, Escape closes.
+        let key: EditorController.SuggestionKey? = switch selector {
+        case #selector(NSResponder.moveUp(_:)): .up
+        case #selector(NSResponder.moveDown(_:)): .down
+        case #selector(NSResponder.insertNewline(_:)), #selector(NSResponder.insertTab(_:)): .accept
+        case #selector(NSResponder.cancelOperation(_:)): .escape
+        default: nil
+        }
+        if let key, controller.handleSuggestionKey(key) { return true }
         if selector == #selector(NSResponder.insertTab(_:)) {
             let p = engine.paragraph(at: textView.selectedRange().location)
             if engine.block(of: p).kind.isList {
@@ -311,8 +427,21 @@ final class EditorCoordinator: NSObject, NSTextViewDelegate, NSTextStorageDelega
         add(String(localized: "Link…")) { engine.editLink() }
         let item = NSMenuItem(title: String(localized: "Format"), action: nil, keyEquivalent: "")
         item.submenu = format
-        menu.insertItem(item, at: 0)
-        menu.insertItem(.separator(), at: 1)
+        var at = 0
+        let controller = self.controller
+        if controller.makeTodo != nil {
+            menu.insertItem(ClosureMenuItem(title: String(localized: "Make Todo from Line")) { controller.makeTodoFromLine() }, at: at)
+            at += 1
+        }
+        menu.insertItem(ClosureMenuItem(title: String(localized: "Link to Note…")) { controller.startNoteLink() }, at: at)
+        at += 1
+        if controller.storeAttachment != nil {
+            menu.insertItem(ClosureMenuItem(title: String(localized: "Attach Image or File…")) { controller.chooseFiles() }, at: at)
+            at += 1
+        }
+        menu.insertItem(.separator(), at: at)
+        menu.insertItem(item, at: at + 1)
+        menu.insertItem(.separator(), at: at + 2)
         return menu
     }
 
@@ -327,6 +456,7 @@ final class EditorCoordinator: NSObject, NSTextViewDelegate, NSTextStorageDelega
     nonisolated func textLayoutManager(_ textLayoutManager: NSTextLayoutManager, textLayoutFragmentFor location: any NSTextLocation, in textElement: NSTextElement) -> NSTextLayoutFragment {
         let fragment = BlockLayoutFragment(textElement: textElement, range: textElement.elementRange)
         fragment.metrics = metrics
+        fragment.decorations = decorations
         return fragment
     }
 }

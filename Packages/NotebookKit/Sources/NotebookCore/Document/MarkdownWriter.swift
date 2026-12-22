@@ -78,7 +78,24 @@ public enum MarkdownWriter {
             return [fence + lang] + (code.isEmpty ? [] : code.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)) + [fence]
         case .divider:
             return ["---"]
+        case .image(let source, let alt):
+            return ["![" + label(alt) + "](" + InlineWriter.destination(source) + ")" + (anchor.map { " " + $0 } ?? "")]
+        case .file(let source, let name):
+            return ["[" + label(name) + "](" + InlineWriter.destination(source) + ")" + (anchor.map { " " + $0 } ?? "")]
         }
+    }
+
+    /// Image alt text and file names: one line, with the characters that would end the label escaped.
+    static func label(_ s: String) -> String {
+        var out = ""
+        for c in s {
+            switch c {
+            case "\\", "[", "]": out += "\\" + String(c)
+            case "\n", "\r", "\u{2028}": out += " "
+            default: out.append(c)
+            }
+        }
+        return out
     }
 
     private static func trimmedTrailing(_ s: String) -> String {
@@ -261,7 +278,7 @@ enum InlineWriter {
         m == .underline ? "</u>" : opener(m)
     }
 
-    private static func destination(_ url: String) -> String {
+    static func destination(_ url: String) -> String {
         if url.isEmpty || url.contains(where: { $0.isWhitespace || $0 == "(" || $0 == ")" || $0 == "<" || $0 == ">" }) {
             let escaped = url.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "<", with: "\\<").replacingOccurrences(of: ">", with: "\\>")
             return "<" + escaped + ">"

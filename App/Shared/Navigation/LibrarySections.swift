@@ -133,9 +133,18 @@ struct LibrarySections: View {
 
     private var notesSection: some View {
         Section {
-            let archived = notes.count(where: \.archived)
+            let templates = notes.count(where: \.isTemplate)
+            let archived = notes.count { $0.archived && !$0.isTemplate }
+            Button {
+                model.openDailyNote(shell: shell)
+            } label: {
+                Label("Today’s Note", systemImage: "calendar.day.timeline.left")
+            }
+            #if os(macOS)
+            .buttonStyle(.plain)
+            #endif
             ListLink(selection: .allNotes) {
-                Label("All Notes", systemImage: "note.text").badge(notes.count - archived)
+                Label("All Notes", systemImage: "note.text").badge(notes.count - archived - templates)
             }
             .dropDestination(for: String.self) { items, _ in move(notes: DragPayload.noteIDs(items), to: nil) }
             FolderTree(parent: nil, folders: folders, collapsed: $collapsed, row: folderRow)
@@ -148,6 +157,9 @@ struct LibrarySections: View {
                     for id in ids { model.setArchived(id, true) }
                     return !ids.isEmpty
                 }
+            }
+            ListLink(selection: .templates) {
+                Label("Templates", systemImage: "doc.on.doc").badge(templates)
             }
         } header: {
             HStack {
@@ -163,7 +175,7 @@ struct LibrarySections: View {
     private func folderRow(_ folder: FolderItem) -> some View {
         ListLink(selection: .folder(folder.recordID)) {
             Label(folder.name.isEmpty ? String(localized: "Untitled Folder") : folder.name, systemImage: "folder")
-                .badge(notes.lazy.filter { $0.folderID == folder.recordID && !$0.archived }.count)
+                .badge(notes.lazy.filter { $0.folderID == folder.recordID && !$0.archived && !$0.isTemplate }.count)
         }
         .dropDestination(for: String.self) { items, _ in move(notes: DragPayload.noteIDs(items), to: folder.recordID) }
         .contextMenu {

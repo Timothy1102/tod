@@ -146,7 +146,17 @@ private struct BlockParser {
             contentLines.append(lines[i].trimmingCharacters(in: .whitespaces))
             i += 1
         }
-        let (inline, id) = Self.inlineAndID(Self.joinLines(contentLines))
+        let source = Self.joinLines(contentLines)
+        if contentLines.count == 1 {
+            // An image or attachment on a line of its own (optionally with an anchor).
+            var line = source, id: String?
+            if let m = line.firstMatch(of: Self.anchorRegex) {
+                id = String(m.output.1)
+                line = String(line[..<m.range.lowerBound]).trimmingCharacters(in: .whitespaces)
+            }
+            if let kind = Self.attachment(line) { return [Block(kind, id: id)] }
+        }
+        let (inline, id) = Self.inlineAndID(source)
         return [Block(.paragraph, inline, id: id)]
     }
 
@@ -289,6 +299,43 @@ private struct BlockParser {
         }
         while content.hasSuffix(" ") || content.hasSuffix("\t") { content.removeLast() }
         return ListItem(column: col, kind: kind, content: content)
+    }
+
+    nonisolated(unsafe) static let imageLineRegex = /!\[((?:[^\]\\\n]|\\.)*)\]\((<[^<>\n]*>|[^\s()<>]*)\)/
+    nonisolated(unsafe) static let fileLineRegex = /\[((?:[^\[\]\\\n]|\\.)*)\]\((<[^<>\n]*>|[^\s()<>]*)\)/
+
+    /// `![alt](dest)` → an image block; `[name](../attachments/…)` → a file block.
+    static func attachment(_ line: String) -> Block.Kind? {
+        func destination(_ d: Substring) -> String {
+            d.hasPrefix("<") ? String(d.dropFirst().dropLast()).replacingOccurrences(of: "\\<", with: "<").replacingOccurrences(of: "\\>", with: ">") : String(d)
+        }
+        if let m = line.wholeMatch(of: imageLineRegex) {
+            return .image(source: destination(m.output.2), alt: unescapeLabel(m.output.1))
+        }
+        if let m = line.wholeMatch(of: fileLineRegex) {
+            let dest = destination(m.output.2)
+            guard AttachmentPath.fileName(fromSource: dest) != nil else { return nil }
+            return .file(source: dest, name: unescapeLabel(m.output.1))
+        }
+        return nil
+    }
+
+    private static func unescapeLabel(_ s: Substring) -> String {
+        var out = ""
+        var escaping = false
+        for c in s {
+            if escaping {
+                if !c.isASCIIPunctuation { out.append("\\") }
+                out.append(c)
+                escaping = false
+            } else if c == "\\" {
+                escaping = true
+            } else {
+                out.append(c)
+            }
+        }
+        if escaping { out.append("\\") }
+        return out
     }
 
     nonisolated(unsafe) static let anchorRegex = /(?:^|[ \t])\^([A-Za-z0-9][A-Za-z0-9-]*)[ \t]*$/

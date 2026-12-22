@@ -20,6 +20,8 @@ public final class IndexStore: LocalRecordStore {
 
     /// Called after every local edit (the app debounces a sync from it).
     public var onLocalChange: (@MainActor () -> Void)?
+    /// Set while a linked line or todo is being updated, so that update doesn't echo back.
+    var isUpdatingLinkedLines = false
 
     public init(container: ModelContainer) {
         self.container = container
@@ -53,6 +55,8 @@ public final class IndexStore: LocalRecordStore {
         entry.deletedAt = r.deleted
         try project(r.path, r.file)
         try context.save()
+        // A checklist line and the todo made from it follow each other (Linking.swift).
+        try keepLinkedLinesInStep(after: r, now: now)
         onLocalChange?()
     }
 
@@ -89,7 +93,7 @@ public final class IndexStore: LocalRecordStore {
 
     /// Bump when what the `*Item` projections derive changes (plain text, previews, …), so existing
     /// indexes recompute them once instead of keeping values made by older code.
-    public static let projectionVersion = 2
+    public static let projectionVersion = 3
 
     /// Recomputes every projection if they were made by an older `projectionVersion`. Returns whether it did.
     @discardableResult

@@ -46,6 +46,7 @@ enum EditorPalette {
 /// quote bar, code background, divider line) around the text TextKit lays out.
 final class BlockLayoutFragment: NSTextLayoutFragment, @unchecked Sendable {
     var metrics: EditorMetrics?
+    var decorations: EditorDecorations?
 
     private var paragraphText: NSAttributedString? { (textElement as? NSTextParagraph)?.attributedString }
 
@@ -97,9 +98,33 @@ final class BlockLayoutFragment: NSTextLayoutFragment, @unchecked Sendable {
         return CGRect(x: x, y: (midY - size / 2).rounded(), width: size, height: size)
     }
 
+    /// The "open todo" badge after the text of a line linked to a todo, in fragment coordinates.
+    func badgeRect() -> CGRect? {
+        guard let id = block.id, decorations?.linkedAnchors.contains(id) == true, let last = textLineFragments.last else { return nil }
+        let font = bodyFont
+        let size = (font.pointSize * 0.95).rounded()
+        let range = last.characterRange
+        let text = last.attributedString.string as NSString
+        var end = range.upperBound
+        if end > range.location, end <= text.length, text.character(at: end - 1) == EditorText.paragraphSeparatorUnit { end -= 1 }
+        let textEnd = last.typographicBounds.minX + last.locationForCharacter(at: end).x
+        let right = containerWidth - originX - size - 2
+        let x = min(textEnd + (font.pointSize * 0.45).rounded(), right)
+        let midY = last.typographicBounds.minY + last.glyphOrigin.y - font.xHeight / 2
+        return CGRect(x: x, y: (midY - size / 2).rounded(), width: size, height: size)
+    }
+
     override func draw(at point: CGPoint, in context: CGContext) {
         drawDecorations(at: point, in: context)
         super.draw(at: point, in: context)
+        if let badge = badgeRect()?.offsetBy(dx: point.x, dy: point.y) {
+            context.saveGState()
+            withPlatformContext(context) {
+                AttachmentDrawing.symbol("arrow.up.right.circle.fill", pointSize: badge.height * 0.85, color: EditorPalette.accent.withAlphaComponent(0.8))?
+                    .draw(in: badge)
+            }
+            context.restoreGState()
+        }
     }
 
     private func drawDecorations(at point: CGPoint, in context: CGContext) {

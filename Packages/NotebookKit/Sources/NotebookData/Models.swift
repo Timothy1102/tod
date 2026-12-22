@@ -68,6 +68,12 @@ public final class NoteItem {
     public var body: String
     public var plainText: String
     public var preview: String
+    /// What the note links to (`NoteLinks.References.keys`): `id:<note id>` and `title:<lowercased [[title]]>`.
+    public var links: [String] = []
+    /// `TemplateKind` raw value; nil for ordinary notes.
+    public var templateRaw: String?
+    /// The day of a daily note (`2026-12-21`).
+    public var daily: String?
 
     init(_ n: Note) {
         recordID = n.id
@@ -88,7 +94,15 @@ public final class NoteItem {
         body = n.body
         plainText = PlainText.from(markdown: n.body)
         preview = PlainText.preview(markdown: n.body, title: n.title)
+        let keys = NoteLinks.references(inMarkdown: n.body).keys
+        if links != keys { links = keys }
+        templateRaw = n.template?.rawValue
+        daily = n.daily?.description
     }
+
+    public var template: TemplateKind? { templateRaw.flatMap(TemplateKind.init(rawValue:)) }
+    public var isTemplate: Bool { templateRaw != nil }
+    public var dailyDate: LocalDate? { daily.flatMap(LocalDate.init) }
 }
 
 @Model
@@ -114,6 +128,9 @@ public final class TodoItem {
     public var created: Date
     public var updated: Date
     public var notes: String
+    /// The note and line (anchor) this todo was made from.
+    public var sourceNoteID: String?
+    public var sourceAnchor: String?
 
     init(_ t: Todo) {
         recordID = t.id
@@ -141,6 +158,8 @@ public final class TodoItem {
         created = t.created
         updated = t.updated
         notes = t.body
+        sourceNoteID = t.source?.note
+        sourceAnchor = t.source?.block
     }
 
     public var status: TodoStatus { TodoStatus(rawValue: statusRaw) ?? .todo }

@@ -11,6 +11,10 @@ public enum PlainText {
                 return nil
             case .code:
                 return block.content.plainText
+            case .image(_, let alt):
+                return alt.isEmpty ? nil : alt
+            case .file(_, let name):
+                return name
             default:
                 let text = block.content.runs.map { $0.marks.contains(.raw) ? readable(raw: $0.text) : $0.text }.joined()
                     .trimmingCharacters(in: .whitespaces)

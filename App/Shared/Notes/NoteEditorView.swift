@@ -1,6 +1,7 @@
 import NotebookCore
 import NotebookData
 import NotebookEditor
+import QuickLook
 import SwiftData
 import SwiftUI
 
@@ -13,8 +14,13 @@ struct NoteEditorView: View {
     @Environment(AppModel.self) private var model
     @Environment(ShellState.self) private var shell
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.openURL) private var openURL
     @Query private var items: [NoteItem]
     @Query(filter: #Predicate<FolderItem> { $0.deletedAt == nil }) private var folders: [FolderItem]
+    /// Todos made from lines of this note (their lines show a badge).
+    @Query private var lineTodos: [TodoItem]
+    /// Image or file being previewed (Quick Look).
+    @State private var previewURL: URL?
     @FocusState private var titleFocused: Bool
     @State private var editor = EditorController()
     @State private var showingTags = false
@@ -27,6 +33,7 @@ struct NoteEditorView: View {
     init(noteID: String) {
         self.noteID = noteID
         _items = Query(filter: #Predicate<NoteItem> { $0.recordID == noteID })
+        _lineTodos = Query(filter: #Predicate<TodoItem> { $0.sourceNoteID == noteID && $0.deletedAt == nil })
     }
 
     var body: some View {
@@ -69,32 +76,59 @@ struct NoteEditorView: View {
                 .padding(.horizontal, 16)
                 .padding(.bottom, 6)
 
+            if let day = note.dailyDate {
+                DailyNoteHeader(day: day)
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, 6)
+            }
+            if note.isTemplate {
+                TemplateBanner(noteID: noteID, kind: note.template ?? .note)
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, 6)
+            }
+
             NotebookTextEditor(markdown: note.body, controller: editor) { new in
                 model.update(Note.self, id: noteID) { $0.body = new }
             }
             .id(generation)
             .overlay(alignment: .topLeading) {
                 if editor.isEmpty {
-                    Text("Start writing…")
+                    Text(note.isTemplate ? "Write the template. {{date}}, {{time}} and {{weekday}} are filled in for each new note." : "Start writing…")
                         .foregroundStyle(.tertiary)
                         .padding(.leading, 20)
                         .padding(.top, 8)
                         .allowsHitTesting(false)
                 }
             }
+            .overlay { LinkSuggestionsOverlay(editor: editor) { model.pick($0, in: noteID, editor: editor) } }
+
+            BacklinksBar(noteID: noteID, title: note.title)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .focusedSceneValue(\.editor, editor)
+        .onAppear(perform: connectEditor)
+        .onChange(of: Set(lineTodos.compactMap(\.sourceAnchor)), initial: true) { _, anchors in editor.linkedAnchors = anchors }
+        .onChange(of: editor.linkQuery) { _, query in
+            editor.linkSuggestions = query.map { model.linkSuggestions(for: $0, excluding: noteID) } ?? []
+        }
+        .quickLookPreview($previewURL)
         .toolbar {
             #if os(macOS)
             ToolbarItemGroup {
                 FormatMenu(editor: editor)
                 Button("Checklist", systemImage: "checklist") { editor.setBlock(.checklist(checked: false)) }
                     .help("Checklist (⇧⌘L)")
+                Menu("Insert", systemImage: "paperclip") {
+                    Button("Image or File…", systemImage: "photo.on.rectangle") { editor.chooseFiles() }
+                    Button("Link to Note", systemImage: "link.badge.plus") { editor.startNoteLink() }
+                    Divider()
+                    Button("Make Todo from Line", systemImage: "checklist") { editor.makeTodoFromLine() }
+                }
+                .help("Insert an image, a file or a link to a note")
             }
             #endif
             ToolbarItemGroup {
-                if !note.archived {
+                if !note.archived && !note.isTemplate {
                     Button(note.pinned ? "Unpin" : "Pin", systemImage: note.pinned ? "pin.fill" : "pin") {
                         model.update(Note.self, id: noteID) { $0.pinned.toggle() }
                     }
@@ -103,8 +137,19 @@ struct NoteEditorView: View {
                     .popover(isPresented: $showingTags) { tagsEditor(note) }
                 Menu("More", systemImage: "ellipsis") {
                     MoveToFolderMenu(noteID: noteID, current: note.folderID)
-                    Button(note.archived ? "Unarchive" : "Archive", systemImage: note.archived ? "tray.and.arrow.up" : "archivebox") {
-                        model.setArchived(noteID, !note.archived)
+                    if !note.isTemplate {
+                        Button(note.archived ? "Unarchive" : "Archive", systemImage: note.archived ? "tray.and.arrow.up" : "archivebox") {
+                            model.setArchived(noteID, !note.archived)
+                        }
+                    }
+                    if note.isTemplate {
+                        Button("Stop Using as Template", systemImage: "doc.on.doc") {
+                            model.perform { try model.store.setTemplate(noteID, nil) }
+                        }
+                    } else if note.dailyDate == nil {
+                        Button("Use as Template", systemImage: "doc.on.doc") {
+                            model.perform { try model.store.setTemplate(noteID, .note) }
+                        }
                     }
                     Button("Version History…", systemImage: "clock.arrow.circlepath") { showingHistory = true }
                     CopyLinkButton(item: .note(noteID))
@@ -131,8 +176,26 @@ struct NoteEditorView: View {
         }
     }
 
+    /// Gives the editor what it needs from the app: the sync folder for attachments, and what links,
+    /// "Make Todo" and picked suggestions do.
+    private func connectEditor() {
+        let model = model, shell = shell, noteID = noteID, editor = editor, openURL = openURL
+        editor.resolveAttachment = model.attachmentResolver
+        editor.storeAttachment = { await model.storeAttachment($0) }
+        editor.openLink = { link in
+            if let url = model.open(link, from: noteID, shell: shell, openURL: { openURL($0) }) { previewURL = url }
+        }
+        editor.makeTodo = { anchor, title, checked in
+            model.makeTodo(fromLine: anchor, title: title, checked: checked, inNote: noteID, shell: shell)
+        }
+        editor.pickSuggestion = { model.pick($0, in: noteID, editor: editor) }
+    }
+
     private func metadata(_ note: NoteItem) -> some View {
         HStack(spacing: 12) {
+            if note.isTemplate {
+                Label(note.template == .daily ? "Daily Note Template" : "Template", systemImage: "doc.on.doc")
+            }
             if note.archived {
                 Label("Archived", systemImage: "archivebox")
             }

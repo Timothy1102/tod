@@ -71,6 +71,8 @@ public enum NoteExport {
             case .quote: lines.append(contentsOf: text.split(separator: "\n", omittingEmptySubsequences: false).map { "  " + $0 })
             case .code: lines.append(contentsOf: block.content.plainText.split(separator: "\n", omittingEmptySubsequences: false).map { "    " + $0 })
             case .divider: lines.append("———")
+            case .image(_, let alt): lines.append(alt.isEmpty ? String(localized: "[Image]") : String(localized: "[Image: \(alt)]"))
+            case .file(_, let name): lines.append(String(localized: "[File: \(name)]"))
             }
             lastWasList = block.kind.isList
         }
@@ -79,7 +81,9 @@ public enum NoteExport {
     }
 
     /// A standalone HTML page, styled for print. Used to make PDFs.
-    public static func html(title: String, markdown: String) -> String {
+    /// - Parameter attachmentURL: where an image's file is, so it can be shown; images it can't find
+    ///   appear as their description.
+    public static func html(title: String, markdown: String, attachmentURL: ((String) -> URL?)? = nil) -> String {
         let doc = document(title: title, markdown: markdown)
         let numbers = ListNumbering.numbers(doc.blocks.map { ListNumbering.Item($0) })
         var body = ""
@@ -123,6 +127,13 @@ public enum NoteExport {
             case .quote: body += "<blockquote><p>\(inlineHTML(block.content))</p></blockquote>\n"
             case .code: body += "<pre><code>\(escape(block.content.plainText))</code></pre>\n"
             case .divider: body += "<hr>\n"
+            case .image(let source, let alt):
+                if let url = attachmentURL?(source) ?? URL(string: source).flatMap({ isSafeLink(source) ? $0 : nil }) {
+                    body += "<p class=\"image\"><img src=\"\(escape(url.absoluteString))\" alt=\"\(escape(alt))\"></p>\n"
+                } else {
+                    body += "<p class=\"missing\">\(escape(alt.isEmpty ? String(localized: "[Image]") : String(localized: "[Image: \(alt)]")))</p>\n"
+                }
+            case .file(_, let name): body += "<p class=\"file\">📎 \(escape(name))</p>\n"
             case .bullet, .numbered, .checklist: break
             }
         }
@@ -153,6 +164,8 @@ public enum NoteExport {
         mark { background: #fff3a3; }
         hr { border: none; border-top: 1pt solid #d2d2d7; margin: 12pt 0; }
         a { color: #0066cc; }
+        img { max-width: 100%; }
+        .missing, .file { color: #515154; }
         </style>
         </head>
         <body>

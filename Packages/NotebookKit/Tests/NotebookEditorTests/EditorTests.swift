@@ -12,11 +12,12 @@ struct Harness {
     let coordinator: EditorCoordinator
     var engine: EditorEngine { coordinator.engine }
 
-    init(_ markdown: String = "") {
-        coordinator = EditorCoordinator(controller: EditorController())
+    init(_ markdown: String = "", controller: EditorController = EditorController(), onCommit: @escaping (String) -> Void = { _ in }) {
+        coordinator = EditorCoordinator(controller: controller)
         view = EditorTextView(usingTextLayoutManager: true)
         view.frame = NSRect(x: 0, y: 0, width: 500, height: 800)
         coordinator.attach(view)
+        coordinator.session.onCommit = onCommit
         coordinator.session.update(markdown: markdown)
     }
 

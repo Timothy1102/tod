@@ -76,6 +76,18 @@ struct TodoDetailView: View {
                     model.update(Todo.self, id: todoID) { $0.body = new }
                 }
                 .lineLimit(3...)
+                if let noteID = todo.sourceNoteID, let note = notes.first(where: { $0.recordID == noteID }) {
+                    Button {
+                        openSourceNote(noteID)
+                    } label: {
+                        Label {
+                            Text("From “\(note.title.orUntitled())”")
+                        } icon: {
+                            Image(systemName: "note.text")
+                        }
+                    }
+                    .help("Open the note this todo was made from. Completing or renaming the todo updates its line there.")
+                }
             }
 
             if todo.parentID == nil {
@@ -137,6 +149,14 @@ struct TodoDetailView: View {
         }
         .formStyle(.grouped)
         .onAppear { if todo.title.isEmpty { titleFocused = true } }
+    }
+
+    private func openSourceNote(_ noteID: String) {
+        #if os(iOS)
+        // The todo is in a sheet: close it so the note shows.
+        shell.todoSheet = nil
+        #endif
+        shell.open(.note(noteID))
     }
 }
 

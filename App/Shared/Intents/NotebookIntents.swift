@@ -105,6 +105,47 @@ struct AppendToNoteIntent: AppIntent {
     }
 }
 
+struct AppendToDailyNoteIntent: AppIntent {
+    static let title: LocalizedStringResource = "Append to Today’s Note"
+    static let description = IntentDescription("Adds text at the end of today’s daily note (made if needed), as a new paragraph.")
+    static let supportedModes: IntentModes = .background
+
+    @Parameter(title: "Text", inputOptions: String.IntentInputOptions(multiline: true), requestValueDialog: "What should be added?")
+    var text: String
+
+    @Dependency private var model: AppModel
+
+    static var parameterSummary: some ParameterSummary {
+        Summary("Append \(\.$text) to today’s note")
+    }
+
+    @MainActor
+    func perform() async throws -> some IntentResult & ProvidesDialog {
+        do {
+            let note = try model.store.dailyNote(for: .today())
+            _ = try model.store.append(text, toNote: note.id)
+        } catch {
+            throw IntentError.failed(error.localizedDescription)
+        }
+        await model.writeToFolder()
+        return .result(dialog: "Added to today’s note.")
+    }
+}
+
+struct OpenDailyNoteIntent: AppIntent {
+    static let title: LocalizedStringResource = "Open Today’s Note"
+    static let description = IntentDescription("Opens today’s daily note, making it if needed.")
+    static let supportedModes: IntentModes = .foreground(.immediate)
+
+    @Dependency private var model: AppModel
+
+    @MainActor
+    func perform() async throws -> some IntentResult {
+        model.open(DeepLink.daily)
+        return .result()
+    }
+}
+
 struct CompleteTodoIntent: AppIntent {
     static let title: LocalizedStringResource = "Complete Todo"
     static let description = IntentDescription("Marks a todo as done.")
@@ -259,6 +300,18 @@ struct NotebookShortcuts: AppShortcutsProvider {
             phrases: ["Append to a note in \(.applicationName)", "Add to \(\.$note) in \(.applicationName)"],
             shortTitle: "Append to Note",
             systemImageName: "text.append"
+        )
+        AppShortcut(
+            intent: AppendToDailyNoteIntent(),
+            phrases: ["Append to today’s note in \(.applicationName)", "Add to my daily note in \(.applicationName)"],
+            shortTitle: "Append to Today’s Note",
+            systemImageName: "calendar.badge.plus"
+        )
+        AppShortcut(
+            intent: OpenDailyNoteIntent(),
+            phrases: ["Open today’s note in \(.applicationName)", "Show my daily note in \(.applicationName)"],
+            shortTitle: "Today’s Note",
+            systemImageName: "calendar.day.timeline.left"
         )
         AppShortcut(
             intent: ShowListIntent(),

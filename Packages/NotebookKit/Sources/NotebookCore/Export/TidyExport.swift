@@ -66,11 +66,16 @@ public enum TidyExport {
             return parts
         }
 
-        // Notes
+        // Notes. Paths first, so links between notes can point at the exported files.
+        var notePaths: [(Note, [String])] = []
         for note in notes.filter({ !$0.isDeleted }).sorted(by: { ($0.title, $0.created) < ($1.title, $1.created) }) {
             let dir = [note.archived ? archiveDirectory : notesDirectory] + folderPath(note.folder)
-            let path = place(dir, ExportFileName.safe(note.title), ext: "md")
-            out.append(ExportedFile(path: path.joined(separator: "/"), data: Data(noteFile(note, depth: path.count - 1).utf8)))
+            notePaths.append((note, place(dir, ExportFileName.safe(note.title), ext: "md")))
+        }
+        let pathByID = Dictionary(notePaths.map { ($0.0.id, $0.1) }, uniquingKeysWith: { a, _ in a })
+        for (note, path) in notePaths {
+            let text = rewriteNoteLinks(noteFile(note, depth: path.count - 1), from: Array(path.dropLast()), to: pathByID)
+            out.append(ExportedFile(path: path.joined(separator: "/"), data: Data(text.utf8)))
         }
 
         // Todos, grouped by project
@@ -188,6 +193,22 @@ public enum TidyExport {
 
     static func readable(_ d: PlanDate) -> String {
         d.time.map { "\(d.day) \($0)" } ?? d.day.description
+    }
+
+    // MARK: Links between notes
+
+    /// `](../notes/<id>.md)` → a relative path to that note's exported file (links to notes that were not
+    /// exported are left as they are).
+    static func rewriteNoteLinks(_ text: String, from dir: [String], to paths: [String: [String]]) -> String {
+        guard text.contains("notes/") else { return text }
+        return text.replacing(/\]\(<?((?:\.\.\/)?notes\/[A-Za-z0-9][A-Za-z0-9._-]*\.md)>?\)/) { m -> String in
+            guard let id = NoteLinks.noteID(fromDestination: String(m.output.1)), let target = paths[id] else { return String(m.output.0) }
+            var common = 0
+            while common < dir.count, common < target.count - 1, dir[common] == target[common] { common += 1 }
+            let rel = Array(repeating: "..", count: dir.count - common) + target[common...]
+            let path = rel.joined(separator: "/")
+            return "](" + (path.contains { $0 == " " || $0 == "(" || $0 == ")" || $0 == "<" || $0 == ">" } ? "<\(path)>" : path) + ")"
+        }
     }
 
     // MARK: Attachments

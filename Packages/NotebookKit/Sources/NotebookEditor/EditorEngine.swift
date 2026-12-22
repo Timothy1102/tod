@@ -76,6 +76,12 @@ final class EditorEngine {
     private var pendingTypingMarks: (location: Int, marks: InlineMarks)?
     /// The style of the paragraph after a "\n" the text view is about to insert.
     private var pendingNewlineStyle: BlockStyle?
+    /// Called with the line a "Make Todo" command anchored: (anchor, title, checked).
+    var onMakeTodo: ((String, String, Bool) -> Void)?
+    /// The `[[` being typed: the range from `[[` to the caret, and the text after `[[`.
+    private(set) var linkQuery: (range: NSRange, text: String)?
+    /// Where the user dismissed a `[[` (Escape): no suggestions for it until a new `[[`.
+    private var dismissedLinkQuery: Int?
 
     init(theme: EditorTheme) {
         self.theme = theme
@@ -285,6 +291,20 @@ final class EditorEngine {
                 storage.removeAttribute(key, range: range)
             }
             storage.addAttributes(wanted, range: range)
+            if marks.contains(.raw) { styleWikiLinks(in: range, block: block, marks: marks, storage: storage) }
+        }
+    }
+
+    /// `[[Title]]` kept as raw text looks and clicks like a link.
+    private func styleWikiLinks(in range: NSRange, block: BlockStyle, marks: InlineMarks, storage: NSTextStorage) {
+        let text = (storage.string as NSString).substring(with: range)
+        guard text.contains("[[") else { return }
+        for m in text.matches(of: /\[\[[^\[\]\n]+\]\]/) {
+            guard let title = NoteLinks.wikiTitle(String(m.output)) else { continue }
+            let sub = NSRange(m.range, in: text)
+            var a = theme.attributes(block: block, marks: marks, link: nil)
+            theme.styleWikiLink(title, into: &a)
+            storage.addAttributes(a, range: NSRange(location: range.location + sub.location, length: sub.length))
         }
     }
 
@@ -363,6 +383,7 @@ final class EditorEngine {
             pendingTypingMarks = nil
         }
         updateTypingState()
+        linkQuery = findLinkQuery()
         onStateChange?()
     }
 
@@ -477,6 +498,9 @@ final class EditorEngine {
         /// At the separator before a divider line.
         case moveTextOffDivider
         case dividerToParagraph
+        /// At the separator before an image or file line: text typed there moves to a line of its own,
+        /// and a line whose attachment was deleted becomes an ordinary line.
+        case attachmentLine
         case repair(BlockStyle)
     }
 
@@ -506,6 +530,7 @@ final class EditorEngine {
     /// The host calls this after each change the text view made itself (typing, deleting).
     func didChangeText() {
         restyleIfNeeded()
+        updateLinkQuery()
         guard !afterInput.isEmpty, !isRunningJobs else { return }
         let run: @MainActor @Sendable () -> Void = { [weak self] in
             guard let self, let host = self.host, !self.afterInput.isEmpty, !self.isRunningJobs else { return }
@@ -557,6 +582,7 @@ final class EditorEngine {
             return false
         }
         if case .divider = b.kind { later(.moveTextOffDivider, at: p.styleIndex) }
+        if b.kind.isAttachment { later(.attachmentLine, at: p.styleIndex) }
         if range.length == 0, text == " " { blockShortcut(spaceAt: range.location, in: p) }
         if range.length == 0, text.count == 1, let c = text.first, "*_`~=".contains(c) {
             inlineShortcut(c, closingAt: range.location, in: p)
@@ -570,7 +596,7 @@ final class EditorEngine {
         switch b.kind {
         case .heading: atEnd ? .paragraph : b.with(id: .some(nil))
         case .checklist: b.with(kind: .checklist(checked: false), id: .some(nil))
-        case .divider: .paragraph
+        case .divider, .image, .file: .paragraph
         default: b.with(id: .some(nil))
         }
     }
@@ -620,12 +646,30 @@ final class EditorEngine {
         let isBackspaceAtStart = range.length == 1 && isSeparator(range.location)
             && host.hostSelection == NSRange(location: range.upperBound, length: 0)
         guard isBackspaceAtStart else {
-            later(.moveTextOffDivider, at: paragraph(at: range.location).styleIndex)
+            let first = paragraph(at: range.location)
+            later(.moveTextOffDivider, at: first.styleIndex)
+            later(.attachmentLine, at: first.styleIndex)
             return true
         }
         let p = paragraph(at: range.upperBound)
         let b = block(of: p)
         let plain = BlockStyle.paragraph.with(id: .some(b.id))
+        if b.kind.isAttachment {
+            if let prev = previous(p), prev.isEmpty, block(of: prev).kind == .paragraph {
+                // An empty line above the image goes (right after the key press: the image's line keeps its style).
+                let at = p.contentStart
+                DispatchQueue.main.async { [weak self] in self?.removeEmptyLine(beforeAttachmentAt: at) }
+            } else {
+                // Backspace at an image selects it; the next one deletes it.
+                selectLater(p.contentRange)
+            }
+            return false
+        }
+        if let prev = previous(p), block(of: prev).kind.isAttachment, !p.isEmpty {
+            // Text after an image doesn't join it: Backspace selects the image instead.
+            selectLater(prev.contentRange)
+            return false
+        }
         if range.location == 0 {
             // At the start of the note: only the formatting can go.
             setStyles([(p, plain)])
@@ -744,6 +788,9 @@ final class EditorEngine {
         case .dividerToParagraph:
             guard let p = paragraph(afterSeparator: position), case .divider = block(of: p).kind, !p.isEmpty else { return }
             setStyles([(p, .paragraph)])
+        case .attachmentLine:
+            guard let p = paragraph(afterSeparator: position) else { return }
+            tidyAttachmentLine(p)
         case .repair(let style):
             repair(firstStyle: style)
         }
@@ -754,6 +801,48 @@ final class EditorEngine {
         guard isSeparator(index) else { return nil }
         let p = paragraph(at: index == 0 ? 0 : index + 1)
         return p.styleIndex == index ? p : nil
+    }
+
+    /// An image or file line holds just its attachment. Text typed next to it moves to a new line after
+    /// it (caret included); a line whose attachment was deleted becomes an ordinary line.
+    private func tidyAttachmentLine(_ p: ParagraphSpan) {
+        let b = block(of: p)
+        guard b.kind.isAttachment, let host else { return }
+        let content = text(p) as NSString
+        let k = content.range(of: EditorText.attachmentCharacter)
+        if k.location == NSNotFound {
+            setStyles([(p, BlockStyle.paragraph.with(id: .some(b.id)))])
+            return
+        }
+        guard content.length > 1 else { return }
+        let attachmentIndex = p.contentStart + k.location
+        let moved = NSMutableAttributedString()
+        if attachmentIndex > p.contentStart { moved.append(substring(NSRange(location: p.contentStart, length: attachmentIndex - p.contentStart))) }
+        if attachmentIndex + 1 < p.contentEnd { moved.append(substring(NSRange(location: attachmentIndex + 1, length: p.contentEnd - attachmentIndex - 1))) }
+        let replacement = NSMutableAttributedString(attributedString: substring(NSRange(location: attachmentIndex, length: 1)))
+        replacement.append(theme.separator(paragraph: b, next: .paragraph))
+        replacement.append(moved)
+        let caretInside = host.hostSelection.location >= p.contentStart && host.hostSelection.location <= p.contentEnd
+        let end = p.contentStart + replacement.length
+        apply(p.contentRange, replacement, selection: caretInside ? NSRange(location: end, length: 0) : adjusted(host.hostSelection, removing: p.contentRange, inserting: replacement.length))
+    }
+
+    private func removeEmptyLine(beforeAttachmentAt index: Int) {
+        let p = paragraph(at: index)
+        guard block(of: p).kind.isAttachment, let prev = previous(p), prev.isEmpty, block(of: prev).kind == .paragraph else { return }
+        editing {
+            apply(NSRange(location: prev.styleIndex, length: p.styleIndex - prev.styleIndex + 1), separator(of: prev, style: block(of: p)),
+                  selection: NSRange(location: prev.styleIndex + 1, length: 0))
+        }
+    }
+
+    /// Selects `range` once the current key press is over.
+    private func selectLater(_ range: NSRange) {
+        DispatchQueue.main.async { [weak self] in
+            guard let self, let host = self.host, range.upperBound <= self.ns.length else { return }
+            host.hostSelection = range
+            self.selectionDidChange()
+        }
     }
 
     private func adjusted(_ sel: NSRange, removing removed: NSRange, inserting count: Int) -> NSRange {
@@ -828,7 +917,8 @@ final class EditorEngine {
             insertDivider()
             return
         }
-        let spans = paragraphs(in: host.hostSelection)
+        let spans = paragraphs(in: host.hostSelection).filter { !block(of: $0).kind.isAttachment }
+        guard !spans.isEmpty else { return }
         let blocks = spans.map(block(of:))
         let toggleOff = kind != .paragraph && blocks.allSatisfy { Self.sameFamily($0.kind, kind) }
         let target: Block.Kind = toggleOff ? .paragraph : kind
@@ -951,7 +1041,10 @@ final class EditorEngine {
     }
 
     private func insert(inline content: InlineText, replacing range: NSRange) {
-        let range = clamped(range)
+        var range = clamped(range)
+        if range.length == 0, block(of: paragraph(at: range.location)).kind.isAttachment {
+            range = NSRange(location: lineAfterAttachment(at: range.location), length: 0)
+        }
         let insertion = DocumentMapping.content(content, style: block(of: paragraph(at: range.location)), theme: theme)
         apply(range, insertion, selection: NSRange(location: range.location + insertion.length, length: 0))
     }
@@ -994,6 +1087,186 @@ final class EditorEngine {
             }
             apply(NSRange(location: caret, length: 0), replacement, selection: NSRange(location: end, length: 0))
         }
+    }
+
+    // MARK: - Attachments
+
+    /// A new empty line right after the image or file line at `index`; returns where it starts.
+    private func lineAfterAttachment(at index: Int) -> Int {
+        let p = paragraph(at: index)
+        apply(NSRange(location: p.contentEnd, length: 0), theme.separator(paragraph: block(of: p), next: .paragraph),
+              selection: NSRange(location: p.contentEnd + 1, length: 0))
+        return p.contentEnd + 1
+    }
+
+    /// Images and files at the caret, each on its own line, with the caret on a line after them.
+    func insertAttachments(_ kinds: [Block.Kind]) {
+        guard let host, !kinds.isEmpty else { return }
+        editing {
+            let sel = clamped(host.hostSelection)
+            let p = paragraph(at: sel.location)
+            // At the start of a line of text the attachments go above it, and the caret stays on it.
+            let beforeText = sel.length == 0 && sel.location == p.contentStart && !p.isEmpty && !block(of: p).kind.isAttachment
+            insert(document: BlockDocument(kinds.map { Block($0) }), replacing: sel)
+            let caret = host.hostSelection.location
+            let now = paragraph(at: caret)
+            guard block(of: now).kind.isAttachment else { return }
+            if beforeText, let following = next(now) {
+                host.hostSelection = NSRange(location: following.contentStart, length: 0)
+                selectionDidChange()
+            } else {
+                _ = lineAfterAttachment(at: caret)
+            }
+        }
+    }
+
+    /// Redraws the attachments showing `source` (its picture arrived or failed).
+    func refreshAttachments(source: String) {
+        guard let storage, storage.length > 0 else { return }
+        var ranges: [NSRange] = []
+        storage.enumerateAttribute(.attachment, in: NSRange(location: 0, length: storage.length)) { value, range, _ in
+            if let a = value as? NotebookAttachment, a.source == source { ranges.append(range) }
+        }
+        guard !ranges.isEmpty else { return }
+        isRestyling = true
+        storage.beginEditing()
+        for r in ranges { storage.edited(.editedAttributes, range: r, changeInLength: 0) }
+        storage.endEditing()
+        isRestyling = false
+    }
+
+    /// The image or file at a character, if there is one.
+    func attachment(at index: Int) -> NotebookAttachment? {
+        guard let storage, index >= 0, index < storage.length else { return nil }
+        return storage.attribute(.attachment, at: index, effectiveRange: nil) as? NotebookAttachment
+    }
+
+    // MARK: - Links between notes
+
+    /// Looks for a `[[` being typed before the caret (no `]` yet, on this line, not in code).
+    func updateLinkQuery() {
+        let old = linkQuery
+        linkQuery = findLinkQuery()
+        if old?.range != linkQuery?.range || old?.text != linkQuery?.text { onStateChange?() }
+    }
+
+    private func findLinkQuery() -> (range: NSRange, text: String)? {
+        guard let host, let storage, host.hostSelection.length == 0, !host.hostHasMarkedText else { return nil }
+        let caret = host.hostSelection.location
+        let p = paragraph(at: caret)
+        guard block(of: p).kind.hasInlineMarks, caret > p.contentStart else { return nil }
+        let start = max(p.contentStart, caret - 80)
+        let before = ns.substring(with: NSRange(location: start, length: caret - start)) as NSString
+        let open = before.range(of: "[[", options: .backwards)
+        guard open.location != NSNotFound else { return nil }
+        let query = before.substring(from: open.location + 2)
+        guard !query.contains("]"), !query.contains("["), !query.contains("\u{2028}"), (query as NSString).length <= 60 else { return nil }
+        let openIndex = start + open.location
+        if dismissedLinkQuery == openIndex { return nil }
+        if storage.marks(at: openIndex).contains(.code) || storage.link(at: openIndex) != nil { return nil }
+        return (NSRange(location: openIndex, length: caret - openIndex), query)
+    }
+
+    /// Stops suggesting notes for the `[[` being typed.
+    func dismissLinkQuery() {
+        guard let q = linkQuery else { return }
+        dismissedLinkQuery = q.range.location
+        linkQuery = nil
+        onStateChange?()
+    }
+
+    /// Replaces the `[[…` being typed with a link to the note.
+    func completeNoteLink(noteID: String, title: String) {
+        guard let q = findLinkQuery() ?? linkQuery, q.range.upperBound <= ns.length else { return }
+        editing {
+            let p = paragraph(at: q.range.location)
+            var range = q.range
+            // "]]" typed already (or added by a keyboard) goes too.
+            if range.upperBound + 2 <= p.contentEnd, ns.substring(with: NSRange(location: range.upperBound, length: 2)) == "]]" { range.length += 2 }
+            let text = NSAttributedString(string: title.isEmpty ? String(localized: "Untitled") : title,
+                                          attributes: theme.attributes(block: block(of: p), marks: [], link: NoteLinks.destination(noteID: noteID)))
+            apply(range, text, selection: NSRange(location: range.location + text.length, length: 0))
+        }
+        linkQuery = nil
+        onStateChange?()
+    }
+
+    /// Types `[[` at the caret, which starts suggesting notes.
+    func startNoteLink() {
+        guard let host else { return }
+        let sel = clamped(host.hostSelection)
+        if block(of: paragraph(at: sel.location)).kind.isAttachment { return }
+        dismissedLinkQuery = nil
+        insert(plainText: "[[", replacing: sel)
+        updateLinkQuery()
+    }
+
+    /// What a link, `[[Title]]`, image or file at a character opens.
+    func link(at index: Int) -> EditorLink? {
+        guard let storage, index >= 0, index < storage.length else { return nil }
+        if let a = attachment(at: index) { return .attachment(a.source) }
+        if let dest = storage.link(at: index) {
+            if let id = NoteLinks.noteID(fromDestination: dest) { return .note(id) }
+            if let url = URL(string: dest), url.scheme != nil { return .url(url) }
+            return nil
+        }
+        if let url = storage.attribute(.link, at: index, effectiveRange: nil) as? URL, url.scheme == "x-notebook-wiki" {
+            return URLComponents(url: url, resolvingAgainstBaseURL: false).map { .wiki($0.path) }
+        }
+        return nil
+    }
+
+    // MARK: - Todos from lines
+
+    /// Makes a todo of each line in the selection (text lines become checklist items) and links them
+    /// with an anchor. Lines that already have a todo are reported again (the app opens it).
+    func makeTodoFromLine() {
+        guard let host else { return }
+        var changes: [(ParagraphSpan, BlockStyle)] = []
+        var made: [(String, String, Bool)] = []
+        for p in paragraphs(in: host.hostSelection) {
+            let b = block(of: p)
+            guard b.kind.hasInlineMarks else { continue }
+            let title = DocumentMapping.storedText(text(p)).replacingOccurrences(of: "\n", with: " ").trimmingCharacters(in: .whitespaces)
+            guard !title.isEmpty else { continue }
+            let anchor = b.id ?? LineTodoLink.newAnchor()
+            var kind = b.kind
+            if case .checklist = kind {} else { kind = .checklist(checked: false) }
+            changes.append((p, BlockStyle(kind, indent: b.kind.isList ? b.indent : 0, id: anchor)))
+            made.append((anchor, title, kind == .checklist(checked: true)))
+        }
+        setStyles(changes)
+        for m in made { onMakeTodo?(m.0, m.1, m.2) }
+    }
+
+    // MARK: - Hit testing
+
+    /// The character drawn at `point` (text container coordinates), if the point is on it.
+    func characterIndex(at point: CGPoint, layoutManager: NSTextLayoutManager) -> Int? {
+        guard let fragment = layoutManager.textLayoutFragment(for: point), let content = layoutManager.textContentManager else { return nil }
+        let frame = fragment.layoutFragmentFrame
+        let local = CGPoint(x: point.x - frame.minX, y: point.y - frame.minY)
+        guard let line = fragment.textLineFragments.first(where: { $0.typographicBounds.insetBy(dx: 0, dy: -2).contains(local) }) else { return nil }
+        let inLine = CGPoint(x: local.x - line.typographicBounds.minX, y: local.y - line.typographicBounds.minY)
+        let i = line.characterIndex(for: inLine)
+        let range = line.characterRange
+        // The character whose box holds the point: the one at `i` or the one before it.
+        for k in [i, i - 1] where k >= range.location && k < range.upperBound {
+            let x0 = line.locationForCharacter(at: k).x, x1 = line.locationForCharacter(at: k + 1).x
+            if inLine.x >= min(x0, x1) - 1 && inLine.x <= max(x0, x1) + 1 {
+                let paragraphStart = content.offset(from: content.documentRange.location, to: fragment.rangeInElement.location)
+                return paragraphStart + k
+            }
+        }
+        return nil
+    }
+
+    /// The linked todo whose badge is at `point`, if any.
+    func linkedTodoBadge(at point: CGPoint, layoutManager: NSTextLayoutManager) -> String? {
+        guard let fragment = layoutManager.textLayoutFragment(for: point) as? BlockLayoutFragment,
+              let badge = fragment.badgeRect(), let anchor = fragment.block.id else { return nil }
+        let frame = fragment.layoutFragmentFrame
+        return badge.offsetBy(dx: frame.minX, dy: frame.minY).insetBy(dx: -8, dy: -6).contains(point) ? anchor : nil
     }
 
     // MARK: - Checkbox hit testing

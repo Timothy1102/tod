@@ -10,7 +10,7 @@ struct ContentListView: View {
     var body: some View {
         switch selection {
         case .smart, .project: TodoListContent(selection: selection)
-        case .allNotes, .folder, .archive: NoteListContent(selection: selection)
+        case .allNotes, .folder, .archive, .templates: NoteListContent(selection: selection)
         case .tag(let tag): TagContent(tag: tag)
         case .trash: TrashContent()
         }
@@ -28,7 +28,7 @@ struct TagContent: View {
     var body: some View {
         let key = tag.lowercased()
         let taggedTodos = todos.filter { $0.isOpen && $0.tags.contains { $0.lowercased() == key } }
-        let taggedNotes = notes.filter { !$0.archived && $0.tags.contains { $0.lowercased() == key } }
+        let taggedNotes = notes.filter { !$0.archived && !$0.isTemplate && $0.tags.contains { $0.lowercased() == key } }
         let today = LocalDate.today()
         ItemList {
             Section {

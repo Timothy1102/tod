@@ -60,8 +60,13 @@ struct TodoListContent: View {
                     .buttonStyle(.borderless)
                 }
             }
-            if showsPinnedNotes && !pinnedNotes.isEmpty {
-                Section("Pinned Notes") {
+            if showsPinnedNotes {
+                Section(pinnedNotes.isEmpty ? LocalizedStringKey("Notes") : "Pinned Notes") {
+                    Button {
+                        model.openDailyNote(shell: shell)
+                    } label: {
+                        Label("Today’s Note", systemImage: "calendar.day.timeline.left")
+                    }
                     ForEach(pinnedNotes) { note in
                         ItemLink(item: .note(note.recordID)) { NoteRow(note: note) }
                     }

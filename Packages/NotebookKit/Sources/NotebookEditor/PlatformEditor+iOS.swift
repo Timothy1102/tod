@@ -1,5 +1,6 @@
 #if canImport(UIKit)
 import NotebookCore
+import PhotosUI
 import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
@@ -137,6 +138,20 @@ final class EditorTextView: UITextView, EditorHost {
         let pb = UIPasteboard.general
         if let data = pb.data(forPasteboardType: Self.markdownType), let md = String(data: data, encoding: .utf8) {
             engine.insert(markdown: md, replacing: selectedRange)
+        } else if pb.hasImages, !pb.hasStrings, controller?.storeAttachment != nil {
+            // A copied picture becomes an image in the note (stored in attachments/), in its own format.
+            let types: [(UTType, String)] = [(.heic, "heic"), (.jpeg, "jpg"), (.png, "png"), (.gif, "gif")]
+            let images: [AttachmentInput] = pb.items.compactMap { item in
+                for (type, ext) in types {
+                    if let data = item[type.identifier] as? Data { return .data(data, fileExtension: ext, name: nil) }
+                }
+                if let image = item[UTType.image.identifier] as? UIImage ?? item.values.compactMap({ $0 as? UIImage }).first,
+                   let data = image.jpegData(compressionQuality: 0.9) {
+                    return .data(data, fileExtension: "jpg", name: nil)
+                }
+                return nil
+            }
+            controller?.insertAttachments(images)
         } else if let s = pb.string {
             engine.insert(plainText: s, replacing: selectedRange)
         }
@@ -148,6 +163,7 @@ final class EditorTextView: UITextView, EditorHost {
             return true
         case #selector(paste(_:)):
             return UIPasteboard.general.hasStrings || UIPasteboard.general.contains(pasteboardTypes: [Self.markdownType])
+                || (UIPasteboard.general.hasImages && controller?.storeAttachment != nil)
         default:
             return super.canPerformAction(action, withSender: sender)
         }
@@ -201,11 +217,14 @@ struct PlatformTextEditor: UIViewRepresentable {
 }
 
 @MainActor
-final class EditorCoordinator: NSObject, UITextViewDelegate, NSTextStorageDelegate, NSTextLayoutManagerDelegate, UIGestureRecognizerDelegate {
+final class EditorCoordinator: NSObject, UITextViewDelegate, NSTextStorageDelegate, NSTextLayoutManagerDelegate, UIGestureRecognizerDelegate,
+    EditorPlatformCommands, PHPickerViewControllerDelegate, UIImagePickerControllerDelegate,
+    UINavigationControllerDelegate, UIDocumentPickerDelegate {
     let controller: EditorController
     let engine: EditorEngine
     let session: EditorSession
     nonisolated(unsafe) private var metrics: EditorMetrics
+    nonisolated let decorations = EditorDecorations()
     private weak var textView: EditorTextView?
 
     init(controller: EditorController) {
@@ -218,8 +237,35 @@ final class EditorCoordinator: NSObject, UITextViewDelegate, NSTextStorageDelega
         controller.engine = engine
         engine.onStateChange = { [weak self] in self?.controller.refresh() }
         engine.onTextChange = { [weak self] in self?.session.textChanged() }
+        engine.onMakeTodo = { [weak self] anchor, title, checked in
+            // The anchor is in the note before the todo points at it.
+            self?.session.flush()
+            self?.controller.makeTodo?(anchor, title, checked)
+        }
         controller.flushHandler = { [weak self] in self?.session.flush() }
         controller.focusHandler = { [weak self] in _ = self?.textView?.becomeFirstResponder() }
+        controller.platformCommands = self
+        controller.caretRectProvider = { [weak self] in self?.caretRect() }
+        controller.decorationsHandler = { [weak self] anchors in
+            self?.decorations.linkedAnchors = anchors
+            self?.redrawDecorations()
+        }
+        decorations.linkedAnchors = controller.linkedAnchors
+        if let resolve = controller.resolveAttachment { theme.images.setResolver(resolve) }
+        theme.images.onChange = { [weak self] source in self?.engine.refreshAttachments(source: source) }
+    }
+
+    private func caretRect() -> CGRect? {
+        guard let view = textView, let end = view.selectedTextRange?.end else { return nil }
+        let r = view.caretRect(for: end)
+        return r.offsetBy(dx: -view.contentOffset.x, dy: -view.contentOffset.y)
+    }
+
+    private func redrawDecorations() {
+        guard let view = textView, let layout = view.textLayoutManager, let content = layout.textContentManager else { return }
+        layout.invalidateLayout(for: content.documentRange)
+        view.setNeedsLayout()
+        view.setNeedsDisplay()
     }
 
     func attach(_ view: EditorTextView) {
@@ -265,8 +311,10 @@ final class EditorCoordinator: NSObject, UITextViewDelegate, NSTextStorageDelega
     }
 
     func textView(_ textView: UITextView, editMenuForTextIn range: NSRange, suggestedActions: [UIMenuElement]) -> UIMenu? {
-        guard range.length > 0 else { return UIMenu(children: suggestedActions) }
         let engine = self.engine
+        let controller = self.controller
+        let makeTodo = UIAction(title: String(localized: "Make Todo"), image: UIImage(systemName: "checklist")) { _ in controller.makeTodoFromLine() }
+        guard range.length > 0 else { return UIMenu(children: suggestedActions + (controller.makeTodo != nil ? [makeTodo] : [])) }
         let format = UIMenu(title: String(localized: "Format"), image: UIImage(systemName: "textformat"), children: [
             UIAction(title: String(localized: "Bold"), image: UIImage(systemName: "bold")) { _ in engine.toggle(.bold) },
             UIAction(title: String(localized: "Italic"), image: UIImage(systemName: "italic")) { _ in engine.toggle(.italic) },
@@ -276,7 +324,7 @@ final class EditorCoordinator: NSObject, UITextViewDelegate, NSTextStorageDelega
             UIAction(title: String(localized: "Code"), image: UIImage(systemName: "chevron.left.forwardslash.chevron.right")) { _ in engine.toggle(.code) },
             UIAction(title: String(localized: "Link…"), image: UIImage(systemName: "link")) { _ in engine.editLink() },
         ])
-        return UIMenu(children: suggestedActions + [format])
+        return UIMenu(children: suggestedActions + [format] + (controller.makeTodo != nil ? [makeTodo] : []))
     }
 
     // MARK: NSTextStorageDelegate
@@ -290,21 +338,33 @@ final class EditorCoordinator: NSObject, UITextViewDelegate, NSTextStorageDelega
     nonisolated func textLayoutManager(_ textLayoutManager: NSTextLayoutManager, textLayoutFragmentFor location: any NSTextLocation, in textElement: NSTextElement) -> NSTextLayoutFragment {
         let fragment = BlockLayoutFragment(textElement: textElement, range: textElement.elementRange)
         fragment.metrics = metrics
+        fragment.decorations = decorations
         return fragment
     }
 
-    // MARK: Checkboxes
+    // MARK: Taps: checkboxes, linked todos, links, images and files
 
-    private func checkbox(at recognizer: UIGestureRecognizer) -> Int? {
+    private enum TapTarget {
+        case checkbox(Int)
+        case link(EditorLink)
+    }
+
+    private func target(at recognizer: UIGestureRecognizer) -> TapTarget? {
         guard let view = textView, let layout = view.textLayoutManager else { return nil }
         var p = recognizer.location(in: view)
         p.x -= view.textContainerInset.left
         p.y -= view.textContainerInset.top
-        return engine.checklistParagraph(at: p, layoutManager: layout)
+        if let start = engine.checklistParagraph(at: p, layoutManager: layout) { return .checkbox(start) }
+        if let anchor = engine.linkedTodoBadge(at: p, layoutManager: layout) { return .link(.todo(anchor: anchor)) }
+        // Links and attachments open on a tap while not selecting text.
+        if view.selectedRange.length == 0, let i = engine.characterIndex(at: p, layoutManager: layout), let link = engine.link(at: i) {
+            return .link(link)
+        }
+        return nil
     }
 
     func gestureRecognizerShouldBegin(_ recognizer: UIGestureRecognizer) -> Bool {
-        checkbox(at: recognizer) != nil
+        target(at: recognizer) != nil
     }
 
     func gestureRecognizer(_ recognizer: UIGestureRecognizer, shouldBeRequiredToFailBy other: UIGestureRecognizer) -> Bool {
@@ -313,9 +373,23 @@ final class EditorCoordinator: NSObject, UITextViewDelegate, NSTextStorageDelega
     }
 
     @objc private func tapped(_ recognizer: UITapGestureRecognizer) {
-        guard let start = checkbox(at: recognizer) else { return }
-        engine.toggleChecklistItem(atParagraphStart: start)
-        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        switch target(at: recognizer) {
+        case .checkbox(let start):
+            engine.toggleChecklistItem(atParagraphStart: start)
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        case .link(let link):
+            open(link)
+        case nil:
+            break
+        }
+    }
+
+    private func open(_ link: EditorLink) {
+        if let handler = controller.openLink {
+            handler(link)
+        } else if case .url(let url) = link {
+            UIApplication.shared.open(url)
+        }
     }
 
     // MARK: Keyboard bar
@@ -335,6 +409,7 @@ final class EditorCoordinator: NSObject, UITextViewDelegate, NSTextStorageDelega
                 UIAction(title: String(localized: "Body"), image: UIImage(systemName: "text.alignleft")) { _ in engine.setBlock(.paragraph) },
             ]),
             UIMenu(options: .displayInline, children: [
+                UIAction(title: String(localized: "Numbered List"), image: UIImage(systemName: "list.number")) { _ in engine.setBlock(.numbered) },
                 UIAction(title: String(localized: "Quote"), image: UIImage(systemName: "text.quote")) { _ in engine.setBlock(.quote) },
                 UIAction(title: String(localized: "Code Block"), image: UIImage(systemName: "curlybraces")) { _ in engine.setBlock(.code(language: "")) },
                 UIAction(title: String(localized: "Divider"), image: UIImage(systemName: "minus")) { _ in engine.insertDivider() },
@@ -350,14 +425,36 @@ final class EditorCoordinator: NSObject, UITextViewDelegate, NSTextStorageDelega
         let aa = UIBarButtonItem(image: UIImage(systemName: "textformat"), menu: styles)
         aa.accessibilityLabel = String(localized: "Text Style")
 
+        // Built when opened, so it reflects what the app supports.
+        let controller = self.controller
+        let insert = UIBarButtonItem(image: UIImage(systemName: "plus.circle"), menu: UIMenu(children: [
+            UIDeferredMenuElement.uncached { completion in
+                var items: [UIMenuElement] = []
+                if controller.storeAttachment != nil {
+                    items.append(UIAction(title: String(localized: "Photo Library"), image: UIImage(systemName: "photo.on.rectangle")) { _ in controller.choosePhotos() })
+                    if controller.canTakePhoto {
+                        items.append(UIAction(title: String(localized: "Take Photo"), image: UIImage(systemName: "camera")) { _ in controller.takePhoto() })
+                    }
+                    items.append(UIAction(title: String(localized: "Attach File"), image: UIImage(systemName: "paperclip")) { _ in controller.chooseFiles() })
+                }
+                items.append(UIAction(title: String(localized: "Link to Note"), image: UIImage(systemName: "link.badge.plus")) { _ in controller.startNoteLink() })
+                if controller.makeTodo != nil {
+                    items.append(UIAction(title: String(localized: "Make Todo from Line"), image: UIImage(systemName: "checklist")) { _ in controller.makeTodoFromLine() })
+                }
+                completion(items)
+            },
+        ]))
+        insert.accessibilityLabel = String(localized: "Insert")
+
         let toolbar = UIToolbar(frame: CGRect(x: 0, y: 0, width: 320, height: 44))
         toolbar.items = [
             aa,
             item("bold", String(localized: "Bold")) { engine.toggle(.bold) },
             item("italic", String(localized: "Italic")) { engine.toggle(.italic) },
             item("checklist", String(localized: "Checklist")) { engine.setBlock(.checklist(checked: false)) },
+            // Before the list buttons: the bar folds the last items into "…" on narrow phones.
+            insert,
             item("list.bullet", String(localized: "Bulleted List")) { engine.setBlock(.bullet) },
-            item("list.number", String(localized: "Numbered List")) { engine.setBlock(.numbered) },
             item("decrease.indent", String(localized: "Outdent")) { engine.indent(by: -1) },
             item("increase.indent", String(localized: "Indent")) { engine.indent(by: 1) },
             .flexibleSpace(),
@@ -365,6 +462,79 @@ final class EditorCoordinator: NSObject, UITextViewDelegate, NSTextStorageDelega
         ]
         toolbar.sizeToFit()
         return toolbar
+    }
+
+    // MARK: Pickers (EditorPlatformCommands)
+
+    private var presenter: UIViewController? {
+        var vc = textView?.window?.rootViewController
+        while let next = vc?.presentedViewController { vc = next }
+        return vc
+    }
+
+    var canTakePhoto: Bool { UIImagePickerController.isSourceTypeAvailable(.camera) }
+
+    func choosePhotos() {
+        var config = PHPickerConfiguration()
+        config.filter = .images
+        config.selectionLimit = 10
+        config.preferredAssetRepresentationMode = .current
+        let picker = PHPickerViewController(configuration: config)
+        picker.delegate = self
+        presenter?.present(picker, animated: true)
+    }
+
+    func takePhoto() {
+        guard canTakePhoto else { return }
+        let picker = UIImagePickerController()
+        picker.sourceType = .camera
+        picker.delegate = self
+        presenter?.present(picker, animated: true)
+    }
+
+    func chooseFiles() {
+        let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.item], asCopy: true)
+        picker.allowsMultipleSelection = true
+        picker.delegate = self
+        presenter?.present(picker, animated: true)
+    }
+
+    func picker(_ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult]) {
+        picker.dismiss(animated: true)
+        let providers = results.map(\.itemProvider)
+        Task { @MainActor [weak self] in
+            var inputs: [AttachmentInput] = []
+            for provider in providers {
+                if let input = await Self.load(provider) { inputs.append(input) }
+            }
+            self?.controller.insertAttachments(inputs)
+        }
+    }
+
+    /// An image from the photo library, in its own format (HEIC, JPEG, PNG, …).
+    private static func load(_ provider: NSItemProvider) async -> AttachmentInput? {
+        let type = provider.registeredContentTypes.first { $0.conforms(to: .image) } ?? .jpeg
+        let ext = type.preferredFilenameExtension ?? "jpg"
+        return await withCheckedContinuation { continuation in
+            _ = provider.loadDataRepresentation(for: type) { data, _ in
+                continuation.resume(returning: data.map { AttachmentInput.data($0, fileExtension: ext, name: nil) })
+            }
+        }
+    }
+
+    func imagePickerController(_ picker: UIImagePickerController, didFinishPickingMediaWithInfo info: [UIImagePickerController.InfoKey: Any]) {
+        picker.dismiss(animated: true)
+        if let image = info[.originalImage] as? UIImage, let data = image.jpegData(compressionQuality: 0.85) {
+            controller.insertAttachments([.data(data, fileExtension: "jpg", name: nil)])
+        }
+    }
+
+    func imagePickerControllerDidCancel(_ picker: UIImagePickerController) {
+        picker.dismiss(animated: true)
+    }
+
+    func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+        self.controller.insertAttachments(urls.map { AttachmentInput.file($0) })
     }
 }
 #endif

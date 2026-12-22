@@ -15,7 +15,7 @@ struct NoteListContent: View {
 
     var body: some View {
         let shown = sorted(notes.filter(belongs))
-        let isArchive = selection == .archive
+        let isArchive = selection == .archive || selection == .templates
         let pinned = isArchive ? [] : shown.filter(\.pinned), rest = isArchive ? shown : shown.filter { !$0.pinned }
         ItemList {
             if !pinned.isEmpty {
@@ -29,7 +29,7 @@ struct NoteListContent: View {
         }
         .overlay {
             if shown.isEmpty {
-                emptyState.allowsHitTesting(false)
+                emptyState.allowsHitTesting(selection == .templates)
             }
         }
         .navigationTitle(title)
@@ -42,17 +42,23 @@ struct NoteListContent: View {
                     .pickerStyle(.inline)
                 }
             }
-            if !isArchive {
+            if selection == .templates {
                 ToolbarItem(placement: .primaryAction) {
-                    Button("New Note", systemImage: "square.and.pencil") {
-                        if let id = model.createNote(in: selection) { shell.open(.note(id)) }
+                    Button("New Template", systemImage: "plus") {
+                        if let id = model.createTemplate() { shell.open(.note(id)) }
                     }
+                }
+            } else if !isArchive {
+                ToolbarItem(placement: .primaryAction) {
+                    NewNoteButton(context: selection)
                 }
             }
         }
     }
 
     private func belongs(_ note: NoteItem) -> Bool {
+        if selection == .templates { return note.isTemplate }
+        if note.isTemplate { return false }
         switch selection {
         case .archive: return note.archived
         case .folder(let id): return !note.archived && note.folderID == id
@@ -68,6 +74,14 @@ struct NoteListContent: View {
         case .folder:
             ContentUnavailableView("Empty folder", systemImage: "folder",
                                    description: Text("Create a note here with the New Note button, or drag notes onto the folder."))
+        case .templates:
+            ContentUnavailableView {
+                Label("No Templates", systemImage: "doc.on.doc")
+            } description: {
+                Text("A template is a note you start other notes from: meeting notes, a weekly review, your daily note. Make any note a template from its More menu.")
+            } actions: {
+                Button("Add Starter Templates") { model.perform { try model.store.addStarterTemplates() } }
+            }
         default:
             ContentUnavailableView("No Notes", systemImage: "note.text", description: Text("Create one with the New Note button."))
         }
@@ -85,6 +99,7 @@ struct NoteListContent: View {
         switch selection {
         case .folder(let id): return folders.first { $0.recordID == id }?.name.orUntitled(String(localized: "Untitled Folder")) ?? ""
         case .archive: return String(localized: "Archive")
+        case .templates: return String(localized: "Templates")
         default: return String(localized: "All Notes")
         }
     }
@@ -231,5 +246,37 @@ struct MoveToFolderMenu: View {
     private func flattened(parent: String?, depth: Int) -> [(FolderItem, Int)] {
         guard depth < 20 else { return [] }
         return folders.filter { $0.parentID == parent }.sortedByOrder().flatMap { [($0, depth)] + flattened(parent: $0.recordID, depth: depth + 1) }
+    }
+}
+
+/// "New Note", with the templates in its menu (a click makes a blank note).
+struct NewNoteButton: View {
+    let context: ListSelection?
+    @Environment(AppModel.self) private var model
+    @Environment(ShellState.self) private var shell
+    @Query(filter: #Predicate<NoteItem> { $0.deletedAt == nil && $0.templateRaw != nil }) private var templates: [NoteItem]
+
+    var body: some View {
+        if templates.isEmpty {
+            Button("New Note", systemImage: "square.and.pencil", action: blank)
+        } else {
+            Menu("New Note", systemImage: "square.and.pencil") {
+                Button("Blank Note", systemImage: "doc", action: blank)
+                Section("From Template") {
+                    ForEach(templates.sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }) { t in
+                        Button(t.title.orUntitled()) {
+                            if let id = model.createNote(fromTemplate: t.recordID, in: context) { shell.open(.note(id)) }
+                        }
+                    }
+                }
+            } primaryAction: {
+                blank()
+            }
+            .help("New note (hold for templates)")
+        }
+    }
+
+    private func blank() {
+        if let id = model.createNote(in: context) { shell.open(.note(id)) }
     }
 }
