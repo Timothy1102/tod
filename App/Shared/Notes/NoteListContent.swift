@@ -175,7 +175,7 @@ struct NoteLinkRow: View {
 
     private func delete() {
         if shell.detail == .note(note.recordID) { shell.detail = nil }
-        model.perform { try model.store.trash(Note.self, id: note.recordID) }
+        model.trashNote(note.recordID)
     }
 }
 
@@ -205,7 +205,7 @@ struct NoteRow: View {
                 }
             }
             HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Text(note.updated, format: .relative(presentation: .named))
+                RelativeDateText(date: note.updated)
                     .foregroundStyle(.tertiary)
                     .fixedSize()
                 if let snippet = highlight?.snippet(in: note.plainText) {
@@ -222,7 +222,7 @@ struct NoteRow: View {
             if !note.tagNames.isEmpty {
                 Text(note.tagNames.map { "#\($0)" }.joined(separator: " "))
                     .font(.caption)
-                    .foregroundStyle(.tint)
+                    .modifier(ReadableOnSelection(style: .tint))
                     .lineLimit(1)
             }
         }

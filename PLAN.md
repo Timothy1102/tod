@@ -66,7 +66,7 @@ One app that holds everything you write down and everything you need to do, and 
 | Google Drive | **Automatic mirror/backup from the Mac**, not the iPhone sync path | On iPhone, the Files picker generally cannot open a Google Drive *folder* for an app (long-standing limitation of third-party providers). iCloud Drive can. |
 | Note format | WYSIWYG editor over a block model; **stored as Markdown** | You never see raw syntax while editing, but the file on disk is ordinary Markdown. |
 | Editor | **Custom native editor on TextKit 2** (wrapped `UITextView` / `NSTextView`) | SwiftUI's built-in rich `TextEditor` handles bold/italic/alignment but, as of iOS 26, not attachments, and I found no evidence of list support. Re-check in the Phase 0 spike. |
-| Menu bar | SwiftUI `MenuBarExtra` (window style) + global hotkey + floating quick-capture panel | Native, small amount of code. |
+| Menu bar | `NSStatusItem` + resizable `NSPanel` hosting SwiftUI + global hotkey + floating quick-capture panel | Native, small amount of code. |
 | Project setup | **XcodeGen** (`project.yml`) + local Swift packages | The Xcode project is generated from a text file, so it can be created and changed from the command line. Most logic lives in packages that build and test with plain `swift test`. |
 | Dependencies | As few as possible, all open source: `KeyboardShortcuts` (global hotkey), `swift-markdown` (Markdown parsing), `Yams` (YAML front matter) | Fewer moving parts, zero cost. |
 | Signing / install | Free Apple ID. Mac: build and run locally. iPhone: install from the Mac, refresh weekly | Section 0. |
@@ -123,7 +123,7 @@ Legend: **MVP** = needed before you can use it daily. **v1** = soon after. **Lat
 
 | Feature | Stage |
 |---|---|
-| **Mac menu bar popover**: quick-add field, today's todos (checkable), recent/pinned notes, open main window | MVP |
+| **Mac menu bar popup**: quick-add field, all todos and all notes with their details, resizable, open main window | MVP |
 | **Global hotkey** (configurable) → floating Spotlight-style quick-capture panel over any app | MVP |
 | iPhone: prominent "+" that opens quick add with the keyboard already up | MVP |
 | Home Screen and Lock Screen widgets (Today list, quick add, pinned note) | v1 |
@@ -234,7 +234,7 @@ the-notebook/
 ├── scripts/install-iphone.sh    # one-command rebuild + reinstall (the weekly refresh)
 ├── App/                         # the single multiplatform app target (iPhone, iPad, Mac)
 │   ├── Shared/                  # App entry, scenes, navigation, feature views
-│   ├── macOS/                   # MenuBarExtra, quick-capture NSPanel, hotkey, launch-at-login
+│   ├── macOS/                   # menu bar popup, quick-capture NSPanel, hotkey, launch-at-login
 │   └── iOS/                     # tab bar shell, keyboard accessory, folder picker glue
 ├── Extensions/
 │   ├── Widgets/                 # WidgetKit (v1)
@@ -490,7 +490,7 @@ The editor is the highest-value component and one of the two highest-risk ones (
 
 ### 9.3 Mac menu bar and quick capture
 
-- `MenuBarExtra` with `.window` style hosts a SwiftUI popover (quick add, Today, recent notes).
+- An `NSStatusItem` opens a non-activating, resizable `NSPanel` with the SwiftUI popup (all todos and notes, list and details). Not `MenuBarExtra`: its window can't be resized.
 - Global hotkey via `KeyboardShortcuts`, user-configurable in Settings.
 - Quick-capture is a borderless, non-activating `NSPanel` centred on screen: type, press Return, it disappears. A prefix or toggle chooses note vs todo.
 - `applicationShouldTerminateAfterLastWindowClosed` → false; `SMAppService` for launch at login; optional accessory activation policy to hide the Dock icon.

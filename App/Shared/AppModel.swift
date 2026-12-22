@@ -87,6 +87,8 @@ final class AppModel {
     private(set) var statusBefore: [String: TodoStatus] = [:]
     /// "Completed … Undo", shown after completing a todo.
     var completionToast: CompletionToast?
+    /// "Deleted … Undo", shown in the menu bar popup, which has no Recently Deleted list.
+    var deletionToast: DeletionToast?
     /// Notifications are turned off for the app in System Settings.
     private(set) var notificationsDenied = false
     /// Records ("note/<id>", …) merged after a conflict, whose other version the user has not looked at.
@@ -484,6 +486,52 @@ extension AppModel {
         lingering.remove(id)
         statusBefore[id] = nil
         if completionToast?.todoID == id { completionToast = nil }
+    }
+}
+
+// MARK: - Deleting notes and todos
+
+/// "Deleted “…” — Undo" after moving a note or todo to Recently Deleted.
+struct DeletionToast: Identifiable, Equatable {
+    let id = UUID()
+    let item: DetailItem
+    let title: String
+}
+
+extension AppModel {
+    func trashNote(_ id: String) {
+        let title = (try? store.record(Note.self, id: id))?.title ?? ""
+        perform {
+            try store.trash(Note.self, id: id)
+            showDeletionToast(.note(id), title: title)
+        }
+    }
+
+    func trashTodo(_ id: String) {
+        let title = (try? store.record(Todo.self, id: id))?.title ?? ""
+        perform {
+            try store.trashTodo(id: id)
+            showDeletionToast(.todo(id), title: title)
+        }
+    }
+
+    func undoDeletion(_ toast: DeletionToast) {
+        perform {
+            switch toast.item {
+            case .note(let id): try store.restoreNote(id: id)
+            case .todo(let id): try store.restoreTodo(id: id)
+            }
+        }
+        if deletionToast == toast { deletionToast = nil }
+    }
+
+    private func showDeletionToast(_ item: DetailItem, title: String) {
+        let toast = DeletionToast(item: item, title: title.orUntitled())
+        deletionToast = toast
+        Task { [weak self] in
+            try? await Task.sleep(for: AppConfig.toastDuration)
+            if let self, deletionToast == toast { deletionToast = nil }
+        }
     }
 }
 

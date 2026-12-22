@@ -3,6 +3,8 @@ import NotebookCore
 
 /// Where a list of todos comes from.
 public enum TodoScope {
+    /// Every todo (the menu bar popup).
+    case all
     case smart(SmartList)
     case project(String)
     case area(String)
@@ -26,6 +28,10 @@ public struct TodoArrangement {
         var usual = FilterSort.manual
 
         switch scope {
+        case .all:
+            let mine = todos.filter { $0.deletedAt == nil && $0.parentID == nil }
+            open = mine.filter(isOpen).sortedByOrder()
+            completed = mine.filter { !isOpen($0) }
         case .smart(.upcoming) where options.layout == .calendar:
             // The calendar over everything: today and overdue todos belong on it too.
             open = todos.filter { $0.deletedAt == nil && $0.parentID == nil && isOpen($0) }.sortedByOrder()

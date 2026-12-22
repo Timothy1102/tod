@@ -8,6 +8,7 @@ final class MacAppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         MainActor.assumeIsolated {
             MacIntegration.shared.updateActivationPolicy()
+            MacIntegration.shared.showMenuBarIcon()
             MacIntegration.shared.model?.appearance.applyScheme()
         }
     }

@@ -25,9 +25,12 @@ final class MacIntegration {
     static let mainWindowID = "main"
 
     private(set) lazy var capture: QuickCaptureController? = model.map { QuickCaptureController(model: $0) }
-    /// Captured from a SwiftUI scene, so AppKit code (the panel) can open the main window
-    /// even when none is open.
+    /// The menu bar icon and its popup.
+    private(set) var menuBar: MenuBarController?
+    /// Captured from SwiftUI, so AppKit code (the panels) can open the main window and Settings
+    /// even when no window is open.
     var openWindow: OpenWindowAction?
+    var openSettings: OpenSettingsAction?
     private(set) var model: AppModel?
 
     private init() {}
@@ -76,7 +79,23 @@ final class MacIntegration {
         }
     }
 
+    /// Called once the app has launched: a status item can't be made earlier.
+    func showMenuBarIcon() {
+        guard menuBar == nil, let model else { return }
+        menuBar = MenuBarController(model: model)
+        // Once the main window and the first sync pass are out of the way.
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(1.5))
+            self.menuBar?.prepare()
+        }
+    }
+
     // MARK: Main window
+
+    func showSettings() {
+        NSApp.activate()
+        openSettings?()
+    }
 
     static func isMainWindow(_ window: NSWindow) -> Bool {
         window.identifier?.rawValue.hasPrefix(mainWindowID) == true
@@ -120,12 +139,17 @@ final class MacIntegration {
     }
 }
 
-/// Hands the scene's `openWindow` action to `MacIntegration`.
-struct CapturesOpenWindow: ViewModifier {
+/// Hands SwiftUI's `openWindow` and `openSettings` actions to `MacIntegration`. On the main window and on the popup:
+/// the app may start without a window, and its menu commands are not read until it comes to the front.
+struct CapturesWindowActions: ViewModifier {
     @Environment(\.openWindow) private var openWindow
+    @Environment(\.openSettings) private var openSettings
 
     func body(content: Content) -> some View {
-        content.onAppear { MacIntegration.shared.openWindow = openWindow }
+        content.onAppear {
+            MacIntegration.shared.openWindow = openWindow
+            MacIntegration.shared.openSettings = openSettings
+        }
     }
 }
 

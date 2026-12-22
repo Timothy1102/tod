@@ -22,14 +22,17 @@ struct DraftText: View {
     @State private var recentCommits: [String] = []
     @State private var pending: Task<Void, Never>?
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.labelsVisibility) private var labels
 
     var body: some View {
+        // A Mac form shows the label beside the field. Where labels are hidden it has to be the placeholder.
+        let placeholder = labels == .hidden ? Text(prompt) : nil
         Group {
             switch style {
             case .field:
-                TextField(prompt, text: $text)
+                TextField(prompt, text: $text, prompt: placeholder)
             case .multiline:
-                TextField(prompt, text: $text, axis: .vertical)
+                TextField(prompt, text: $text, prompt: placeholder, axis: .vertical)
             case .editor:
                 TextEditor(text: $text)
                     .overlay(alignment: .topLeading) {

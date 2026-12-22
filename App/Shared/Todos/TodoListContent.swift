@@ -248,10 +248,14 @@ struct NewTodoField: View {
         .animation(.snappy(duration: 0.15), value: parse.tokens.isEmpty)
         .onChange(of: title) { if title.isEmpty { ignoring = [] } }
         .onChange(of: shell.focusNewTodo) { focused = true }
+        #if os(iOS)
         // Opening a todo pushes a screen without making this list disappear, and the field
         // would take focus back (keyboard up) on return. Let go of focus on any navigation.
+        // Not on the Mac: clicking a todo gives the list the focus, and this would take it away again,
+        // leaving the arrow keys without effect.
         .onChange(of: shell.paths) { focused = false }
         .onChange(of: shell.detail) { focused = false }
+        #endif
         .onDisappear { focused = false }
     }
 }
@@ -409,9 +413,9 @@ struct TodoRow: View {
             TodoCheckbox(todo: todo)
 
             VStack(alignment: .leading, spacing: 3) {
-                HStack(spacing: 4) {
+                HStack(alignment: .firstTextBaseline, spacing: 4) {
                     if todo.priority != .none {
-                        Text(todo.priority.marks).foregroundStyle(todo.priority.color).fontWeight(.bold)
+                        Text(todo.priority.marks).modifier(ReadableOnSelection(style: todo.priority.color)).fontWeight(.bold)
                     }
                     HighlightedText(todo.title.orUntitled(), query: highlight)
                         .strikethrough(done)
@@ -465,12 +469,13 @@ struct TodoCheckbox: View {
 
     var body: some View {
         let done = !todo.isOpen
+        let color = done ? model.appearance.accentColor : (todo.priority == .none ? Color.secondary : todo.priority.color)
         Button {
             model.toggleDone(todo.recordID, undoManager: undoManager)
         } label: {
             Image(systemName: todo.status.symbol)
                 .font(font)
-                .foregroundStyle(done ? model.appearance.accentColor : (todo.priority == .none ? Color.secondary : todo.priority.color))
+                .modifier(ReadableOnSelection(style: color))
                 .contentTransition(.symbolEffect(.replace))
                 .symbolEffect(.bounce, options: reduceMotion ? .speed(0) : .default, value: done)
         }
@@ -531,7 +536,7 @@ struct TodoFacts {
         if let deadline = todo.deadlineDate {
             out.append(AnyView(
                 Label(deadline.displayText, systemImage: "flag")
-                    .foregroundStyle(todo.isOverdue(today: today) ? Color.red : Color.secondary)
+                    .modifier(ReadableOnSelection(style: todo.isOverdue(today: today) ? Color.red : Color.secondary))
             ))
         }
         if todo.someday && todo.isOpen {

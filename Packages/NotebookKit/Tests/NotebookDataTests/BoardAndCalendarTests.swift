@@ -61,6 +61,26 @@ struct BoardAndCalendarTests {
         #expect(list.completed.count == 4)
     }
 
+    @Test func allTodosByDate() throws {
+        let store = try makeStore()
+        try add(store, "inbox", order: "b")
+        try add(store, "someday", order: "a") { $0.someday = true }
+        try add(store, "project", order: "c") { $0.project = "p"; $0.start = PlanDate(today.adding(days: 1)) }
+        try add(store, "late") { $0.deadline = PlanDate(today.adding(days: -1)) }
+        try add(store, "done") { finish(&$0, daysAgo: 40) }
+        try add(store, "deleted") { $0.deleted = .now }
+        let parent = try add(store, "parent", order: "d")
+        try store.addSubtask(to: parent, title: "subtask")
+        let checked = try add(store, "just checked", order: "e") { finish(&$0) }
+
+        let list = try arrange(store, .all, lingering: [checked])
+        #expect(Set(titles(list.open)) == ["inbox", "someday", "project", "late", "parent", "just checked"])
+        #expect(titles(list.completed) == ["done"])
+        let groups = list.groups(by: .date, projects: [], today: today)
+        #expect(groups.map(\.key) == [.range(.overdue), .range(.tomorrow), .range(.none)])
+        #expect(titles(groups[2].todos) == ["someday", "inbox", "parent", "just checked"])
+    }
+
     @Test func aCheckedCardStaysInItsColumnForAMoment() throws {
         let store = try makeStore()
         let id = try add(store, "working") { $0.setStatus(.inProgress) }

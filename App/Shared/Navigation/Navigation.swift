@@ -227,10 +227,6 @@ extension AppModel {
             }
         }
     }
-
-    func trashTodo(_ id: String) {
-        perform { try store.trashTodo(id: id) }
-    }
 }
 
 /// A choice in the "When" menus and the schedule sheet.

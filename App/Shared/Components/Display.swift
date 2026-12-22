@@ -98,6 +98,29 @@ extension String {
     }
 }
 
+/// "5 minutes ago", kept true while it is on screen: the menu bar popup keeps its views for days.
+struct RelativeDateText: View {
+    let date: Date
+    /// Puts the time into a sentence, such as "Edited …".
+    var sentence: (String) -> String = { $0 }
+
+    var body: some View {
+        TimelineView(.everyMinute) { _ in
+            Text(verbatim: sentence(date.formatted(.relative(presentation: .named))))
+        }
+    }
+}
+
+/// A colour that gives way to the row's text colour on a selected row, where it couldn't be read.
+struct ReadableOnSelection<Style: ShapeStyle>: ViewModifier {
+    let style: Style
+    @Environment(\.backgroundProminence) private var prominence
+
+    func body(content: Content) -> some View {
+        content.foregroundStyle(prominence == .increased ? AnyShapeStyle(.primary) : AnyShapeStyle(style))
+    }
+}
+
 /// "Copy Link": puts the record's `notebook://` link on the clipboard, to paste into another note,
 /// a calendar event, a Shortcut or another app.
 struct CopyLinkButton: View {

@@ -31,6 +31,8 @@ private struct SourceNoteButton: View {
 /// The detail column on the Mac; a sheet on iPhone.
 struct TodoDetailView: View {
     let todoID: String
+    /// The menu bar popup: dates, status and the like are a row of chips, and the actions a bar on top.
+    let isCompact: Bool
     @Environment(AppModel.self) private var model
     @Environment(ShellState.self) private var shell
     @Environment(\.dismiss) private var dismiss
@@ -42,8 +44,9 @@ struct TodoDetailView: View {
     /// Bumped after a restore so the text fields reload from the store (see NoteEditorView).
     @State private var generation = 0
 
-    init(todoID: String) {
+    init(todoID: String, isCompact: Bool = false) {
         self.todoID = todoID
+        self.isCompact = isCompact
         _items = Query(filter: #Predicate<TodoItem> { $0.recordID == todoID })
     }
 
@@ -70,10 +73,31 @@ struct TodoDetailView: View {
     }
 
     private func form(_ todo: TodoItem) -> some View {
-        ScrollViewReader { scroll in
-            fields(todo) { id in withAnimation { scroll.scrollTo(id, anchor: .bottom) } }
+        VStack(spacing: 0) {
+            #if os(macOS)
+            if isCompact { actionBar(todo) }
+            #endif
+            ScrollViewReader { scroll in
+                fields(todo) { id in withAnimation { scroll.scrollTo(id, anchor: .bottom) } }
+            }
         }
     }
+
+    #if os(macOS)
+    private func actionBar(_ todo: TodoItem) -> some View {
+        DetailActionBar {
+            RelativeDateText(date: todo.updated) { String(localized: "Edited \($0)") }
+                .help("Created \(todo.created.formatted(date: .abbreviated, time: .shortened))")
+        } actions: {
+            Menu("More", systemImage: "ellipsis") {
+                CopyLinkButton(item: .todo(todoID))
+                Button("Version History…", systemImage: "clock.arrow.circlepath") { showingHistory = true }
+            }
+            Button("Delete Todo", systemImage: "trash") { delete() }
+                .help("Delete this todo")
+        }
+    }
+    #endif
 
     private func fields(_ todo: TodoItem, reveal: @escaping (CommentField) -> Void) -> some View {
         Form {
@@ -103,77 +127,90 @@ struct TodoDetailView: View {
                 DraftText(value: todo.notes, prompt: "Notes", style: .multiline) { new in
                     model.update(Todo.self, id: todoID) { $0.body = new }
                 }
-                .lineLimit(3...)
+                .lineLimit((isCompact ? 1 : 3)...)
                 if let noteID = todo.sourceNoteID {
                     SourceNoteButton(noteID: noteID) { openSourceNote(noteID) }
                 }
+                #if os(macOS)
+                if isCompact { TodoChips(todo: todo, projects: projects) }
+                #endif
             }
 
             if todo.parentID == nil {
                 SubtasksSection(parentID: todoID)
             }
 
-            Section {
-                PlanDateField(label: "When", systemImage: "calendar", value: todo.startDate, allowsTime: true) { new in
-                    model.update(Todo.self, id: todoID) { $0.start = new; if new != nil { $0.someday = false } }
-                }
-                PlanDateField(label: "Deadline", systemImage: "flag", value: todo.deadlineDate, allowsTime: true) { new in
-                    model.update(Todo.self, id: todoID) { $0.deadline = new }
-                }
-                Toggle(isOn: Binding(get: { todo.someday }, set: { v in model.update(Todo.self, id: todoID) { $0.someday = v; if v { $0.start = nil } } })) {
-                    Label("Someday", systemImage: "archivebox")
-                }
-            }
-
-            if todo.parentID == nil {
-                RepeatSection(todoID: todoID)
-            }
-
-            RemindersSection(todoID: todoID)
-
-            Section {
-                Picker(selection: Binding(get: { todo.status }, set: { s in model.update(Todo.self, id: todoID) { $0.setStatus(s) } })) {
-                    ForEach(TodoStatus.allCases, id: \.self) { Text($0.label).tag($0) }
-                } label: {
-                    Label("Status", systemImage: "circle.dashed")
-                }
-                Picker(selection: Binding(get: { todo.priority }, set: { p in model.update(Todo.self, id: todoID) { $0.priority = p } })) {
-                    ForEach(Priority.allCases, id: \.self) { Text($0.label).tag($0) }
-                } label: {
-                    Label("Priority", systemImage: "exclamationmark")
-                }
-                Picker(selection: Binding(get: { todo.projectID }, set: { p in model.update(Todo.self, id: todoID) { $0.project = p } })) {
-                    Text("None").tag(String?.none)
-                    ForEach(projects.sortedByOrder()) { Text($0.title.orUntitled(String(localized: "Untitled Project"))).tag(Optional($0.recordID)) }
-                } label: {
-                    Label("Project", systemImage: "folder")
-                }
-            }
-
-            Section("Tags") {
-                TagsField(tags: todo.tagNames, suggestions: model.stats.tags.map(\.name)) { new in
-                    model.update(Todo.self, id: todoID) { $0.tags = new }
-                }
-            }
+            if !isCompact { properties(todo) }
 
             CommentsSection(todoID: todoID, reveal: reveal)
 
-            Section {
-                Button("Version History…", systemImage: "clock.arrow.circlepath") { showingHistory = true }
-                Button("Delete Todo", systemImage: "trash", role: .destructive) {
-                    model.trashTodo(todoID)
-                    #if os(macOS)
-                    shell.detail = nil
-                    #else
-                    dismiss()
-                    #endif
+            if !isCompact {
+                Section {
+                    Button("Version History…", systemImage: "clock.arrow.circlepath") { showingHistory = true }
+                    Button("Delete Todo", systemImage: "trash", role: .destructive, action: delete)
+                } footer: {
+                    Text("Created \(todo.created.formatted(date: .abbreviated, time: .shortened)) · Edited \(todo.updated.formatted(.relative(presentation: .named)))")
                 }
-            } footer: {
-                Text("Created \(todo.created.formatted(date: .abbreviated, time: .shortened)) · Edited \(todo.updated.formatted(.relative(presentation: .named)))")
             }
         }
         .formStyle(.grouped)
+        .labelsVisibility(isCompact ? .hidden : .automatic)
         .onAppear { if todo.title.isEmpty { titleFocused = true } }
+    }
+
+    /// Dates, repeating, reminders, status, priority, project and tags, each on a row of its own.
+    @ViewBuilder private func properties(_ todo: TodoItem) -> some View {
+        Section {
+            PlanDateField(label: "When", systemImage: "calendar", value: todo.startDate, allowsTime: true) { new in
+                model.update(Todo.self, id: todoID) { $0.start = new; if new != nil { $0.someday = false } }
+            }
+            PlanDateField(label: "Deadline", systemImage: "flag", value: todo.deadlineDate, allowsTime: true) { new in
+                model.update(Todo.self, id: todoID) { $0.deadline = new }
+            }
+            Toggle(isOn: Binding(get: { todo.someday }, set: { v in model.update(Todo.self, id: todoID) { $0.someday = v; if v { $0.start = nil } } })) {
+                Label("Someday", systemImage: "archivebox")
+            }
+        }
+
+        if todo.parentID == nil {
+            RepeatSection(todoID: todoID)
+        }
+
+        RemindersSection(todoID: todoID)
+
+        Section {
+            Picker(selection: Binding(get: { todo.status }, set: { s in model.update(Todo.self, id: todoID) { $0.setStatus(s) } })) {
+                ForEach(TodoStatus.allCases, id: \.self) { Text($0.label).tag($0) }
+            } label: {
+                Label("Status", systemImage: "circle.dashed")
+            }
+            Picker(selection: Binding(get: { todo.priority }, set: { p in model.update(Todo.self, id: todoID) { $0.priority = p } })) {
+                ForEach(Priority.allCases, id: \.self) { Text($0.label).tag($0) }
+            } label: {
+                Label("Priority", systemImage: "exclamationmark")
+            }
+            Picker(selection: Binding(get: { todo.projectID }, set: { p in model.update(Todo.self, id: todoID) { $0.project = p } })) {
+                Text("None").tag(String?.none)
+                ForEach(projects.sortedByOrder()) { Text($0.title.orUntitled(String(localized: "Untitled Project"))).tag(Optional($0.recordID)) }
+            } label: {
+                Label("Project", systemImage: "folder")
+            }
+        }
+
+        Section("Tags") {
+            TagsField(tags: todo.tagNames, suggestions: model.stats.tags.map(\.name)) { new in
+                model.update(Todo.self, id: todoID) { $0.tags = new }
+            }
+        }
+    }
+
+    private func delete() {
+        model.trashTodo(todoID)
+        #if os(macOS)
+        shell.detail = nil
+        #else
+        dismiss()
+        #endif
     }
 
     private func openSourceNote(_ noteID: String) {
@@ -213,6 +250,7 @@ struct SubtasksSection: View {
     @Query private var subtasks: [TodoItem]
     @State private var newTitle = ""
     @FocusState private var adding: Bool
+    @Environment(\.labelsVisibility) private var labels
 
     init(parentID: String) {
         self.parentID = parentID
@@ -257,7 +295,7 @@ struct SubtasksSection: View {
             }
             HStack {
                 Image(systemName: "plus").foregroundStyle(.tint).accessibilityHidden(true)
-                TextField("Add subtask", text: $newTitle)
+                TextField("Add subtask", text: $newTitle, prompt: labels == .hidden ? Text("Add subtask") : nil)
                     .focused($adding)
                     .submitLabel(.next)
                     .onSubmit {

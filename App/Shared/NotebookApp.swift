@@ -27,7 +27,7 @@ struct NotebookApp: App {
                 .environment(model)
                 .modelContainer(model.store.container)
                 #if os(macOS)
-                .modifier(CapturesOpenWindow())
+                .modifier(CapturesWindowActions())
                 #endif
         }
         #if os(macOS)
@@ -56,20 +56,7 @@ struct NotebookApp: App {
         #endif
 
         #if os(macOS)
-        MenuBarExtra {
-            MenuBarContent()
-                .modifier(AppTint())
-                .environment(model)
-                .modelContainer(model.store.container)
-        } label: {
-            #if DEBUG
-            Image(systemName: "checklist.unchecked")
-            #else
-            Image(systemName: "checklist")
-            #endif
-        }
-        .menuBarExtraStyle(.window)
-
+        // The menu bar icon and its popup are not a scene: see MenuBarController.
         Settings {
             MacSettingsView()
                 .modifier(AppTint())

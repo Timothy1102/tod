@@ -11,6 +11,8 @@ import SwiftUI
 /// written, so a change to the same note's tags or folder from another device is kept.
 struct NoteEditorView: View {
     let noteID: String
+    /// The menu bar popup has no toolbar: the note's actions are in a bar above the title instead.
+    let showsActionBar: Bool
     @Environment(AppModel.self) private var model
     @Environment(ShellState.self) private var shell
     @Environment(\.dismiss) private var dismiss
@@ -31,8 +33,9 @@ struct NoteEditorView: View {
     /// recent saves, so they are rebuilt from the store instead.
     @State private var generation = 0
 
-    init(noteID: String) {
+    init(noteID: String, showsActionBar: Bool = false) {
         self.noteID = noteID
+        self.showsActionBar = showsActionBar
         _items = Query(filter: #Predicate<NoteItem> { $0.recordID == noteID })
         _lineTodos = Query(filter: #Predicate<TodoItem> { $0.sourceNoteID == noteID && $0.deletedAt == nil })
     }
@@ -61,23 +64,29 @@ struct NoteEditorView: View {
         let _ = typeSize
         let style = model.appearance.editorStyle
         return VStack(alignment: .leading, spacing: 0) {
+            #if os(macOS)
+            if showsActionBar { actionBar(note) }
+            #endif
             DraftText(value: note.title, prompt: "Title", focus: $titleFocused) { new in
                 model.update(Note.self, id: noteID) { $0.title = new }
             }
             .id(generation)
             .onSubmit { editor.focus() }
-            .font(.system(.title, design: style.design.fontDesign, weight: .bold))
+            .font(.system(showsActionBar ? .title2 : .title, design: style.design.fontDesign, weight: .bold))
             .textFieldStyle(.plain)
             .accessibilityAddTraits(.isHeader)
             .padding(.horizontal, EditorStyle.margin)
             .editorColumn(style)
-            .padding(.top, 16)
+            .padding(.top, showsActionBar ? 10 : 16)
+            .padding(.bottom, showsActionBar ? 2 : 0)
 
-            metadata(note)
-                .padding(.horizontal, EditorStyle.margin)
-                .editorColumn(style)
-                .padding(.top, 6)
-                .padding(.bottom, 4)
+            if !showsActionBar {
+                metadata(note)
+                    .padding(.horizontal, EditorStyle.margin)
+                    .editorColumn(style)
+                    .padding(.top, 6)
+                    .padding(.bottom, 4)
+            }
 
             ConflictBanner(path: RecordPath(.note, noteID)) { showingHistory = true }
                 .padding(.horizontal, 16)
@@ -125,58 +134,11 @@ struct NoteEditorView: View {
         }
         .quickLookPreview($previewURL)
         .toolbar {
-            #if os(macOS)
-            ToolbarItemGroup {
-                FormatMenu(editor: editor)
-                Button("Checklist", systemImage: "checklist") { editor.setBlock(.checklist(checked: false)) }
-                    .help("Checklist (⇧⌘L)")
-                Menu("Insert", systemImage: "paperclip") {
-                    Button("Image or File…", systemImage: "photo.on.rectangle") { editor.chooseFiles() }
-                    Button("Link to Note", systemImage: "link.badge.plus") { editor.startNoteLink() }
-                    Divider()
-                    Button("Make Todo from Line", systemImage: "checklist") { editor.makeTodoFromLine() }
-                }
-                .help("Insert an image, a file or a link to a note")
-            }
-            #endif
-            ToolbarItemGroup {
-                if !note.archived && !note.isTemplate {
-                    Button(note.pinned ? "Unpin" : "Pin", systemImage: note.pinned ? "pin.fill" : "pin") {
-                        model.update(Note.self, id: noteID) { $0.pinned.toggle() }
-                    }
-                }
-                Button("Tags", systemImage: "tag") { showingTags = true }
-                    .popover(isPresented: $showingTags) { tagsEditor(note) }
-                Menu("More", systemImage: "ellipsis") {
-                    MoveToFolderMenu(noteID: noteID, current: note.folderID)
-                    if !note.isTemplate {
-                        Button(note.archived ? "Unarchive" : "Archive", systemImage: note.archived ? "tray.and.arrow.up" : "archivebox") {
-                            model.setArchived(noteID, !note.archived)
-                        }
-                    }
-                    if note.isTemplate {
-                        Button("Stop Using as Template", systemImage: "doc.on.doc") {
-                            model.perform { try model.store.setTemplate(noteID, nil) }
-                        }
-                    } else if note.dailyDate == nil {
-                        Button("Use as Template", systemImage: "doc.on.doc") {
-                            model.perform { try model.store.setTemplate(noteID, .note) }
-                        }
-                    }
-                    Button("Version History…", systemImage: "clock.arrow.circlepath") { showingHistory = true }
-                    CopyLinkButton(item: .note(noteID))
-                    Divider()
-                    NoteExportMenu(noteID: noteID, title: note.title, editor: editor, exporting: $exporting)
-                    Divider()
-                    Button("Delete Note", systemImage: "trash", role: .destructive) {
-                        model.perform { try model.store.trash(Note.self, id: noteID) }
-                        #if os(macOS)
-                        shell.detail = nil
-                        #else
-                        dismiss()
-                        #endif
-                    }
-                }
+            if !showsActionBar {
+                #if os(macOS)
+                ToolbarItemGroup { writingControls }
+                #endif
+                ToolbarItemGroup { noteControls(note) }
             }
         }
         .sheet(isPresented: $showingHistory) {
@@ -186,6 +148,82 @@ struct NoteEditorView: View {
         .onAppear {
             if note.title.isEmpty && note.body.isEmpty { titleFocused = true }
         }
+    }
+
+    #if os(macOS)
+    @ViewBuilder private var writingControls: some View {
+        FormatMenu(editor: editor)
+        Button("Checklist", systemImage: "checklist") { editor.setBlock(.checklist(checked: false)) }
+            .help("Checklist (⇧⌘L)")
+        Menu("Insert", systemImage: "paperclip") {
+            Button("Image or File…", systemImage: "photo.on.rectangle") { editor.chooseFiles() }
+            Button("Link to Note", systemImage: "link.badge.plus") { editor.startNoteLink() }
+            Divider()
+            Button("Make Todo from Line", systemImage: "checklist") { editor.makeTodoFromLine() }
+        }
+        .help("Insert an image, a file or a link to a note")
+    }
+
+    private func actionBar(_ note: NoteItem) -> some View {
+        DetailActionBar {
+            // As much as there is room for.
+            ViewThatFits(in: .horizontal) {
+                metadata(note)
+                RelativeDateText(date: note.updated) { String(localized: "Edited \($0)") }
+                Color.clear.frame(width: 0, height: 0)
+            }
+        } actions: {
+            writingControls
+            Divider().frame(height: 14)
+            noteControls(note)
+            Button("Delete Note", systemImage: "trash") { delete() }
+                .help("Delete this note")
+        }
+    }
+    #endif
+
+    @ViewBuilder private func noteControls(_ note: NoteItem) -> some View {
+        if !note.archived && !note.isTemplate {
+            Button(note.pinned ? "Unpin" : "Pin", systemImage: note.pinned ? "pin.fill" : "pin") {
+                model.update(Note.self, id: noteID) { $0.pinned.toggle() }
+            }
+            .help(note.pinned ? "Unpin" : "Pin")
+        }
+        Button("Tags", systemImage: "tag") { showingTags = true }
+            .help("Tags")
+            .popover(isPresented: $showingTags) { tagsEditor(note) }
+        Menu("More", systemImage: "ellipsis") {
+            MoveToFolderMenu(noteID: noteID, current: note.folderID)
+            if !note.isTemplate {
+                Button(note.archived ? "Unarchive" : "Archive", systemImage: note.archived ? "tray.and.arrow.up" : "archivebox") {
+                    model.setArchived(noteID, !note.archived)
+                }
+            }
+            if note.isTemplate {
+                Button("Stop Using as Template", systemImage: "doc.on.doc") {
+                    model.perform { try model.store.setTemplate(noteID, nil) }
+                }
+            } else if note.dailyDate == nil {
+                Button("Use as Template", systemImage: "doc.on.doc") {
+                    model.perform { try model.store.setTemplate(noteID, .note) }
+                }
+            }
+            Button("Version History…", systemImage: "clock.arrow.circlepath") { showingHistory = true }
+            CopyLinkButton(item: .note(noteID))
+            Divider()
+            NoteExportMenu(noteID: noteID, title: note.title, editor: editor, exporting: $exporting)
+            Divider()
+            Button("Delete Note", systemImage: "trash", role: .destructive, action: delete)
+        }
+    }
+
+    private func delete() {
+        model.trashNote(noteID)
+        #if os(macOS)
+        shell.detail = nil
+        #else
+        dismiss()
+        #endif
     }
 
     /// Gives the editor what it needs from the app: the sync folder for attachments, and what links,
@@ -214,7 +252,7 @@ struct NoteEditorView: View {
             if let folder = note.folderID.flatMap({ id in folders.first { $0.recordID == id } }) {
                 Label(folder.name.orUntitled(String(localized: "Untitled Folder")), systemImage: "folder")
             }
-            Text("Edited \(note.updated.formatted(.relative(presentation: .named)))")
+            RelativeDateText(date: note.updated) { String(localized: "Edited \($0)") }
             if !note.tagNames.isEmpty {
                 Button(note.tagNames.map { "#\($0)" }.joined(separator: " ")) { showingTags = true }
                     .buttonStyle(.borderless)

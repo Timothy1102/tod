@@ -3,225 +3,360 @@ import NotebookData
 import SwiftData
 import SwiftUI
 
-/// The menu bar popover: a quick-add field, today's todos (checkable), pinned and recent notes,
-/// and a way into the main window.
-struct MenuBarContent: View {
-    @Environment(AppModel.self) private var model
-    @Query(filter: #Predicate<TodoItem> { $0.deletedAt == nil && $0.parentID == nil })
-    private var todos: [TodoItem]
-    @Query(filter: #Predicate<ProjectItem> { $0.deletedAt == nil }) private var projects: [ProjectItem]
-    @Query(Self.recentNotes) private var recent: [NoteItem]
-    @Query(filter: #Predicate<NoteItem> { $0.deletedAt == nil && $0.pinned && !$0.archived }, sort: \NoteItem.updated, order: .reverse)
-    private var pinned: [NoteItem]
+/// What the menu bar popup shows. It outlives the popup being closed, so it opens again as it was left.
+@MainActor
+@Observable
+final class MenuBarState {
+    enum Tab: String { case todos, notes }
 
-    private static var recentNotes: FetchDescriptor<NoteItem> {
-        var d = FetchDescriptor<NoteItem>(
-            predicate: #Predicate { $0.deletedAt == nil && !$0.archived && $0.templateRaw == nil },
-            sortBy: [SortDescriptor(\.updated, order: .reverse)]
-        )
-        d.fetchLimit = 8
-        return d
+    /// The popup's own selection and search, apart from the main window's.
+    let shell = ShellState()
+    private(set) var tab = Tab(rawValue: UserDefaults.standard.string(forKey: tabKey) ?? "") ?? .todos {
+        didSet { UserDefaults.standard.set(tab.rawValue, forKey: Self.tabKey) }
+    }
+    /// The lists narrowed to one project and one folder.
+    var project: String?
+    var folder: String?
+    /// Bumped to put the cursor in the search field.
+    var focusSearch = 0
+    /// Bumped each time the popup opens: "today" may have changed since.
+    private(set) var opened = 0
+    /// Too narrow for two panes: the details cover the list.
+    var isNarrow = false
+
+    /// What was open in the other tab.
+    @ObservationIgnored private var remembered: [Tab: DetailItem] = [:]
+    private static let tabKey = "menuBar.tab"
+
+    func willShow() {
+        opened += 1
+        // Ready to type a todo, unless something is open.
+        if tab == .todos, shell.detail == nil, shell.searchText.isEmpty { focusNewTodo() }
     }
 
+    func show(_ new: Tab) {
+        shell.searchText = ""
+        guard new != tab else {
+            if isNarrow { shell.detail = nil }
+            return
+        }
+        remembered[tab] = shell.detail
+        tab = new
+        // Where only one pane fits, a tab shows its list.
+        shell.detail = isNarrow ? nil : remembered[new]
+    }
+
+    /// Something was opened from a link, a search or the other list: its tab comes along.
+    func follow(from old: DetailItem?, to new: DetailItem?) {
+        guard let new, new.tab != tab else { return }
+        remembered[tab] = old?.tab == tab ? old : nil
+        tab = new.tab
+    }
+
+    func newNote(_ model: AppModel) {
+        guard model.hasFolder else { return }
+        show(.notes)
+        if let id = model.createNote(in: folder.map { .folder($0) } ?? .allNotes) { shell.detail = .note(id) }
+    }
+
+    func newTodo() {
+        show(.todos)
+        if isNarrow { shell.detail = nil }
+        focusNewTodo()
+    }
+
+    /// Escape: leaves the search, then the details if they cover the list. False when there is nothing to leave.
+    func goBack() -> Bool {
+        if !shell.searchText.isEmpty {
+            shell.searchText = ""
+        } else if isNarrow, shell.detail != nil {
+            shell.detail = nil
+        } else {
+            return false
+        }
+        return true
+    }
+
+    private func focusNewTodo() {
+        // The list may only be appearing now.
+        Task {
+            try? await Task.sleep(for: .milliseconds(80))
+            shell.focusNewTodo += 1
+        }
+    }
+}
+
+extension DetailItem {
+    fileprivate var tab: MenuBarState.Tab {
+        switch self {
+        case .note: .notes
+        case .todo: .todos
+        }
+    }
+}
+
+/// The menu bar popup: every todo and every note, each with its details beside the list.
+struct MenuBarContent: View {
+    @Bindable var state: MenuBarState
+    let openMainWindow: () -> Void
+    let openSettings: () -> Void
+    @Environment(AppModel.self) private var model
+    @AppStorage("menuBar.listWidth") private var savedListWidth = 300.0
+    @FocusState private var searching: Bool
+
+    /// Below this the list and the details take turns.
+    private nonisolated static let twoPanes: CGFloat = 620
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
+        VStack(spacing: 0) {
             if model.hasFolder {
-                MenuBarQuickAdd()
-                    .padding(12)
+                header
                 Divider()
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 14) {
-                        todaySection
-                        notesSection
-                    }
-                    .padding(12)
-                }
-                .frame(maxHeight: 420)
-                .fixedSize(horizontal: false, vertical: true)
+                GeometryReader { geo in panes(width: geo.size.width) }
+                    .onGeometryChange(for: Bool.self) { $0.size.width < Self.twoPanes } action: { state.isNarrow = $0 }
+                    .overlay(alignment: .bottom) { toasts }
+                if let error = model.errorMessage { errorBar(error) }
             } else {
                 ContentUnavailableView {
                     Label("No folder yet", systemImage: "folder.badge.questionmark")
                 } description: {
                     Text("Open Notebook and choose your sync folder to start.")
                 }
-                .padding(.vertical, 12)
+                .frame(maxHeight: .infinity)
             }
             Divider()
             footer
         }
-        .frame(width: 360)
-        .modifier(CapturesOpenWindow())
-    }
-
-    // MARK: Sections
-
-    @ViewBuilder private var todaySection: some View {
-        let today = LocalDate.today()
-        let shown = SmartList.today.filter(todos, today: today, lingering: model.lingering)
-        VStack(alignment: .leading, spacing: 6) {
-            sectionHeader("Today", count: shown.filter(\.isOpen).count)
-            if shown.isEmpty {
-                Text("Nothing for today.")
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-                    .padding(.vertical, 4)
-            } else {
-                ForEach(shown) { todo in
-                    MenuBarRow {
-                        MacIntegration.shared.showMainWindow(opening: .todo(todo.recordID))
-                    } content: {
-                        TodoRow(todo: todo, projectTitle: projectTitle(todo), today: today)
-                    }
-                }
-            }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .environment(state.shell)
+        .onChange(of: state.shell.detail) { state.follow(from: $0, to: $1) }
+        // A project found by the search.
+        .onChange(of: state.shell.selection) { _, list in
+            guard case .project(let id) = list else { return }
+            state.shell.selection = nil
+            state.show(.todos)
+            state.project = id
         }
-        .animation(.snappy(duration: 0.25), value: shown.map(\.recordID))
+        .onChange(of: state.focusSearch) { searching = true }
     }
 
-    @ViewBuilder private var notesSection: some View {
-        let pinnedIDs = Set(pinned.map(\.recordID))
-        let notes = Array((pinned + recent.filter { !pinnedIDs.contains($0.recordID) }).prefix(6))
-        if !notes.isEmpty {
-            VStack(alignment: .leading, spacing: 6) {
-                sectionHeader(pinned.isEmpty ? "Recent Notes" : "Notes", count: nil)
-                ForEach(notes) { note in
-                    MenuBarRow {
-                        MacIntegration.shared.showMainWindow(opening: .note(note.recordID))
-                    } content: {
-                        HStack(spacing: 8) {
-                            Image(systemName: note.pinned ? "pin.fill" : "note.text")
-                                .foregroundStyle(note.pinned ? Color.orange : Color.secondary)
-                                .frame(width: 18)
-                            VStack(alignment: .leading, spacing: 1) {
-                                Text(note.title.orUntitled()).lineLimit(1)
-                                Text(note.updated, format: .relative(presentation: .named))
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                            }
-                            Spacer(minLength: 0)
-                        }
-                    }
-                }
-            }
-        }
-    }
+    // MARK: Header
 
-    private var footer: some View {
-        HStack(spacing: 10) {
-            SyncStatusView()
-            Spacer()
-            Button("Open Notebook") { MacIntegration.shared.showMainWindow() }
-                .keyboardShortcut("o")
-            Menu {
-                SettingsLink { Text("Settings…") }
-                    .keyboardShortcut(",")
-                Divider()
-                Button("Quit Notebook") { NSApp.terminate(nil) }
-                    .keyboardShortcut("q")
-            } label: {
-                Image(systemName: "ellipsis.circle")
+    private var header: some View {
+        HStack(spacing: 8) {
+            if state.isNarrow, state.shell.detail != nil {
+                Button("Back", systemImage: "chevron.left") { state.shell.detail = nil }
+                    .help("Back to the list (Esc)")
             }
-            .menuIndicator(.hidden)
-            .menuStyle(.button)
-            .buttonStyle(.borderless)
+            Picker("Show", selection: Binding(get: { state.tab }, set: { state.show($0) })) {
+                Text("Todos").tag(MenuBarState.Tab.todos)
+                Text("Notes").tag(MenuBarState.Tab.notes)
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
             .fixedSize()
-            .accessibilityLabel(Text("More"))
+            .help("Todos (⌘1), Notes (⌘2)")
+            searchField
+            MenuBarListOptions(state: state)
+            Button("New Note", systemImage: "square.and.pencil") { state.newNote(model) }
+                .help("New note (⌘N)")
+        }
+        .labelStyle(.iconOnly)
+        .buttonStyle(.borderless)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 9)
+    }
+
+    private var searchField: some View {
+        @Bindable var shell = state.shell
+        return HStack(spacing: 5) {
+            Image(systemName: "magnifyingglass").foregroundStyle(.secondary).accessibilityHidden(true)
+            TextField("Search notes and todos", text: $shell.searchText)
+                .textFieldStyle(.plain)
+                .focused($searching)
+            if !shell.searchText.isEmpty {
+                Button("Clear", systemImage: "xmark.circle.fill") { shell.searchText = "" }
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 5)
+        .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 7))
+        .help("Search (⌘F)")
+    }
+
+    // MARK: List and details
+
+    /// Both panes keep their identity in either arrangement, so resizing never closes the note being written.
+    private func panes(width: CGFloat) -> some View {
+        let narrow = width < Self.twoPanes
+        let listWidth = narrow ? width : min(max(savedListWidth, 220), width - 340)
+        let showsDetail = !narrow || state.shell.detail != nil
+        return ZStack(alignment: .topLeading) {
+            list
+                .frame(width: listWidth)
+                .accessibilityHidden(narrow && showsDetail)
+            detail
+                .frame(width: narrow ? width : width - listWidth)
+                .background(Color(nsColor: .textBackgroundColor))
+                .overlay(alignment: .leading) { if !narrow { divider(listWidth) } }
+                .offset(x: narrow ? 0 : listWidth)
+                .opacity(showsDetail ? 1 : 0)
+                .allowsHitTesting(showsDetail)
+                .accessibilityHidden(!showsDetail)
+        }
+    }
+
+    /// Drag it to share the width differently.
+    private func divider(_ listWidth: CGFloat) -> some View {
+        Rectangle()
+            .fill(.separator)
+            .frame(width: 1)
+            .overlay {
+                Color.clear
+                    .frame(width: 9)
+                    .contentShape(Rectangle())
+                    .pointerStyle(.columnResize)
+                    .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .global).onChanged { drag in
+                        savedListWidth = max(drag.location.x, 220)
+                    })
+            }
+    }
+
+    @ViewBuilder private var list: some View {
+        if !SearchQuery(state.shell.searchText).isEmpty {
+            SearchResults(text: state.shell.searchText)
+                .menuBarList()
+        } else {
+            VStack(spacing: 0) {
+                MenuBarScopeBar(state: state)
+                switch state.tab {
+                case .todos:
+                    MenuBarTodoList(state: state)
+                        .menuBarList()
+                case .notes:
+                    NoteListContent(selection: state.folder.map { .folder($0) } ?? .allNotes)
+                        .menuBarList()
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private var detail: some View {
+        switch state.shell.detail {
+        case .note(let id): NoteEditorView(noteID: id, showsActionBar: true).id(id)
+        case .todo(let id): TodoDetailView(todoID: id, isCompact: true).scrollContentBackground(.hidden).id(id)
+        case nil:
+            Group {
+                switch state.tab {
+                case .todos: ContentUnavailableView("No Todo Selected", systemImage: "checklist", description: Text("Choose a todo to see its details."))
+                case .notes: ContentUnavailableView("No Note Selected", systemImage: "note.text", description: Text("Choose a note to read or edit it, or press ⌘N for a new one."))
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+    }
+
+    // MARK: Messages
+
+    private var toasts: some View {
+        ZStack {
+            if let toast = model.deletionToast {
+                HStack(spacing: 12) {
+                    Image(systemName: "trash").foregroundStyle(.secondary)
+                    Text("Deleted “\(toast.title)”").lineLimit(1)
+                    Button("Undo") {
+                        model.undoDeletion(toast)
+                        state.shell.detail = toast.item
+                    }
+                    .fontWeight(.semibold)
+                    .buttonStyle(.borderless)
+                }
+                .font(.callout)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 10)
+                .glassEffect(.regular, in: Capsule())
+                .padding(12)
+                .transition(.opacity)
+            } else {
+                CompletionToastView()
+            }
+        }
+        .animation(.snappy(duration: 0.2), value: model.deletionToast)
+    }
+
+    /// The main window shows errors as alerts; it may not be open.
+    private func errorBar(_ message: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+            Text(message).font(.callout).lineLimit(3)
+            Spacer(minLength: 0)
+            Button("Dismiss", systemImage: "xmark") { model.errorMessage = nil }
+                .labelStyle(.iconOnly)
+                .buttonStyle(.borderless)
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
+        .background(.orange.opacity(0.12))
     }
 
-    private func sectionHeader(_ title: LocalizedStringKey, count: Int?) -> some View {
-        HStack {
-            Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
+    // MARK: Footer
+
+    private var footer: some View {
+        HStack(spacing: 12) {
+            SyncStatusView()
+                .menuStyle(.button)
             Spacer()
-            if let count, count > 0 {
-                Text(count, format: .number).font(.caption).foregroundStyle(.secondary).monospacedDigit()
+            Button("Open Notebook", systemImage: "macwindow", action: openMainWindow)
+                .labelStyle(.titleAndIcon)
+                .help("Continue in the main window (⌘O)")
+            Menu("More", systemImage: "gearshape") {
+                Button("Settings…", action: openSettings)
+                Divider()
+                Button("Quit Notebook") { NSApp.terminate(nil) }
             }
+            .menuIndicator(.hidden)
+            .menuStyle(.button)
+            .labelStyle(.iconOnly)
+            .fixedSize()
         }
-    }
-
-    private func projectTitle(_ todo: TodoItem) -> String? {
-        guard let id = todo.projectID else { return nil }
-        return projects.first { $0.recordID == id }?.title
+        .buttonStyle(.borderless)
+        .controlSize(.small)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 6)
     }
 }
 
-/// A clickable row with a hover highlight. Buttons inside it (a todo's checkbox) keep working.
-private struct MenuBarRow<Content: View>: View {
-    let action: () -> Void
-    @ViewBuilder let content: () -> Content
-    @State private var hovering = false
+extension View {
+    /// The popup's lists sit on its background, with rows closer together than in the main window.
+    fileprivate func menuBarList() -> some View {
+        listStyle(.sidebar)
+            .scrollContentBackground(.hidden)
+            .environment(\.defaultMinListRowHeight, 24)
+    }
+}
+
+/// The slim bar over a note or todo in the popup, which has no toolbar: a line about it, then its actions.
+struct DetailActionBar<Info: View, Actions: View>: View {
+    @ViewBuilder let info: () -> Info
+    @ViewBuilder let actions: () -> Actions
 
     var body: some View {
-        content()
-            .padding(.horizontal, 6)
-            .padding(.vertical, 4)
-            .contentShape(Rectangle())
-            .background(hovering ? Color.primary.opacity(0.07) : .clear, in: RoundedRectangle(cornerRadius: 6))
-            .onHover { hovering = $0 }
-            .onTapGesture(perform: action)
-            .accessibilityAction(named: Text("Open in Notebook"), action)
-    }
-}
-
-/// "New todo" for the popover: quick-add text with chips; Return adds to the Inbox (or wherever the
-/// text says) and keeps the field ready for the next one.
-private struct MenuBarQuickAdd: View {
-    @Environment(AppModel.self) private var model
-    @State private var text = ""
-    @State private var ignoring: Set<String> = []
-    @State private var added: String?
-    @FocusState private var focused: Bool
-
-    var body: some View {
-        let parse = model.quickAddParser(ignoring: ignoring).parse(text)
-        VStack(alignment: .leading, spacing: 6) {
-            HStack {
-                Image(systemName: "plus.circle.fill").foregroundStyle(.tint).imageScale(.large)
-                TextField("New todo", text: $text)
-                    .textFieldStyle(.plain)
-                    .font(.title3)
-                    .focused($focused)
-                    .onSubmit { add(parse) }
-            }
-            if !parse.tokens.isEmpty {
-                QuickAddChips(result: parse) { ignoring.formUnion($0.map { $0.lowercased() }) }
-                    .padding(.leading, 28)
-            } else if let added {
-                Label("Added to \(added)", systemImage: "checkmark")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .padding(.leading, 28)
-                    .transition(.opacity)
-            }
+        HStack(spacing: 10) {
+            info()
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+            Spacer(minLength: 0)
+            HStack(spacing: 10, content: actions)
+                .labelStyle(.iconOnly)
+                .buttonStyle(.borderless)
+                .menuStyle(.button)
+                .menuIndicator(.hidden)
+                .fixedSize()
         }
-        .animation(.snappy(duration: 0.15), value: parse.tokens.isEmpty)
-        .animation(.snappy(duration: 0.15), value: added)
-        .onChange(of: text) { if text.isEmpty { ignoring = [] } else { added = nil } }
-        .onAppear { focused = true }
-    }
-
-    private func add(_ parse: QuickAddResult) {
-        guard let id = model.createTodo(title: text, in: nil, parse: parse) else { return }
-        text = ""
-        ignoring = []
-        added = model.destinationName(ofTodo: id)
-        Task { await model.syncNow() }
-    }
-}
-
-extension AppModel {
-    /// Where a new todo shows up, for "Added to …" confirmations.
-    func destinationName(ofTodo id: String) -> String {
-        guard let todo = try? store.record(Todo.self, id: id) else { return SmartList.inbox.titleText }
-        if let p = todo.project, let project = try? store.record(Project.self, id: p) {
-            return project.title.orUntitled(String(localized: "Untitled Project"))
-        }
-        if let first = [todo.start?.day, todo.deadline?.day].compactMap({ $0 }).min() {
-            return first <= LocalDate.today() ? SmartList.today.titleText : SmartList.upcoming.titleText
-        }
-        if todo.someday { return SmartList.someday.titleText }
-        return SmartList.inbox.titleText
+        .padding(.leading, 20)
+        .padding(.trailing, 14)
+        .padding(.top, 8)
     }
 }
