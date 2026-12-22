@@ -49,12 +49,15 @@ struct QuickAddChips: View {
         if let deadline = result.deadline {
             out.append(Chip(field: .deadline, symbol: "flag", text: String(localized: "Due \(deadline.displayText)"), color: .red))
         }
+        if let rule = result.recurrence {
+            out.append(Chip(field: .recurrence, symbol: "repeat", text: rule.displayText, color: .teal))
+        }
         if let p = result.priority {
             out.append(Chip(field: .priority, symbol: "exclamationmark", text: p.title, color: p.color))
         }
         if let id = result.projectID {
             let title = (try? model.store.record(Project.self, id: id))?.title ?? ""
-            out.append(Chip(field: .project, symbol: "folder", text: title.orUntitled(String(localized: "Untitled Project")), color: .accentColor))
+            out.append(Chip(field: .project, symbol: "folder", text: title.orUntitled(String(localized: "Untitled Project")), color: model.appearance.accentColor))
         }
         for tag in result.tags {
             out.append(Chip(field: .tag(tag), symbol: "number", text: tag, color: .purple))
@@ -124,13 +127,22 @@ struct ScheduleSheet: View {
 /// "Completed “…” · Undo", floating at the bottom of the window for a few seconds.
 struct CompletionToastView: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         ZStack {
             if let toast = model.completionToast {
                 HStack(spacing: 12) {
                     Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
-                    Text("Completed “\(toast.title)”").lineLimit(1)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("Completed “\(toast.title)”").lineLimit(1)
+                        if let next = toast.next {
+                            Label("Next: \(next)", systemImage: "repeat")
+                                .labelStyle(CompactLabelStyle())
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
                     Button("Undo") { model.reopen(toast.todoID) }
                         .fontWeight(.semibold)
                         .buttonStyle(.borderless)
@@ -140,7 +152,7 @@ struct CompletionToastView: View {
                 .padding(.vertical, 10)
                 .glassEffect(.regular, in: Capsule())
                 .padding(.bottom, 12)
-                .transition(.move(edge: .bottom).combined(with: .opacity))
+                .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
             }
         }
         .animation(.snappy(duration: 0.25), value: model.completionToast)

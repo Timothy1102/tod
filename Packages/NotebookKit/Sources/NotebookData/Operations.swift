@@ -6,7 +6,7 @@ import SwiftData
 // Everything goes through `save`, so each change is marked dirty and synced like any other edit.
 
 /// A tag and how many live notes and todos use it.
-public struct TagUsage: Hashable, Sendable, Identifiable {
+public struct TagUsage: Codable, Hashable, Sendable, Identifiable {
     public var name: String
     public var notes: Int
     public var todos: Int
@@ -185,7 +185,8 @@ extension IndexStore {
                 usage[t.lowercased()] = u
             }
         }
-        for n in try context.fetch(FetchDescriptor<NoteItem>(predicate: #Predicate { $0.deletedAt == nil })) { add(n.tags, note: true) }
+        let notes = FetchDescriptor<NoteItem>(predicate: #Predicate { $0.deletedAt == nil && $0.tagText != "" })
+        for n in try context.fetch(notes) { add(n.tags, note: true) }
         for t in try context.fetch(FetchDescriptor<TodoItem>(predicate: #Predicate { $0.deletedAt == nil })) { add(t.tags, note: false) }
         return usage.values.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
     }

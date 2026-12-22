@@ -3,6 +3,30 @@ import NotebookData
 import SwiftData
 import SwiftUI
 
+/// "From “Meeting notes”": opens the note a todo was made from. Nothing if the note is gone.
+private struct SourceNoteButton: View {
+    let open: () -> Void
+    @Query private var notes: [NoteItem]
+
+    init(noteID: String, open: @escaping () -> Void) {
+        self.open = open
+        _notes = Query(filter: #Predicate { $0.recordID == noteID && $0.deletedAt == nil })
+    }
+
+    var body: some View {
+        if let note = notes.first {
+            Button(action: open) {
+                Label {
+                    Text("From “\(note.title.orUntitled())”")
+                } icon: {
+                    Image(systemName: "note.text")
+                }
+            }
+            .help("Open the note this todo was made from. Completing or renaming the todo updates its line there.")
+        }
+    }
+}
+
 /// Every field of one todo. Each change is saved to the index as you make it.
 /// The detail column on the Mac; a sheet on iPhone.
 struct TodoDetailView: View {
@@ -13,8 +37,6 @@ struct TodoDetailView: View {
     @Environment(\.undoManager) private var undoManager
     @Query private var items: [TodoItem]
     @Query(filter: #Predicate<ProjectItem> { $0.deletedAt == nil }) private var projects: [ProjectItem]
-    @Query(filter: #Predicate<NoteItem> { $0.deletedAt == nil }) private var notes: [NoteItem]
-    @Query(filter: #Predicate<TodoItem> { $0.deletedAt == nil }) private var allTodos: [TodoItem]
     @FocusState private var titleFocused: Bool
     @State private var showingHistory = false
     /// Bumped after a restore so the text fields reload from the store (see NoteEditorView).
@@ -62,7 +84,7 @@ struct TodoDetailView: View {
                     } label: {
                         Image(systemName: todo.isOpen ? "circle" : "checkmark.circle.fill")
                             .font(.title2)
-                            .foregroundStyle(todo.isOpen ? Color.secondary : Color.accentColor)
+                            .foregroundStyle(todo.isOpen ? Color.secondary : model.appearance.accentColor)
                             .contentTransition(.symbolEffect(.replace))
                     }
                     .buttonStyle(.borderless)
@@ -76,17 +98,8 @@ struct TodoDetailView: View {
                     model.update(Todo.self, id: todoID) { $0.body = new }
                 }
                 .lineLimit(3...)
-                if let noteID = todo.sourceNoteID, let note = notes.first(where: { $0.recordID == noteID }) {
-                    Button {
-                        openSourceNote(noteID)
-                    } label: {
-                        Label {
-                            Text("From “\(note.title.orUntitled())”")
-                        } icon: {
-                            Image(systemName: "note.text")
-                        }
-                    }
-                    .help("Open the note this todo was made from. Completing or renaming the todo updates its line there.")
+                if let noteID = todo.sourceNoteID {
+                    SourceNoteButton(noteID: noteID) { openSourceNote(noteID) }
                 }
             }
 
@@ -104,6 +117,10 @@ struct TodoDetailView: View {
                 Toggle(isOn: Binding(get: { todo.someday }, set: { v in model.update(Todo.self, id: todoID) { $0.someday = v; if v { $0.start = nil } } })) {
                     Label("Someday", systemImage: "archivebox")
                 }
+            }
+
+            if todo.parentID == nil {
+                RepeatSection(todoID: todoID)
             }
 
             RemindersSection(todoID: todoID)
@@ -128,7 +145,7 @@ struct TodoDetailView: View {
             }
 
             Section("Tags") {
-                TagsField(tags: todo.tags, suggestions: TagUsage.from(notes: notes, todos: allTodos).map(\.name)) { new in
+                TagsField(tags: todo.tags, suggestions: model.stats.tags.map(\.name)) { new in
                     model.update(Todo.self, id: todoID) { $0.tags = new }
                 }
             }
@@ -202,7 +219,7 @@ struct SubtasksSection: View {
                         model.setTodoDone(sub.recordID, sub.isOpen)
                     } label: {
                         Image(systemName: sub.isOpen ? "circle" : "checkmark.circle.fill")
-                            .foregroundStyle(sub.isOpen ? Color.secondary : Color.accentColor)
+                            .foregroundStyle(sub.isOpen ? Color.secondary : model.appearance.accentColor)
                             .contentTransition(.symbolEffect(.replace))
                     }
                     .buttonStyle(.borderless)
@@ -231,7 +248,7 @@ struct SubtasksSection: View {
                 model.perform { try model.store.moveTodos(subtasks.sortedByOrder().map(\.recordID), fromOffsets: offsets, toOffset: destination) }
             }
             HStack {
-                Image(systemName: "plus").foregroundStyle(.tint)
+                Image(systemName: "plus").foregroundStyle(.tint).accessibilityHidden(true)
                 TextField("Add subtask", text: $newTitle)
                     .focused($adding)
                     .submitLabel(.next)
@@ -426,9 +443,10 @@ struct TodoInlineEditor: View {
                     } label: {
                         Image(systemName: todo.isOpen ? "circle" : "checkmark.circle.fill")
                             .font(.title3)
-                            .foregroundStyle(todo.isOpen ? Color.secondary : Color.accentColor)
+                            .foregroundStyle(todo.isOpen ? Color.secondary : model.appearance.accentColor)
                     }
                     .buttonStyle(.borderless)
+                    .accessibilityLabel(todo.isOpen ? Text("Mark as done") : Text("Mark as not done"))
                     DraftText(value: todo.title, prompt: "Title", focus: $titleFocused) { new in
                         model.update(Todo.self, id: todoID) { $0.title = new }
                     }
@@ -456,6 +474,11 @@ struct TodoInlineEditor: View {
                     } label: {
                         Label(todo.deadlineDate.map { String(localized: "Due \($0.displayText)") } ?? String(localized: "Deadline"),
                               systemImage: "flag")
+                    }
+                    Menu {
+                        RepeatMenuItems(current: model.repeatRule(of: todo)) { model.setRepeat(todoID, $0) }
+                    } label: {
+                        Label(model.repeatRule(of: todo)?.displayText ?? String(localized: "Repeat"), systemImage: "repeat")
                     }
                     Menu {
                         Picker("Priority", selection: Binding(get: { todo.priority }, set: { p in model.update(Todo.self, id: todoID) { $0.priority = p } })) {

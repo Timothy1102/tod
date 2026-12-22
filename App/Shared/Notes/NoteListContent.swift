@@ -9,9 +9,20 @@ struct NoteListContent: View {
 
     @Environment(AppModel.self) private var model
     @Environment(ShellState.self) private var shell
-    @Query(filter: #Predicate<NoteItem> { $0.deletedAt == nil }) private var notes: [NoteItem]
+    @Query private var notes: [NoteItem]
     @Query(filter: #Predicate<FolderItem> { $0.deletedAt == nil }) private var folders: [FolderItem]
     @AppStorage("noteSort") private var sort: NoteSort = .edited
+
+    init(selection: ListSelection) {
+        self.selection = selection
+        // Reads no more notes than the list needs; `belongs` makes the exact choice.
+        _notes = switch selection {
+        case .folder(let id): Query(filter: #Predicate { $0.deletedAt == nil && $0.folderID == id })
+        case .archive: Query(filter: #Predicate { $0.deletedAt == nil && $0.archived })
+        case .templates: Query(filter: #Predicate { $0.deletedAt == nil && $0.templateRaw != nil })
+        default: Query(filter: #Predicate { $0.deletedAt == nil })
+        }
+    }
 
     var body: some View {
         let shown = sorted(notes.filter(belongs))

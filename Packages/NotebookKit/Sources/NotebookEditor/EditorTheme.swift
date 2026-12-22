@@ -13,17 +13,18 @@ import AppKit
 final class EditorTheme {
     nonisolated static let maxIndent = 6
 
+    let style: EditorStyle
     let bodyFont: PlatformFont
+    let accent: PlatformColor
     var bodySize: CGFloat { bodyFont.pointSize }
     /// Pictures of the note's images, loaded in the background.
     let images = AttachmentImages()
 
-    init(bodyFont: PlatformFont? = nil) {
-        #if canImport(UIKit)
-        self.bodyFont = bodyFont ?? UIFont.preferredFont(forTextStyle: .body)
-        #else
-        self.bodyFont = bodyFont ?? NSFont.systemFont(ofSize: 14)
-        #endif
+    init(style: EditorStyle = EditorStyle()) {
+        self.style = style
+        bodyFont = style.font(ofSize: style.size)
+        accent = style.accentColor
+        images.accent = accent
     }
 
     // MARK: Metrics
@@ -51,7 +52,7 @@ final class EditorTheme {
         switch block.kind {
         case .heading(let level):
             let scale: CGFloat = level <= 1 ? 1.6 : level == 2 ? 1.32 : 1.13
-            base = PlatformFont.systemFont(ofSize: (bodySize * scale).rounded(), weight: level <= 2 ? .bold : .semibold)
+            base = style.font(ofSize: (bodySize * scale).rounded(), weight: level <= 2 ? .bold : .semibold)
         case .code:
             return PlatformFont.monospacedSystemFont(ofSize: (bodySize * 0.88).rounded(), weight: .regular)
         default:
@@ -86,7 +87,6 @@ final class EditorTheme {
     static let text = UIColor.label
     static let secondaryText = UIColor.secondaryLabel
     static let tertiaryText = UIColor.tertiaryLabel
-    static var accent: UIColor { .tintColor }
     static let codeFill = UIColor.secondarySystemFill
     static let inlineCodeFill = UIColor.tertiarySystemFill
     static let separator = UIColor.separator
@@ -94,7 +94,6 @@ final class EditorTheme {
     static let text = NSColor.labelColor
     static let secondaryText = NSColor.secondaryLabelColor
     static let tertiaryText = NSColor.tertiaryLabelColor
-    static var accent: NSColor { .controlAccentColor }
     static let codeFill = NSColor.quaternaryLabelColor.withAlphaComponent(0.12)
     static let inlineCodeFill = NSColor.quaternaryLabelColor.withAlphaComponent(0.16)
     static let separator = NSColor.separatorColor
@@ -153,6 +152,14 @@ final class EditorTheme {
             .paragraphStyle: paragraphStyle(for: block, codeShape: codeShape),
         ]
         if let listNumber { a[.nbListNumber] = listNumber }
+        #if canImport(UIKit)
+        // VoiceOver: headings are in the rotor and announced with their level.
+        if case .heading(let level) = block.kind { a[.accessibilityTextHeadingLevel] = level }
+        // Boxes are drawn, not text, so their state is spoken from here.
+        if case .checklist(let checked) = block.kind {
+            a[.accessibilityTextCustom] = [checked ? String(localized: "Checked") : String(localized: "Not checked")]
+        }
+        #endif
         if block.isCode { a[.nbCodeShape] = codeShape }
 
         var color: PlatformColor = Self.text
@@ -165,7 +172,7 @@ final class EditorTheme {
         if marks.contains(.code) { a[.backgroundColor] = Self.inlineCodeFill }
         if let link, block.kind.hasInlineMarks {
             a[.nbLink] = link
-            color = Self.accent
+            color = accent
             a[.underlineStyle] = NSUnderlineStyle.single.rawValue
             // Clicks on links are handled by the editor (`EditorEngine.link(at:)`); `.link` makes the
             // Mac show the pointing hand and lets the text view report the click.
@@ -184,7 +191,7 @@ final class EditorTheme {
 
     /// `[[Title]]` text: drawn like a link.
     func styleWikiLink(_ title: String, into a: inout [NSAttributedString.Key: Any]) {
-        a[.foregroundColor] = Self.accent
+        a[.foregroundColor] = accent
         a[.underlineStyle] = NSUnderlineStyle.single.rawValue
         var c = URLComponents()
         c.scheme = "x-notebook-wiki"

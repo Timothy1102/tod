@@ -51,6 +51,7 @@ public enum VersionReason: String, Sendable, Codable {
 /// engine is busy with the file system is never overwritten.
 public protocol LocalRecordStore: Sendable {
     func dirtyRecords() async throws -> [StoredRecord]
+    /// Hash and stamp of every record. `snapshot` may be left out (it is large): get it from `record(_:)`.
     func syncStates() async throws -> [RecordPath: SyncState]
     func record(_ path: RecordPath) async throws -> StoredRecord?
 
@@ -62,6 +63,9 @@ public protocol LocalRecordStore: Sendable {
     /// (returns false; the next pass will merge).
     func applyRemote(_ path: RecordPath, content: RecordFile, sync: SyncState) async throws -> Bool
 
+    /// `applyRemote` for several records at once. Returns those that were applied.
+    func applyRemote(_ changes: [RemoteChange]) async throws -> [RecordPath]
+
     func updateSyncState(_ path: RecordPath, _ sync: SyncState) async throws
 
     /// Removes a clean record (its file is gone). Returns false, changing nothing, if it is dirty.
@@ -72,6 +76,27 @@ public protocol LocalRecordStore: Sendable {
 
     /// Version history (local only, not synced).
     func saveVersion(_ path: RecordPath, content: RecordFile, reason: VersionReason, date: Date) async throws
+}
+
+/// A record read from the folder, to put into the index.
+public struct RemoteChange: Sendable, Hashable {
+    public var path: RecordPath
+    public var content: RecordFile
+    public var sync: SyncState
+
+    public init(path: RecordPath, content: RecordFile, sync: SyncState) {
+        self.path = path
+        self.content = content
+        self.sync = sync
+    }
+}
+
+extension LocalRecordStore {
+    public func applyRemote(_ changes: [RemoteChange]) async throws -> [RecordPath] {
+        var applied: [RecordPath] = []
+        for c in changes where try await applyRemote(c.path, content: c.content, sync: c.sync) { applied.append(c.path) }
+        return applied
+    }
 }
 
 /// A simple store, used by tests and as a reference implementation of the contract.

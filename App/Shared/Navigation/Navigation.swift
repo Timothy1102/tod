@@ -11,6 +11,9 @@ enum ListSelection: Hashable {
     case allNotes
     case folder(String)
     case project(String)
+    case area(String)
+    /// A saved filter.
+    case filter(String)
     case tag(String)
     case archive
     /// Note templates.
@@ -20,7 +23,7 @@ enum ListSelection: Hashable {
     /// New todos created while this list is shown land in it.
     var showsTodos: Bool {
         switch self {
-        case .smart, .project: true
+        case .smart, .project, .area, .filter: true
         default: false
         }
     }
@@ -73,6 +76,8 @@ final class ShellState {
     var expandedTodo: String?
     /// iPhone: the todo shown in the detail sheet.
     var todoSheet: String?
+    /// Mac: the command palette (⌘K) is open.
+    var isPaletteShown = false
     /// iPhone: the todo whose "When" is being chosen (from a swipe action).
     var scheduling: String?
 
@@ -138,6 +143,8 @@ extension AppModel {
             default: break
             }
             (parse ?? quickAddParser().parse(text)).apply(to: &todo)
+            // After the text, so it only fills in what was not typed.
+            if case .filter(let id) = context { try store.record(SavedFilter.self, id: id)?.filter.prefill(&todo) }
             try store.save(todo)
             return todo.id
         } catch {
@@ -157,9 +164,10 @@ extension AppModel {
     }
 
     @discardableResult
-    func createProject(named name: String) -> String? {
+    func createProject(named name: String, area: String? = nil) -> String? {
         do {
-            let p = Project(title: name, order: try store.orderAfterLast(ProjectItem.self, key: \.order))
+            var p = Project(title: name, order: try store.orderAfterLast(ProjectItem.self, key: \.order))
+            p.area = area
             try store.save(p)
             return p.id
         } catch {
@@ -226,6 +234,51 @@ enum ScheduleChoice: Hashable {
 }
 
 extension ShellState {
+    /// Goes to a list: selects it in the sidebar on the Mac, opens it on its tab on iPhone.
+    func show(_ list: ListSelection) {
+        #if os(macOS)
+        selection = list
+        detail = nil
+        searchText = ""
+        #else
+        let tab: PhoneTab = list.showsTodos ? .todos : .notes
+        self.tab = tab
+        paths[tab] = [.list(list)]
+        #endif
+    }
+
+    /// A new note in the list being shown, if it holds notes.
+    func newNote(_ model: AppModel) {
+        #if os(iOS)
+        if let id = model.createNote(in: nil) { open(.note(id)) }
+        #else
+        let fits: Bool = switch selection { case .allNotes, .folder, .tag: true; default: false }
+        guard let id = model.createNote(in: fits ? selection : nil) else { return }
+        if !fits { selection = .allNotes }
+        searchText = ""
+        detail = .note(id)
+        #endif
+    }
+
+    /// Puts the cursor in the "New todo" field of the list being shown, or the Inbox's.
+    func newTodo() {
+        #if os(iOS)
+        isQuickAddPresented = true
+        #else
+        let fits: Bool = switch selection { case .smart(let l): l != .logbook; case .project, .tag, .filter: true; default: false }
+        if !fits {
+            selection = .smart(.inbox)
+            detail = nil
+        }
+        searchText = ""
+        // Let a newly shown list appear before asking its field for focus.
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(80))
+            focusNewTodo += 1
+        }
+        #endif
+    }
+
     /// Shows a list, a search or quick add asked for by a link, widget or shortcut.
     /// (Notes and todos arrive through `open(_:)`.)
     func show(_ link: DeepLink) {

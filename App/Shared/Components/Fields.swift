@@ -158,8 +158,10 @@ struct PlanDateField: View {
     var body: some View {
         HStack {
             Label(label, systemImage: systemImage)
+                .labelStyle(.titleAndIcon)
                 .lineLimit(1)
-                .fixedSize()
+                .minimumScaleFactor(0.8)
+                .layoutPriority(1)
             Spacer(minLength: 4)
             if let value {
                 DatePicker(

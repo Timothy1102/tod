@@ -9,7 +9,8 @@ struct ContentListView: View {
 
     var body: some View {
         switch selection {
-        case .smart, .project: TodoListContent(selection: selection)
+        case .smart, .project, .filter: TodoListContent(selection: selection)
+        case .area(let id): AreaContent(areaID: id)
         case .allNotes, .folder, .archive, .templates: NoteListContent(selection: selection)
         case .tag(let tag): TagContent(tag: tag)
         case .trash: TrashContent()
@@ -23,7 +24,13 @@ struct TagContent: View {
     @Environment(AppModel.self) private var model
     @Environment(ShellState.self) private var shell
     @Query(filter: #Predicate<TodoItem> { $0.deletedAt == nil && $0.parentID == nil }, sort: \TodoItem.order) private var todos: [TodoItem]
-    @Query(filter: #Predicate<NoteItem> { $0.deletedAt == nil }, sort: \NoteItem.updated, order: .reverse) private var notes: [NoteItem]
+    @Query private var notes: [NoteItem]
+
+    init(tag: String) {
+        self.tag = tag
+        let key = NoteItem.tagKey(tag)
+        _notes = Query(filter: #Predicate { $0.deletedAt == nil && $0.tagText.contains(key) }, sort: \NoteItem.updated, order: .reverse)
+    }
 
     var body: some View {
         let key = tag.lowercased()
@@ -63,7 +70,7 @@ struct TagContent: View {
     }
 }
 
-/// Deleted notes, todos, projects and folders, with Restore and Delete Now.
+/// Deleted notes, todos, projects, areas, filters and folders, with Restore and Delete Now.
 /// Files are removed for good after 30 days, or right away when you delete them here.
 struct TrashContent: View {
     @Environment(AppModel.self) private var model
@@ -72,6 +79,8 @@ struct TrashContent: View {
     @Query(filter: #Predicate<TodoItem> { $0.deletedAt != nil }, sort: \TodoItem.deletedAt, order: .reverse) private var allTodos: [TodoItem]
     @Query(filter: #Predicate<ProjectItem> { $0.deletedAt != nil }) private var allProjects: [ProjectItem]
     @Query(filter: #Predicate<FolderItem> { $0.deletedAt != nil }) private var allFolders: [FolderItem]
+    @Query(filter: #Predicate<AreaItem> { $0.deletedAt != nil }) private var allAreas: [AreaItem]
+    @Query(filter: #Predicate<FilterItem> { $0.deletedAt != nil }) private var allFilters: [FilterItem]
 
     var body: some View {
         // Items being removed for good disappear at once, before the sync pass finishes.
@@ -80,7 +89,9 @@ struct TrashContent: View {
         let todos = allTodos.filter { !gone.contains(RecordPath(.todo, $0.recordID)) }
         let projects = allProjects.filter { !gone.contains(RecordPath(.project, $0.recordID)) }
         let folders = allFolders.filter { !gone.contains(RecordPath(.folder, $0.recordID)) }
-        let total = notes.count + todos.count + projects.count + folders.count
+        let areas = allAreas.filter { !gone.contains(RecordPath(.area, $0.recordID)) }
+        let filters = allFilters.filter { !gone.contains(RecordPath(.filter, $0.recordID)) }
+        let total = notes.count + todos.count + projects.count + folders.count + areas.count + filters.count
         List {
             if !folders.isEmpty {
                 Section("Folders") {
@@ -98,6 +109,26 @@ struct TrashContent: View {
                         row(Label(p.title.orUntitled(String(localized: "Untitled Project")), systemImage: "folder.badge.gearshape"), deleted: p.deletedAt,
                             path: RecordPath(.project, p.recordID)) {
                             model.perform { try model.store.restore(Project.self, id: p.recordID) }
+                        }
+                    }
+                }
+            }
+            if !areas.isEmpty {
+                Section("Areas") {
+                    ForEach(areas) { a in
+                        row(Label(a.name.orUntitled(String(localized: "Untitled Area")), systemImage: "square.grid.2x2"), deleted: a.deletedAt,
+                            path: RecordPath(.area, a.recordID)) {
+                            model.perform { try model.store.restore(Area.self, id: a.recordID) }
+                        }
+                    }
+                }
+            }
+            if !filters.isEmpty {
+                Section("Filters") {
+                    ForEach(filters) { f in
+                        row(Label(f.name.orUntitled(String(localized: "Untitled Filter")), systemImage: "line.3.horizontal.decrease.circle"),
+                            deleted: f.deletedAt, path: RecordPath(.filter, f.recordID)) {
+                            model.perform { try model.store.restore(SavedFilter.self, id: f.recordID) }
                         }
                     }
                 }
@@ -188,6 +219,7 @@ struct TrashContent: View {
 /// Archived notes are included and labelled; trashed records are not.
 struct SearchResults: View {
     let query: SearchQuery
+    @Query private var titleNotes: [NoteItem]
     @Query private var notes: [NoteItem]
     @Query private var todos: [TodoItem]
     @Query private var projects: [ProjectItem]
@@ -196,13 +228,14 @@ struct SearchResults: View {
     init(text: String) {
         let query = SearchQuery(text)
         self.query = query
-        _notes = Query(filter: query.notePredicate, sort: \NoteItem.updated, order: .reverse)
+        _titleNotes = Query(query.noteTitleFetch)
+        _notes = Query(query.noteFetch)
         _todos = Query(filter: query.todoPredicate, sort: \TodoItem.updated, order: .reverse)
         _projects = Query(filter: query.projectPredicate, sort: \ProjectItem.updated, order: .reverse)
     }
 
     var body: some View {
-        let m = SearchMatches(query: query, notes: notes, todos: todos, projects: projects)
+        let m = SearchMatches(query: query, titleNotes: titleNotes, notes: notes, todos: todos, projects: projects)
         let today = LocalDate.today()
         ItemList {
             if !m.projects.isEmpty {
@@ -218,8 +251,12 @@ struct SearchResults: View {
                 }
             }
             if !m.notes.isEmpty {
-                Section("Notes") {
+                Section {
                     ForEach(m.notes) { NoteLinkRow(note: $0, highlight: query) }
+                } header: {
+                    Text("Notes")
+                } footer: {
+                    if m.hasMoreNotes { Text("These are the newest matches. Add a word to find older ones.") }
                 }
             }
         }

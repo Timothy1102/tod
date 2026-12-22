@@ -86,7 +86,7 @@ public actor SyncEngine {
         // 2. iCloud-level conflicts
         for e in entries.values where e.hasConflicts && e.isDownloaded {
             do {
-                try await resolveFileConflicts(e.path, base: states[e.path]?.snapshot, report: &report)
+                try await resolveFileConflicts(e.path, base: try await store.record(e.path)?.sync.snapshot, report: &report)
             } catch {
                 report.failures[e.path] = "conflict resolution: \(error)"
             }
@@ -94,7 +94,8 @@ public actor SyncEngine {
 
         // 3. Push dirty records
         var handled = Set<RecordPath>()
-        for rec in try await store.dirtyRecords() {
+        let dirty = try await store.dirtyRecords()
+        for rec in dirty {
             handled.insert(rec.path)
             do {
                 try await push(rec, entry: entries[rec.path], report: &report)
@@ -102,9 +103,10 @@ public actor SyncEngine {
                 report.failures[rec.path] = "write: \(error)"
             }
         }
-        states = try await store.syncStates()
+        if !dirty.isEmpty { states = try await store.syncStates() }
 
-        // 4. Pull changed files
+        // 4. Pull changed files, handed to the index in batches
+        var changes: [RemoteChange] = []
         for (path, e) in entries.sorted(by: { $0.key < $1.key }) where !handled.contains(path) {
             guard e.isDownloaded else {
                 folder.requestDownload(path)
@@ -114,11 +116,13 @@ public actor SyncEngine {
             let st = states[path]
             if let st, st.hash != nil, st.stamp != nil, st.stamp == e.stamp { continue }
             do {
-                try await pull(path, known: st, report: &report)
+                if let change = try await pull(path, known: st) { changes.append(change) }
             } catch {
                 report.failures[path] = "read: \(error)"
             }
+            if changes.count >= Self.batchSize { await apply(&changes, report: &report) }
         }
+        await apply(&changes, report: &report)
 
         // 5. Files that disappeared
         let missing = states.filter { path, st in
@@ -221,20 +225,35 @@ public actor SyncEngine {
         // Still racing after several attempts: leave it dirty; the next pass merges again.
     }
 
-    private func pull(_ path: RecordPath, known: SyncState?, report: inout SyncReport) async throws {
+    /// Records per index update: few enough that the main actor is only held for a moment.
+    private static let batchSize = 25
+
+    private func apply(_ changes: inout [RemoteChange], report: inout SyncReport) async {
+        guard !changes.isEmpty else { return }
+        do {
+            report.applied += try await store.applyRemote(changes)
+        } catch {
+            for c in changes { report.failures[c.path] = "read: \(error)" }
+        }
+        changes = []
+    }
+
+    /// Reads a file whose stamp changed. Nil if its content is what we last synced.
+    private func pull(_ path: RecordPath, known: SyncState?) async throws -> RemoteChange? {
         let (data, stamp) = try folder.read(path)
         let hash = ContentHash.of(data)
         if let known, known.hash == hash {
-            try await store.updateSyncState(path, SyncState(hash: hash, snapshot: known.snapshot, stamp: stamp))
-            return
+            if var sync = try await store.record(path)?.sync {
+                sync.stamp = stamp
+                try await store.updateSyncState(path, sync)
+            }
+            return nil
         }
         var file = try RecordCodec.decode(data, kind: path.kind)
         let snapshot = file
         // The file name is the identity; a copied file must not claim another record's id.
         if file["id"]?.scalarText != path.id { file["id"] = .string(path.id) }
-        if try await store.applyRemote(path, content: file, sync: SyncState(hash: hash, snapshot: snapshot, stamp: stamp)) {
-            report.applied.append(path)
-        }
+        return RemoteChange(path: path, content: file, sync: SyncState(hash: hash, snapshot: snapshot, stamp: stamp))
     }
 
     private func resolveFileConflicts(_ path: RecordPath, base: RecordFile?, report: inout SyncReport) async throws {

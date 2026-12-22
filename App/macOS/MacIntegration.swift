@@ -24,7 +24,7 @@ final class MacIntegration {
     /// The `WindowGroup` id of the main window.
     static let mainWindowID = "main"
 
-    private(set) var capture: QuickCaptureController?
+    private(set) lazy var capture: QuickCaptureController? = model.map { QuickCaptureController(model: $0) }
     /// Captured from a SwiftUI scene, so AppKit code (the panel) can open the main window
     /// even when none is open.
     var openWindow: OpenWindowAction?
@@ -49,10 +49,22 @@ final class MacIntegration {
         // The main window may never open (Dock icon hidden), so start syncing without it.
         model.becameActive()
 
-        let capture = QuickCaptureController(model: model)
-        self.capture = capture
-        KeyboardShortcuts.onKeyDown(for: .quickCapture) { [weak capture] in
-            capture?.toggle()
+        // Built once the launch is over, so that the main window comes first and the panel is ready for the hotkey.
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(300))
+            _ = self.capture
+            KeyboardShortcuts.onKeyDown(for: .quickCapture) { [weak self] in self?.capture?.toggle() }
+        }
+
+        // SwiftUI brings a menu's enabled items up to date only when the menu opens, so a shortcut whose
+        // item started out disabled (no window yet, no todo selected) would do nothing until then.
+        NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+            if event.modifierFlags.contains(.command) {
+                MainActor.assumeIsolated {
+                    for menu in NSApp.mainMenu?.items.compactMap(\.submenu) ?? [] { menu.delegate?.menuNeedsUpdate?(menu) }
+                }
+            }
+            return event
         }
 
         let center = NotificationCenter.default

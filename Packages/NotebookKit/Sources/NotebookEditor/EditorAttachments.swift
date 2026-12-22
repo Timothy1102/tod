@@ -96,7 +96,7 @@ final class NotebookAttachment: NSTextAttachment, @unchecked Sendable {
             if let image = images.image(for: source) { return image }
             return AttachmentDrawing.placeholder(size: bounds.size, text: images.state(for: source).message(alt: alt))
         case .file(_, let name):
-            return AttachmentDrawing.fileChip(size: bounds.size, name: name)
+            return AttachmentDrawing.fileChip(size: bounds.size, name: name, accent: images.accent)
         default:
             return nil
         }
@@ -130,6 +130,8 @@ final class AttachmentImages: @unchecked Sendable {
     private var attempts: [String: Int] = [:]
     /// Where a source's file is (set by the app); nil for sources it can't resolve.
     private var resolve: @Sendable (String) -> URL? = { _ in nil }
+    /// The colour of file icons (set once, before anything is drawn).
+    nonisolated(unsafe) var accent: PlatformColor = .systemBlue
     /// Called on the main thread with a source whose picture (or state) changed.
     var onChange: (@MainActor (String) -> Void)?
 
@@ -245,14 +247,14 @@ enum AttachmentDrawing {
         }
     }
 
-    static func fileChip(size: CGSize, name: String) -> PlatformImage {
+    static func fileChip(size: CGSize, name: String, accent: PlatformColor) -> PlatformImage {
         draw(size) { rect in
             let path = bezierPath(roundedRect: rect.insetBy(dx: 0.5, dy: 0.5), radius: 10)
             EditorPalette.codeFill.setFill()
             path.fill()
             let iconSize: CGFloat = 22
             let iconRect = CGRect(x: 12, y: (rect.height - iconSize) / 2, width: iconSize, height: iconSize)
-            symbol(symbolName(for: name), pointSize: 18, color: EditorPalette.accent)?.draw(in: iconRect)
+            symbol(symbolName(for: name), pointSize: 18, color: accent)?.draw(in: iconRect)
             let ext = (name as NSString).pathExtension.uppercased()
             let title = NSAttributedString(string: name, attributes: [
                 .font: PlatformFont.systemFont(ofSize: 14, weight: .medium), .foregroundColor: EditorPalette.text,
@@ -285,7 +287,7 @@ enum AttachmentDrawing {
             .withTintColor(color, renderingMode: .alwaysOriginal)
         #else
         NSImage(systemSymbolName: name, accessibilityDescription: nil)?
-            .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: pointSize, weight: .regular).applying(.init(paletteColors: [color])))
+            .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: pointSize, weight: .regular).applying(.init(paletteColors: name.hasSuffix(".circle.fill") ? [.white, color] : [color])))
         #endif
     }
 

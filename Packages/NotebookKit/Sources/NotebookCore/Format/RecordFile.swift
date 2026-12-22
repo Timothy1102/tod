@@ -3,7 +3,9 @@ import Foundation
 
 /// The kinds of record stored in the sync folder, and where each lives.
 public enum RecordKind: String, Sendable, Hashable, CaseIterable, Codable {
-    case note, todo, project, folder, area
+    case note, todo, project, folder, area, filter
+    /// One record, `meta/settings.json`.
+    case settings
 
     /// Directory relative to the sync folder root.
     public var directory: String {
@@ -13,13 +15,15 @@ public enum RecordKind: String, Sendable, Hashable, CaseIterable, Codable {
         case .project: "projects"
         case .folder: "meta/folders"
         case .area: "meta/areas"
+        case .filter: "meta/filters"
+        case .settings: "meta"
         }
     }
 
     public var fileExtension: String {
         switch self {
         case .note, .todo, .project: "md"
-        case .folder, .area: "json"
+        case .folder, .area, .filter, .settings: "json"
         }
     }
 

@@ -92,6 +92,8 @@ public protocol ManuallyOrdered {
 extension TodoItem: ManuallyOrdered {}
 extension ProjectItem: ManuallyOrdered {}
 extension FolderItem: ManuallyOrdered {}
+extension AreaItem: ManuallyOrdered {}
+extension FilterItem: ManuallyOrdered {}
 
 extension Sequence where Element: ManuallyOrdered {
     public func sortedByOrder() -> [Element] {

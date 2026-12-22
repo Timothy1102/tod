@@ -68,11 +68,14 @@ struct RouteDestinations: ViewModifier {
     }
 }
 
-/// Drag payloads for moving notes into folders and todos into projects.
+/// Drag payloads for moving notes into folders, todos into projects and projects into areas.
 enum DragPayload {
     static func note(_ id: String) -> String { "notebook-note:\(id)" }
     static func todo(_ id: String) -> String { "notebook-todo:\(id)" }
 
+    static func project(_ id: String) -> String { "notebook-project:\(id)" }
+
+    static func projectIDs(_ items: [String]) -> [String] { items.compactMap { $0.hasPrefix("notebook-project:") ? String($0.dropFirst(17)) : nil } }
     static func noteIDs(_ items: [String]) -> [String] { items.compactMap { $0.split(separator: ":", maxSplits: 1).first == "notebook-note" ? String($0.dropFirst(14)) : nil } }
     static func todoIDs(_ items: [String]) -> [String] { items.compactMap { $0.split(separator: ":", maxSplits: 1).first == "notebook-todo" ? String($0.dropFirst(14)) : nil } }
 }

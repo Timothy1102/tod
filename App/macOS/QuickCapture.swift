@@ -44,8 +44,9 @@ final class QuickCaptureController {
         self.model = model
         panel = QuickCapturePanel()
         let root = QuickCaptureView(state: state, submit: { [weak self] open in self?.submit(openAfter: open) })
-            .environment(model)
             .modelContainer(model.store.container)
+            .modifier(AppTint())
+            .environment(model)
         let host = NSHostingView(rootView: root)
         host.sizingOptions = []
         panel.contentView = host
@@ -240,7 +241,7 @@ struct QuickCaptureView: View {
                     hint("⌘↩", "Add and Open")
                     Spacer()
                     if state.kind == .todo {
-                        Text("tomorrow 5pm · due fri · !high · #tag · @project")
+                        Text("tomorrow 5pm · every mon · due fri · !high · #tag · @project")
                             .foregroundStyle(.tertiary)
                             .lineLimit(1)
                     }

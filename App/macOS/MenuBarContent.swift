@@ -161,6 +161,7 @@ private struct MenuBarRow<Content: View>: View {
             .background(hovering ? Color.primary.opacity(0.07) : .clear, in: RoundedRectangle(cornerRadius: 6))
             .onHover { hovering = $0 }
             .onTapGesture(perform: action)
+            .accessibilityAction(named: Text("Open in Notebook"), action)
     }
 }
 

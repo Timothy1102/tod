@@ -23,6 +23,7 @@ struct NotebookApp: App {
     var body: some Scene {
         WindowGroup(id: "main") {
             RootView()
+                .modifier(AppTint())
                 .environment(model)
                 .modelContainer(model.store.container)
                 #if os(macOS)
@@ -57,6 +58,7 @@ struct NotebookApp: App {
         #if os(macOS)
         MenuBarExtra {
             MenuBarContent()
+                .modifier(AppTint())
                 .environment(model)
                 .modelContainer(model.store.container)
         } label: {
@@ -70,6 +72,7 @@ struct NotebookApp: App {
 
         Settings {
             MacSettingsView()
+                .modifier(AppTint())
                 .environment(model)
         }
         #endif

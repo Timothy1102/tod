@@ -12,11 +12,13 @@ struct EditorMetrics: Sendable {
     var bodySize: CGFloat
     var indentStep: CGFloat
     var markerWidth: CGFloat
+    var accent: PlatformColor
 
     @MainActor init(_ theme: EditorTheme) {
         bodySize = theme.bodySize
         indentStep = theme.indentStep
         markerWidth = theme.markerWidth
+        accent = theme.accent
     }
 
     /// Gap between a list marker and the item's text.
@@ -29,14 +31,12 @@ enum EditorPalette {
     static var text: UIColor { .label }
     static var secondary: UIColor { .secondaryLabel }
     static var tertiary: UIColor { .tertiaryLabel }
-    static var accent: UIColor { .tintColor }
     static var codeFill: UIColor { .secondarySystemFill }
     static var separator: UIColor { .separator }
     #else
     static var text: NSColor { .labelColor }
     static var secondary: NSColor { .secondaryLabelColor }
     static var tertiary: NSColor { .tertiaryLabelColor }
-    static var accent: NSColor { .controlAccentColor }
     static var codeFill: NSColor { .quaternaryLabelColor.withAlphaComponent(0.12) }
     static var separator: NSColor { .separatorColor }
     #endif
@@ -71,7 +71,9 @@ final class BlockLayoutFragment: NSTextLayoutFragment, @unchecked Sendable {
 
     /// The text lines' vertical extent across the container's full width, in fragment coordinates.
     private var linesBounds: CGRect {
-        let lines = textLineFragments
+        var lines = textLineFragments
+        // The last paragraph also holds the empty line after the text's final "\n", which is not part of the block.
+        if lines.count > 1, lines.last?.characterRange.length == 0 { lines.removeLast() }
         guard let first = lines.first, let last = lines.last else { return .zero }
         return CGRect(x: -originX, y: first.typographicBounds.minY, width: containerWidth, height: last.typographicBounds.maxY - first.typographicBounds.minY)
     }
@@ -120,7 +122,7 @@ final class BlockLayoutFragment: NSTextLayoutFragment, @unchecked Sendable {
         if let badge = badgeRect()?.offsetBy(dx: point.x, dy: point.y) {
             context.saveGState()
             withPlatformContext(context) {
-                AttachmentDrawing.symbol("arrow.up.right.circle.fill", pointSize: badge.height * 0.85, color: EditorPalette.accent.withAlphaComponent(0.8))?
+                AttachmentDrawing.symbol("arrow.up.right.circle.fill", pointSize: badge.height * 0.85, color: (metrics?.accent ?? .systemBlue).withAlphaComponent(0.8))?
                     .draw(in: badge)
             }
             context.restoreGState()
@@ -210,7 +212,7 @@ final class BlockLayoutFragment: NSTextLayoutFragment, @unchecked Sendable {
 
     private func drawCheckbox(in rect: CGRect, checked: Bool) {
         let name = checked ? "checkmark.circle.fill" : "circle"
-        let color = checked ? EditorPalette.accent : EditorPalette.tertiary
+        let color = checked ? metrics?.accent ?? .systemBlue : EditorPalette.tertiary
         #if canImport(UIKit)
         let config = UIImage.SymbolConfiguration(pointSize: rect.height * 0.92, weight: .regular)
         guard let image = UIImage(systemName: name, withConfiguration: config)?.withTintColor(color, renderingMode: .alwaysOriginal) else { return }
@@ -218,7 +220,8 @@ final class BlockLayoutFragment: NSTextLayoutFragment, @unchecked Sendable {
         image.draw(in: CGRect(x: rect.midX - s.width / 2, y: rect.midY - s.height / 2, width: s.width, height: s.height))
         #else
         let config = NSImage.SymbolConfiguration(pointSize: rect.height * 0.92, weight: .regular)
-            .applying(.init(paletteColors: [color]))
+            // The tick, then the disc: one colour for both would hide the tick.
+            .applying(.init(paletteColors: checked ? [.white, color] : [color]))
         guard let image = NSImage(systemSymbolName: name, accessibilityDescription: nil)?.withSymbolConfiguration(config) else { return }
         let s = image.size
         image.draw(in: CGRect(x: rect.midX - s.width / 2, y: rect.midY - s.height / 2, width: s.width, height: s.height),

@@ -4,16 +4,62 @@ import NotebookServices
 import ServiceManagement
 import SwiftUI
 
-/// Notebook ▸ Settings… on the Mac: the quick-capture hotkey, launch at login, the Dock icon, the folder, the backup.
+/// Notebook ▸ Settings… on the Mac.
 struct MacSettingsView: View {
+    var body: some View {
+        TabView {
+            Tab("General", systemImage: "gearshape") { GeneralSettings() }
+            Tab("Appearance", systemImage: "paintpalette") { SettingsPane { AppearanceSections() } }
+            Tab("Sync & Backup", systemImage: "arrow.triangle.2.circlepath.icloud") {
+                SettingsPane {
+                    SyncFolderSection()
+                    BackupSettingsSection()
+                }
+            }
+            Tab("Reminders", systemImage: "bell") { SettingsPane { ReminderDeliverySection() } }
+        }
+    }
+}
+
+/// One tab: a form as tall as its content.
+private struct SettingsPane<Content: View>: View {
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        Form(content: content)
+            .formStyle(.grouped)
+            .frame(width: 480)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+private struct SyncFolderSection: View {
     @Environment(AppModel.self) private var model
+
+    var body: some View {
+        Section("Sync Folder") {
+            LabeledContent("Folder") {
+                Text(model.folderURL?.path(percentEncoded: false) ?? String(localized: "None"))
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .textSelection(.enabled)
+            }
+            if let url = model.folderURL {
+                Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([url]) }
+            }
+        }
+    }
+}
+
+/// The quick-capture hotkey, launch at login and the Dock icon.
+private struct GeneralSettings: View {
     @AppStorage(MacIntegration.showsDockIconKey) private var showsDockIcon = true
     @State private var launchesAtLogin = false
     @State private var needsApproval = false
     @State private var loginError: String?
 
     var body: some View {
-        Form {
+        SettingsPane {
             Section {
                 KeyboardShortcuts.Recorder("Quick capture:", name: .quickCapture)
                 Text("Opens a small window over any app. Type a todo (or press Tab for a note) and press Return.")
@@ -40,23 +86,7 @@ struct MacSettingsView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
-            Section("Sync Folder") {
-                LabeledContent("Folder") {
-                    Text(model.folderURL?.path(percentEncoded: false) ?? String(localized: "None"))
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                        .textSelection(.enabled)
-                }
-                if let url = model.folderURL {
-                    Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([url]) }
-                }
-            }
-            BackupSettingsSection()
-            ReminderDeliverySection()
         }
-        .formStyle(.grouped)
-        .frame(width: 480)
-        .fixedSize(horizontal: false, vertical: true)
         .onAppear(perform: refresh)
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in refresh() }
     }

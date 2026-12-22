@@ -1,5 +1,6 @@
 import NotebookCore
 import NotebookData
+import NotebookEditor
 import SwiftUI
 
 /// The Mac window: sidebar · list · detail.
@@ -7,11 +8,15 @@ struct MacShell: View {
     @State private var shell = ShellState()
     @State private var prompts = PromptState()
     @FocusState private var searchFocused: Bool
+    @FocusedValue(\.editor) private var editor
+    @Environment(AppModel.self) private var model
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         NavigationSplitView {
             List(selection: sidebarSelection) {
                 LibrarySections()
+                    .listItemTint(model.appearance.accentColor)
             }
             .navigationSplitViewColumnWidth(min: 200, ideal: 230, max: 320)
             .safeAreaInset(edge: .bottom, spacing: 0) {
@@ -45,9 +50,24 @@ struct MacShell: View {
         .searchFocused($searchFocused)
         .onChange(of: shell.focusSearch) { searchFocused = true }
         .overlay(alignment: .bottom) { CompletionToastView() }
+        .overlay(alignment: .top) {
+            if shell.isPaletteShown {
+                ZStack(alignment: .top) {
+                    // A click outside closes it.
+                    Color.black.opacity(0.08)
+                        .contentShape(Rectangle())
+                        .onTapGesture { shell.isPaletteShown = false }
+                        .accessibilityHidden(true)
+                    CommandPalette(editor: editor).padding(.top, 60)
+                }
+                .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.98, anchor: .top)))
+            }
+        }
+        .animation(.snappy(duration: 0.12), value: shell.isPaletteShown)
         .modifier(OpensRequestedItems())
-        .environment(shell)
         .prompts(prompts)
+        // Outside `prompts`: its filter editor uses the shell too.
+        .environment(shell)
         .focusedSceneValue(\.shell, shell)
     }
 

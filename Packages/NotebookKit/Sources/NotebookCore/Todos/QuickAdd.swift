@@ -7,6 +7,8 @@ import Foundation
 ///   `next month`, `in 3 days` / `in a week`, `21 dec` / `dec 21` / `december 21st` (+ optional year), `2026-12-24`
 /// - times: `5pm`, `5:30 pm`, `17:00`, `noon` — with or next to a date, optionally after `at`
 /// - `due …`, `by …`, `deadline …` for the deadline; otherwise a date is the start date ("when")
+/// - `every day`, `every 2 weeks`, `every mon and thu`, `every weekday`, `every 15th`, `every 24 dec`,
+///   `every 3 days after completion` (or `every! 3 days`) for repeating todos
 /// - `someday`, `!`, `!!`, `!!!`, `!low`, `!med`, `!high`, `#tag`, `@project` (matched against known projects)
 ///
 /// Every recognised piece is a `Token`, so the UI can show it as a chip and the user can dismiss a
@@ -68,7 +70,7 @@ public struct QuickAddParser: Sendable {
 
 public struct QuickAddResult: Sendable, Hashable {
     public enum Field: Sendable, Hashable {
-        case start, deadline, someday, priority, project
+        case start, deadline, someday, priority, project, recurrence
         case tag(String)
     }
 
@@ -87,6 +89,7 @@ public struct QuickAddResult: Sendable, Hashable {
     public var priority: Priority?
     public var tags: [String] = []
     public var projectID: String?
+    public var recurrence: Recurrence?
     public var tokens: [Token] = []
 
     /// Token texts behind one field, for dismissing its chip.
@@ -109,6 +112,11 @@ public struct QuickAddResult: Sendable, Hashable {
             }
         }
         if let deadline { todo.deadline = deadline }
+        if let recurrence {
+            // The parser gave the first date; the rule keeps its days whatever that date is.
+            todo.someday = false
+            todo.recurrence = recurrence.anchored(to: (todo.start ?? todo.deadline)?.day ?? .today()).value
+        }
         if let priority { todo.priority = priority }
         if !tags.isEmpty { todo.tags = TagList.normalized(todo.tags + tags) }
         if let projectID { todo.project = projectID }
@@ -138,6 +146,11 @@ private struct Pass {
         var i = 0
         while i < words.count {
             if let n = match(at: i) { i += n } else { i += 1 }
+        }
+        // A repeating todo starts on the first day its rule allows, unless a date was typed.
+        if let rule = r.recurrence, r.start == nil, r.deadline == nil {
+            r.start = PlanDate(rule.first(onOrAfter: today, calendar: calendar))
+            r.someday = false
         }
         if let (time, tokens) = loneTime {
             if r.start == nil {
@@ -177,6 +190,9 @@ private struct Pass {
         }
         if w.key.hasPrefix("@"), r.projectID == nil, let (project, n) = project(at: i) {
             return take(i, n, .project) { $0.projectID = project.id }
+        }
+        if w.key == "every" || w.key == "every!", r.recurrence == nil, let (rule, n) = recurrence(at: i) {
+            return take(i, n, .recurrence) { $0.recurrence = rule }
         }
         if w.key == "someday", !r.someday {
             return take(i, 1, .someday) { $0.someday = true }
@@ -265,6 +281,92 @@ private struct Pass {
         if k < words.count, words[k].key == "at" { k += 1 }
         guard let (t, n) = time(at: k) else { return nil }
         return (t, k - j + n)
+    }
+
+    // MARK: Repeating
+
+    /// `every …` starting at word `i`: the rule and how many words it took.
+    func recurrence(at i: Int) -> (Recurrence, Int)? {
+        var j = i + 1
+        var interval = 1
+        if let k = key(j) {
+            if k == "other" || k == "second" { interval = 2; j += 1 }
+            else if let n = Int(k), (1...999).contains(n), key(j + 1).flatMap(Self.unit) != nil { interval = n; j += 1 }
+        }
+        guard let w = key(j) else { return nil }
+        var rule: Recurrence
+        if let unit = Self.unit(w) {
+            rule = Recurrence(unit, interval: interval)
+            j += 1
+            // `every week on mon and thu`, `every month on the 15th`
+            var k = j
+            if key(k) == "on" { k += 1 }
+            if key(k) == "the" { k += 1 }
+            if k > j, unit == .week, let (days, n) = weekdayList(at: k) {
+                rule.weekdays = days
+                j = k + n
+            } else if k > j, unit == .month, let d = key(k).flatMap(Self.ordinalDay) {
+                rule.day = d
+                j = k + 1
+            }
+        } else if w == "weekday" || w == "weekdays" {
+            rule = Recurrence(.week, interval: interval, on: Weekday.weekdays)
+            j += 1
+        } else if w == "weekend" || w == "weekends" {
+            rule = Recurrence(.week, interval: interval, on: [.sat])
+            j += 1
+        } else if let (days, n) = weekdayList(at: j) {
+            rule = Recurrence(.week, interval: interval, on: days)
+            j += n
+        } else if let (date, n) = monthDay(at: j) {
+            rule = Recurrence(.year, interval: interval, day: date.day, month: date.month)
+            j += min(n, 2)
+        } else if let d = Self.ordinalDay(w) {
+            rule = Recurrence(.month, interval: interval, day: d)
+            j += 1
+        } else {
+            return nil
+        }
+        // Counted from completion: only a plain interval makes sense.
+        let plain = rule.weekdays.isEmpty && rule.day == nil
+        if plain, key(j) == "after", key(j + 1) == "completion" || key(j + 1) == "completing" || key(j + 1) == "done" {
+            rule.afterCompletion = true
+            j += 2
+        } else if plain, words[i].key == "every!" {
+            rule.afterCompletion = true
+        }
+        return (rule, j - i)
+    }
+
+    static func unit(_ w: String) -> Recurrence.Unit? {
+        switch w {
+        case "day", "days": .day
+        case "week", "weeks": .week
+        case "month", "months": .month
+        case "year", "years": .year
+        default: nil
+        }
+    }
+
+    /// `15th`, `1st` (a bare number is not a day: "every 15 pages").
+    static func ordinalDay(_ w: String) -> Int? {
+        guard let suffix = ["st", "nd", "rd", "th"].first(where: w.hasSuffix), let d = Int(w.dropLast(suffix.count)),
+              (1...31).contains(d) else { return nil }
+        return d
+    }
+
+    /// `mon`, `mon and thu`, `mon, wed, fri`, `mon wed fri`.
+    func weekdayList(at j: Int) -> (Set<Weekday>, Int)? {
+        var days: Set<Weekday> = []
+        var k = j
+        while k < words.count {
+            var next = k
+            if !days.isEmpty, ["and", "&"].contains(words[k].key) { next += 1 }
+            guard let name = key(next), let n = Self.weekdays[name] ?? Self.weekdays[String(name.dropLast(name.hasSuffix("s") ? 1 : 0))] else { break }
+            days.insert(Weekday(calendarNumber: n))
+            k = next + 1
+        }
+        return days.isEmpty ? nil : (days, k - j)
     }
 
     // MARK: Days

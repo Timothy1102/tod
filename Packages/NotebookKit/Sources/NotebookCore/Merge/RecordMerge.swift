@@ -30,6 +30,9 @@ public enum RecordMerge {
         guard let base else {
             // No ancestor (should be rare: IDs are UUIDs). Whole-record: newer wins.
             let (winner, loser) = localIsNewer ? (local, remote) : (remote, local)
+            // Both devices made the same record (a daily note, the next occurrence of a repeating todo):
+            // only the moments differ, so nothing is lost.
+            if differOnlyInTimestamps(local, remote) { return Result(merged: winner, loser: nil, conflictedKeys: []) }
             return Result(merged: winner, loser: loser, conflictedKeys: ["*"])
         }
 
@@ -79,6 +82,11 @@ public enum RecordMerge {
             loser = localIsNewer ? remote : local
         }
         return Result(merged: result, loser: loser, conflictedKeys: conflicted)
+    }
+
+    private static func differOnlyInTimestamps(_ a: RecordFile, _ b: RecordFile) -> Bool {
+        let moments: Set = ["created", "updated"]
+        return a.body == b.body && a.frontMatter.removing(moments) == b.frontMatter.removing(moments)
     }
 
     static func isNewer(_ a: RecordFile, than b: RecordFile, kind: RecordKind) -> Bool {

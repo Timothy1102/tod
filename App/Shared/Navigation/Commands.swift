@@ -11,10 +11,10 @@ struct NotebookCommands: Commands {
 
     var body: some Commands {
         CommandGroup(replacing: .newItem) {
-            Button("New Note") { newNote() }
+            Button("New Note") { shell?.newNote(model) }
                 .keyboardShortcut("n")
                 .disabled(shell == nil || !model.hasFolder)
-            Button("New Todo") { newTodo() }
+            Button("New Todo") { shell?.newTodo() }
                 .keyboardShortcut("n", modifiers: [.command, .shift])
                 .disabled(shell == nil || !model.hasFolder)
         }
@@ -26,6 +26,11 @@ struct NotebookCommands: Commands {
                 .disabled(!model.hasFolder)
         }
         CommandMenu("Go") {
+            #if os(macOS)
+            Button("Command Palette…") { shell?.isPaletteShown.toggle() }
+                .keyboardShortcut("k")
+                .disabled(shell == nil || !model.hasFolder)
+            #endif
             // In a note, the note's own Find (Edit ▸ Find) gets ⌘F first; everywhere else it searches everything.
             Button("Search Notes and Todos") { shell?.focusSearch += 1 }
                 .keyboardShortcut("f", modifiers: [.command, .option])
@@ -57,6 +62,7 @@ struct NotebookCommands: Commands {
                 Button("Bulleted List") { editor?.setBlock(.bullet) }.keyboardShortcut("7", modifiers: [.command, .shift])
                 Button("Numbered List") { editor?.setBlock(.numbered) }.keyboardShortcut("9", modifiers: [.command, .shift])
                 Button("Checklist") { editor?.setBlock(.checklist(checked: false)) }.keyboardShortcut("l", modifiers: [.command, .shift])
+                Button("Check or Uncheck") { editor?.toggleChecked() }.keyboardShortcut("u", modifiers: [.command, .shift])
                 Button("Quote") { editor?.setBlock(.quote) }
                 Button("Code Block") { editor?.setBlock(.code(language: "")) }
                 Button("Divider") { editor?.insertDivider() }
@@ -73,7 +79,12 @@ struct NotebookCommands: Commands {
                 Button("Strikethrough") { editor?.toggle(.strikethrough) }.keyboardShortcut("x", modifiers: [.command, .shift])
                 Button("Highlight") { editor?.toggle(.highlight) }.keyboardShortcut("h", modifiers: [.command, .shift])
                 Button("Code") { editor?.toggle(.code) }.keyboardShortcut("e")
+                // On the Mac ⌘K is the command palette.
+                #if os(macOS)
+                Button("Link…") { editor?.editLink() }.keyboardShortcut("k", modifiers: [.command, .shift])
+                #else
                 Button("Link…") { editor?.editLink() }.keyboardShortcut("k")
+                #endif
             }
             .disabled(off)
         }
@@ -95,6 +106,13 @@ struct NotebookCommands: Commands {
                     .keyboardShortcut("s", modifiers: [.command, .option])
                 Button("Clear Date") { if let todoID { model.schedule(todoID, .clear) } }
                 Divider()
+                Menu("Repeat") {
+                    ForEach(RepeatPreset.allCases) { preset in
+                        Button(preset.label) { if let todoID { model.setRepeat(todoID, preset.rule) } }
+                    }
+                    Divider()
+                    Button("Never") { if let todoID { model.setRepeat(todoID, nil) } }
+                }
                 Menu("Priority") {
                     ForEach(Priority.allCases.reversed(), id: \.self) { p in
                         Button(p.title) { if let todoID { model.update(Todo.self, id: todoID) { $0.priority = p } } }
@@ -104,6 +122,15 @@ struct NotebookCommands: Commands {
             .disabled(todoID == nil || editor?.isFocused == true)
         }
         CommandGroup(after: .toolbar) {
+            #if os(macOS)
+            Button("Bigger Note Text") { model.appearance.textSizeStep += 1 }
+                .keyboardShortcut("+")
+            Button("Smaller Note Text") { model.appearance.textSizeStep -= 1 }
+                .keyboardShortcut("-")
+            Button("Default Note Text Size") { model.appearance.textSizeStep = 0 }
+                .disabled(model.appearance.textSizeStep == 0)
+            Divider()
+            #endif
             Button("Sync Now") { Task { await model.syncNow() } }
                 .keyboardShortcut("r", modifiers: [.command, .shift])
                 .disabled(!model.hasFolder)
@@ -119,49 +146,5 @@ struct NotebookCommands: Commands {
         #endif
     }
 
-    private func go(_ selection: ListSelection) {
-        guard let shell else { return }
-        #if os(macOS)
-        shell.selection = selection
-        shell.detail = nil
-        shell.searchText = ""
-        #else
-        let tab: PhoneTab = selection.showsTodos ? .todos : .notes
-        shell.tab = tab
-        shell.paths[tab] = [.list(selection)]
-        #endif
-    }
-
-    private func newNote() {
-        guard let shell else { return }
-        #if os(iOS)
-        if let id = model.createNote(in: nil) { shell.open(.note(id)) }
-        return
-        #endif
-        let context = shell.selection
-        let fits: Bool = switch context { case .allNotes, .folder, .tag: true; default: false }
-        guard let id = model.createNote(in: fits ? context : nil) else { return }
-        if !fits { shell.selection = .allNotes }
-        shell.searchText = ""
-        shell.detail = .note(id)
-    }
-
-    private func newTodo() {
-        guard let shell else { return }
-        #if os(iOS)
-        shell.isQuickAddPresented = true
-        return
-        #endif
-        let fits: Bool = switch shell.selection { case .smart(let l): l != .logbook; case .project, .tag: true; default: false }
-        if !fits {
-            shell.selection = .smart(.inbox)
-            shell.detail = nil
-        }
-        shell.searchText = ""
-        // Let a newly shown list appear before asking its field for focus.
-        Task { @MainActor in
-            try? await Task.sleep(for: .milliseconds(80))
-            shell.focusNewTodo += 1
-        }
-    }
+    private func go(_ selection: ListSelection) { shell?.show(selection) }
 }

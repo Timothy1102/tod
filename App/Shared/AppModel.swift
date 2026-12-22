@@ -1,3 +1,4 @@
+import Accessibility
 import Foundation
 import NotebookCore
 import NotebookData
@@ -107,6 +108,8 @@ final class AppModel {
     var filePickerPurpose = FilePickerPurpose.importSource
 
     let notifications = ReminderNotifications()
+    /// Accent colour, note font and size, light or dark.
+    let appearance = Appearance()
 
     func report(_ error: any Error) {
         errorMessage = error.localizedDescription
@@ -127,6 +130,9 @@ final class AppModel {
         name: AppConfig.indexName, stateURL: AppConfig.supportDirectory.appending(path: "Spotlight-\(AppConfig.indexName).json"))
     @ObservationIgnored lazy var remindersMirror = makeRemindersMirror()
     @ObservationIgnored var drainingInbox = false
+    /// Folder and tag counts for the sidebar and the tag fields.
+    var stats = AppModel.savedStats()
+    @ObservationIgnored var statsTask: Task<Void, Never>?
 
     init() {
         do {
@@ -144,18 +150,25 @@ final class AppModel {
             pendingChanges = store.dirtyCount
             scheduleSync(after: AppConfig.writeDebounce)
             scheduleReminderUpdate()
+            refreshStats()
         }
         notifications.onAction = { [weak self] action, todoID, rule in
             await self?.handleNotification(action, todoID: todoID, rule: rule)
         }
+        refreshAppearance()
         openSavedFolder()
         openBackupFolder()
         startIntegrations()
         scheduleReminderUpdate(after: .zero)
         refreshConflicts()
+        refreshStats(after: .seconds(1))
     }
 
-    var hasFolder: Bool { engine != nil }
+    var hasFolder: Bool {
+        // `engine` is not observed; `folderName` changes with it and is, so views follow.
+        _ = folderName
+        return engine != nil
+    }
     var folderURL: URL? { access?.url }
 
     // MARK: Folder
@@ -267,6 +280,11 @@ final class AppModel {
         }
         pendingChanges = store.dirtyCount
         refreshConflicts()
+        // Another device may have chosen a different accent colour or font.
+        if lastReport?.changedLocalIndex == true || firstPass {
+            refreshAppearance()
+            refreshStats()
+        }
         // Remote changes may have added, moved or completed reminders. The first pass also runs it:
         // the Apple Reminders mirror waits for the folder to be read, and a launch that changes
         // nothing would otherwise leave completions made in Reminders unapplied until the next edit.
@@ -300,6 +318,10 @@ final class AppModel {
 
     /// App came to the foreground: rescan now and keep rescanning while active.
     func becameActive() {
+        #if os(iOS)
+        // New windows start with the system's light or dark.
+        appearance.applyScheme()
+        #endif
         watcher?.start()
         applySharedInbox()
         scheduleReminderUpdate(after: .zero)
@@ -398,6 +420,8 @@ struct CompletionToast: Identifiable, Equatable {
     let id = UUID()
     let todoID: String
     let title: String
+    /// When a repeating todo is due again.
+    var next: String?
 }
 
 extension AppModel {
@@ -415,12 +439,17 @@ extension AppModel {
     func complete(_ id: String, title: String, undoManager: UndoManager? = nil) {
         update(Todo.self, id: id) { $0.setStatus(.done) }
         lingering.insert(id)
-        completionToast = CompletionToast(todoID: id, title: title.orUntitled())
+        let next = (try? store.nextOccurrence(after: id)).flatMap { $0.start ?? $0.deadline }?.displayText
+        let toast = CompletionToast(todoID: id, title: title.orUntitled(), next: next)
+        completionToast = toast
+        // The toast is easy to miss with VoiceOver: it appears away from the focus and goes by itself.
+        let spoken = String(localized: "Completed “\(toast.title)”") + (next.map { ". " + String(localized: "Next: \($0)") } ?? "")
+        AccessibilityNotification.Announcement(spoken).post()
         undoManager?.registerUndo(withTarget: self) { model in
             MainActor.assumeIsolated { model.reopen(id) }
         }
         undoManager?.setActionName(String(localized: "Complete Todo"))
-        let toastID = completionToast?.id
+        let toastID = toast.id
         Task { [weak self] in
             try? await Task.sleep(for: AppConfig.completionLinger)
             self?.lingering.remove(id)

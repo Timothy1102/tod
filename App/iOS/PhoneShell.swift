@@ -53,8 +53,9 @@ struct PhoneShell: View {
             CompletionToastView().padding(.bottom, 170)
         }
         .modifier(OpensRequestedItems())
-        .environment(shell)
         .prompts(prompts)
+        // Outside `prompts`: its filter editor uses the shell too.
+        .environment(shell)
         .focusedSceneValue(\.shell, shell)
     }
 }
@@ -119,7 +120,7 @@ struct NotesHome: View {
 struct TodosHome: View {
     var body: some View {
         List {
-            LibrarySections(parts: [.smartLists, .projects, .tags])
+            LibrarySections(parts: [.smartLists, .projects, .filters, .tags])
         }
         .navigationTitle("Todos")
     }
@@ -127,8 +128,7 @@ struct TodosHome: View {
 
 struct SearchScreen: View {
     @Environment(ShellState.self) private var shell
-    @Query(filter: #Predicate<NoteItem> { $0.deletedAt == nil }) private var notes: [NoteItem]
-    @Query(filter: #Predicate<TodoItem> { $0.deletedAt == nil }) private var todos: [TodoItem]
+    @Environment(AppModel.self) private var model
 
     var body: some View {
         @Bindable var shell = shell
@@ -146,7 +146,7 @@ struct SearchScreen: View {
 
     /// Before typing: how search works, and the tags to filter by.
     private var tips: some View {
-        let tags = TagUsage.from(notes: notes, todos: todos)
+        let tags = model.stats.tags
         return List {
             Section {
                 Label("Every word you type has to appear, in any order.", systemImage: "text.magnifyingglass")
@@ -190,6 +190,8 @@ struct QuickAddSheet: View {
     @State private var priority: Priority?
     @State private var projectID: String??
     @State private var remind: ReminderRule?
+    @State private var repeats: Recurrence?
+    @Environment(\.dynamicTypeSize) private var typeSize
     @FocusState private var focused: Bool
 
     var body: some View {
@@ -229,7 +231,7 @@ struct QuickAddSheet: View {
                 }
             }
         }
-        .presentationDetents([.height(kind == .todo ? 300 : 230)])
+        .presentationDetents(typeSize.isAccessibilitySize ? [.large] : [.height(kind == .todo ? 300 : 230)])
         .onAppear { focused = true }
         .onChange(of: text) { if text.isEmpty { ignoring = [] } }
     }
@@ -276,6 +278,13 @@ struct QuickAddSheet: View {
         } label: {
             chip("bell", remind?.label ?? String(localized: "Remind"), set: remind != nil)
         }
+        if parse.recurrence == nil {
+            Menu {
+                RepeatMenuItems(current: repeats) { repeats = $0 }
+            } label: {
+                chip("repeat", repeats?.displayText ?? String(localized: "Repeat"), set: repeats != nil)
+            }
+        }
     }
 
     private func chip(_ symbol: String, _ text: String, set: Bool) -> some View {
@@ -284,8 +293,8 @@ struct QuickAddSheet: View {
             .lineLimit(1)
             .padding(.horizontal, 10)
             .padding(.vertical, 6)
-            .foregroundStyle(set ? Color.accentColor : Color.secondary)
-            .background(set ? Color.accentColor.opacity(0.14) : Color.secondary.opacity(0.12), in: Capsule())
+            .foregroundStyle(set ? model.appearance.accentColor : Color.secondary)
+            .background(set ? model.appearance.accentColor.opacity(0.14) : Color.secondary.opacity(0.12), in: Capsule())
     }
 
     private func whenText(_: QuickAddResult) -> String {
@@ -312,7 +321,7 @@ struct QuickAddSheet: View {
     private var hint: String {
         switch kind {
         case .todo:
-            String(localized: "Try “tomorrow 5pm”, “due fri”, !high, #tag, @project.")
+            String(localized: "Try “tomorrow 5pm”, “every mon”, “due fri”, !high, #tag, @project.")
         case .note:
             String(localized: "Opens the new note so you can keep writing.")
         }
@@ -322,12 +331,13 @@ struct QuickAddSheet: View {
         switch kind {
         case .todo:
             guard let id = model.createTodo(title: text, in: context, parse: parse) else { return }
-            if when != nil || priority != nil || projectID != nil || remind != nil {
+            if when != nil || priority != nil || projectID != nil || remind != nil || repeats != nil {
                 if let when { model.schedule(id, when) }
                 model.update(Todo.self, id: id) { t in
                     if let priority { t.priority = priority }
                     if let projectID { t.project = projectID }
                     if let remind, !t.reminders.contains(remind) { t.reminders.append(remind) }
+                    if let repeats { t.setRepeat(repeats) }
                 }
             }
             dismiss()

@@ -4,8 +4,10 @@ import SwiftData
 
 // Global search over the index: notes (title + text), todos (title + notes) and projects.
 //
-// The database narrows the candidates with the query's longest word (`localizedStandardContains`);
-// `SearchQuery.matches` then checks every word and `#tag`. Fine for thousands of records; a SQLite
+// The database finds the records that contain every word (`localizedStandardContains`) and, for
+// notes, every `#tag`; `SearchQuery.matches` then checks the rest. Reading thousands of matching notes out of the
+// database is what costs time, not finding them, so a search for a common word reads only the newest
+// `noteLimit` title matches and the newest `noteLimit` others. Fine for thousands of records; a SQLite
 // FTS index can replace the first step if it ever gets slow (PLAN.md 9.4).
 
 extension SearchQuery {
@@ -20,28 +22,54 @@ extension SearchQuery {
             .map(\.item)
     }
 
-    /// Live notes (archived included) that may match: filter with `matches` afterwards.
+    /// Most notes read per search from the title matches, and again from all matches.
+    public static let noteLimit = 100
+
+    /// Live notes (archived included) with every `#tag`.
+    private var taggedNotes: Predicate<NoteItem> {
+        tags.map(NoteItem.tagKey).reduce(#Predicate { $0.deletedAt == nil }) { rest, key in
+            #Predicate { rest.evaluate($0) && $0.tagText.contains(key) }
+        }
+    }
+
+    /// Live notes with every word in the title or the text, and every `#tag`.
     public var notePredicate: Predicate<NoteItem> {
-        if let term = prefilterTerm {
-            return #Predicate { $0.deletedAt == nil && ($0.title.localizedStandardContains(term) || $0.plainText.localizedStandardContains(term)) }
+        terms.reduce(taggedNotes) { rest, term in
+            #Predicate { rest.evaluate($0) && ($0.title.localizedStandardContains(term) || $0.plainText.localizedStandardContains(term)) }
         }
-        return #Predicate { $0.deletedAt == nil }
     }
 
-    /// Live todos and subtasks that may match.
+    /// Live notes with every word in the title.
+    public var noteTitlePredicate: Predicate<NoteItem> {
+        terms.reduce(taggedNotes) { rest, term in
+            #Predicate { rest.evaluate($0) && $0.title.localizedStandardContains(term) }
+        }
+    }
+
+    /// The newest notes that match.
+    public var noteFetch: FetchDescriptor<NoteItem> { limited(notePredicate) }
+
+    /// The newest notes that match in the title, so that newer matches in the text can't push them out.
+    public var noteTitleFetch: FetchDescriptor<NoteItem> { limited(noteTitlePredicate) }
+
+    private func limited(_ predicate: Predicate<NoteItem>) -> FetchDescriptor<NoteItem> {
+        var fetch = FetchDescriptor(predicate: predicate, sortBy: [SortDescriptor(\.updated, order: .reverse)])
+        fetch.fetchLimit = Self.noteLimit
+        return fetch
+    }
+
+    /// Live todos and subtasks with every word in the title or the notes.
     public var todoPredicate: Predicate<TodoItem> {
-        if let term = prefilterTerm {
-            return #Predicate { $0.deletedAt == nil && ($0.title.localizedStandardContains(term) || $0.notes.localizedStandardContains(term)) }
+        terms.reduce(#Predicate { $0.deletedAt == nil }) { rest, term in
+            #Predicate { rest.evaluate($0) && ($0.title.localizedStandardContains(term) || $0.notes.localizedStandardContains(term)) }
         }
-        return #Predicate { $0.deletedAt == nil }
     }
 
-    /// Live projects that may match.
+    /// Live projects with every word in the title or the notes.
     public var projectPredicate: Predicate<ProjectItem> {
-        if let term = prefilterTerm {
-            return #Predicate { $0.deletedAt == nil && ($0.title.localizedStandardContains(term) || $0.notes.localizedStandardContains(term)) }
+        terms.reduce(#Predicate { $0.deletedAt == nil }) { rest, term in
+            #Predicate { rest.evaluate($0) && ($0.title.localizedStandardContains(term) || $0.notes.localizedStandardContains(term)) }
         }
-        return #Predicate { $0.deletedAt == nil }
     }
 }
 
@@ -50,13 +78,18 @@ public struct SearchMatches {
     public var notes: [NoteItem] = []
     public var todos: [TodoItem] = []
     public var projects: [ProjectItem] = []
+    /// There are more matching notes than were read: another word would narrow them down.
+    public var hasMoreNotes = false
 
     public var isEmpty: Bool { notes.isEmpty && todos.isEmpty && projects.isEmpty }
 
     /// Ranks and filters already-fetched candidates (the views fetch them with `@Query`).
-    public init(query: SearchQuery, notes: [NoteItem], todos: [TodoItem], projects: [ProjectItem]) {
+    public init(query: SearchQuery, titleNotes: [NoteItem] = [], notes: [NoteItem], todos: [TodoItem], projects: [ProjectItem]) {
         guard !query.isEmpty else { return }
-        self.notes = query.ranked(notes.filter(query.matches), title: \.title, updated: \.updated)
+        var seen = Set<PersistentIdentifier>()
+        let candidates = (titleNotes + notes).filter { seen.insert($0.persistentModelID).inserted }
+        hasMoreNotes = notes.count >= SearchQuery.noteLimit || titleNotes.count >= SearchQuery.noteLimit
+        self.notes = query.ranked(candidates.filter(query.matches), title: \.title, updated: \.updated)
         self.todos = query.ranked(todos.filter(query.matches), title: \.title, updated: \.updated)
         // Open todos before completed ones, keeping the ranking within each group.
         self.todos = self.todos.filter(\.isOpen) + self.todos.filter { !$0.isOpen }
@@ -71,7 +104,8 @@ extension IndexStore {
         guard !q.isEmpty else { return SearchMatches(query: q, notes: [], todos: [], projects: []) }
         return SearchMatches(
             query: q,
-            notes: try context.fetch(FetchDescriptor(predicate: q.notePredicate)),
+            titleNotes: try context.fetch(q.noteTitleFetch),
+            notes: try context.fetch(q.noteFetch),
             todos: try context.fetch(FetchDescriptor(predicate: q.todoPredicate)),
             projects: try context.fetch(FetchDescriptor(predicate: q.projectPredicate))
         )

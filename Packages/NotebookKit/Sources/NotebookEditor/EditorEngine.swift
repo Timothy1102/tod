@@ -114,7 +114,8 @@ final class EditorEngine {
         return DocumentMapping.document(from: storage)
     }
 
-    var markdown: String { document.markdown }
+    var markdown: String { MarkdownWriter.write(document, cache: writerCache) }
+    private let writerCache = MarkdownWriter.Cache()
 
     var isEmpty: Bool {
         guard let storage else { return true }
@@ -269,9 +270,15 @@ final class EditorEngine {
         }
     }
 
-    private static let derivedKeys: [NSAttributedString.Key] = [
-        .nbLink, .link, .underlineStyle, .strikethroughStyle, .backgroundColor, .nbListNumber, .nbCodeShape,
-    ]
+    private static let derivedKeys: [NSAttributedString.Key] = {
+        var keys: [NSAttributedString.Key] = [
+            .nbLink, .link, .underlineStyle, .strikethroughStyle, .backgroundColor, .nbListNumber, .nbCodeShape,
+        ]
+        #if canImport(UIKit)
+        keys += [.accessibilityTextHeadingLevel, .accessibilityTextCustom]
+        #endif
+        return keys
+    }()
 
     private func restyleParagraph(_ p: ParagraphSpan, in storage: NSTextStorage) {
         guard p.end > p.start else { return }
@@ -941,6 +948,18 @@ final class EditorEngine {
         let b = block(of: p)
         guard case .checklist(let checked) = b.kind else { return }
         setStyles([(p, b.with(kind: .checklist(checked: !checked)))])
+    }
+
+    /// Checks or unchecks the checklist items in the selection (all get the state the first one doesn't have),
+    /// so boxes can be used from the keyboard and with VoiceOver.
+    func toggleChecked() {
+        guard let host else { return }
+        let items = paragraphs(in: host.hostSelection).map { ($0, block(of: $0)) }.filter {
+            if case .checklist = $0.1.kind { true } else { false }
+        }
+        guard let first = items.first else { return }
+        let checked = !first.1.isChecked
+        setStyles(items.map { ($0.0, $0.1.with(kind: .checklist(checked: checked))) })
     }
 
     func insertDivider() {

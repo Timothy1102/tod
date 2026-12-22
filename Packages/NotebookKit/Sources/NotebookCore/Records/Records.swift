@@ -176,7 +176,7 @@ public struct Todo: NotebookRecord {
     public var parent: String?
     public var tags: [String]
     public var reminders: [ReminderRule]
-    /// Kept as raw front matter until recurrence lands (Phase 10).
+    /// The repeat rule as raw front matter (read it with `repeats`), so one this version can't read is kept.
     public var recurrence: FMValue
     /// Fractional index for manual ordering.
     public var order: String

@@ -12,7 +12,32 @@ public enum MarkdownWriter {
         InlineWriter.write(text, context: .paragraph)
     }
 
-    public static func write(_ document: BlockDocument) -> String {
+    /// Remembers the text of each paragraph between writes of one document, so that saving a long note
+    /// only works out the paragraphs that changed.
+    public final class Cache {
+        struct Key: Hashable { var text: InlineText; var context: InlineWriter.Context }
+        private var last: [Key: String] = [:]
+        private var current: [Key: String] = [:]
+
+        public init() {}
+
+        func text(_ content: InlineText, _ context: InlineWriter.Context) -> String {
+            let key = Key(text: content, context: context)
+            if let known = current[key] { return known }
+            let text = last[key] ?? InlineWriter.write(content, context: context)
+            current[key] = text
+            return text
+        }
+
+        /// Forgets paragraphs the document no longer has.
+        func finish() {
+            last = current
+            current = [:]
+        }
+    }
+
+    public static func write(_ document: BlockDocument, cache: Cache? = nil) -> String {
+        defer { cache?.finish() }
         var lines: [String] = []
         var hasContent = false
         var lastWasList = false
@@ -27,7 +52,7 @@ public enum MarkdownWriter {
             let separator = hasContent ? (lastWasList && block.kind.isList ? 0 : 1) : 0
             lines.append(contentsOf: repeatElement("", count: separator + gaps))
             gaps = 0
-            lines.append(contentsOf: render(block, number: numbers[index] ?? 1))
+            lines.append(contentsOf: render(block, number: numbers[index] ?? 1, cache: cache))
             hasContent = true
             lastWasList = block.kind.isList
         }
@@ -35,11 +60,11 @@ public enum MarkdownWriter {
         return lines.isEmpty ? "" : lines.joined(separator: "\n") + "\n"
     }
 
-    static func render(_ block: Block, number: Int) -> [String] {
+    static func render(_ block: Block, number: Int, cache: Cache? = nil) -> [String] {
         let anchor = block.id.map { "^\($0)" }
 
         func content(_ context: InlineWriter.Context) -> [String] {
-            var text = InlineWriter.write(block.content, context: context)
+            var text = cache?.text(block.content, context) ?? InlineWriter.write(block.content, context: context)
             if let anchor { text += text.isEmpty ? anchor : " " + anchor }
             return text.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
         }

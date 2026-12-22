@@ -11,7 +11,7 @@ extension IndexStore {
     public func backlinks(to noteID: String) throws -> [NoteItem] {
         guard let note = try record(Note.self, id: noteID) else { return [] }
         let keys = NoteLinks.keys(pointingTo: noteID, title: note.title)
-        return try context.fetch(FetchDescriptor<NoteItem>(predicate: #Predicate { $0.deletedAt == nil }, sortBy: [SortDescriptor(\.updated, order: .reverse)]))
+        return try context.fetch(FetchDescriptor<NoteItem>(predicate: NoteItem.mayLink(to: noteID), sortBy: [SortDescriptor(\.updated, order: .reverse)]))
             .filter { $0.recordID != noteID && !$0.links.isEmpty && $0.links.contains(where: keys.contains) }
     }
 
@@ -146,6 +146,12 @@ extension IndexStore {
 
 /// Backlinks from already-fetched notes (keeps views reactive to `@Query`).
 extension NoteItem {
+    /// Live notes whose text has the note's ID or any `[[title]]` link, so that `backlinks` doesn't have to
+    /// read every note out of the database.
+    public static func mayLink(to noteID: String) -> Predicate<NoteItem> {
+        #Predicate { $0.deletedAt == nil && ($0.body.contains("[[") || $0.body.localizedStandardContains(noteID)) }
+    }
+
     public static func backlinks(to noteID: String, title: String, in notes: [NoteItem]) -> [NoteItem] {
         let keys = NoteLinks.keys(pointingTo: noteID, title: title)
         return notes.filter { $0.deletedAt == nil && $0.recordID != noteID && !$0.links.isEmpty && $0.links.contains(where: keys.contains) }

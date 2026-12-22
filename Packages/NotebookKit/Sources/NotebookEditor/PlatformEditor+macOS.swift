@@ -79,6 +79,16 @@ final class EditorTextView: NSTextView, EditorHost {
         }
     }
 
+    // MARK: Text column
+
+    var editorStyle = EditorStyle()
+
+    override func setFrameSize(_ newSize: NSSize) {
+        let inset = editorStyle.horizontalInset(width: newSize.width)
+        if textContainerInset.width != inset { textContainerInset.width = inset }
+        super.setFrameSize(newSize)
+    }
+
     // MARK: Focus
 
     override func becomeFirstResponder() -> Bool {
@@ -202,12 +212,14 @@ final class EditorTextView: NSTextView, EditorHost {
         case ([.command], "b"): engine.toggle(.bold)
         case ([.command], "i"): engine.toggle(.italic)
         case ([.command], "u"): engine.toggle(.underline)
-        case ([.command], "k"): engine.editLink()
+        // ⌘K is the command palette.
+        case ([.command, .shift], "k"): engine.editLink()
         case ([.command], "]"): engine.indent(by: 1)
         case ([.command], "["): engine.indent(by: -1)
         case ([.command, .shift], "x"): engine.toggle(.strikethrough)
         case ([.command, .shift], "h"): engine.toggle(.highlight)
         case ([.command, .shift], "l"): engine.setBlock(.checklist(checked: false))
+        case ([.command, .shift], "u"): engine.toggleChecked()
         case ([.command, .shift], "7"), ([.command, .shift], "&"): engine.setBlock(.bullet)
         case ([.command, .shift], "9"), ([.command, .shift], "("): engine.setBlock(.numbered)
         case ([.command, .option], "1"), ([.command, .option], "¡"): engine.setBlock(.heading(1))
@@ -223,10 +235,11 @@ final class EditorTextView: NSTextView, EditorHost {
 
 struct PlatformTextEditor: NSViewRepresentable {
     let markdown: String
+    let style: EditorStyle
     let controller: EditorController
     let onCommit: (String) -> Void
 
-    func makeCoordinator() -> EditorCoordinator { EditorCoordinator(controller: controller) }
+    func makeCoordinator() -> EditorCoordinator { EditorCoordinator(controller: controller, style: style) }
 
     func makeNSView(context: Context) -> NSScrollView {
         let textView = EditorTextView(usingTextLayoutManager: true)
@@ -266,8 +279,8 @@ final class EditorCoordinator: NSObject, NSTextViewDelegate, NSTextStorageDelega
     nonisolated let decorations = EditorDecorations()
     private weak var textView: EditorTextView?
 
-    init(controller: EditorController) {
-        let theme = EditorTheme()
+    init(controller: EditorController, style: EditorStyle = EditorStyle()) {
+        let theme = EditorTheme(style: style)
         self.controller = controller
         engine = EditorEngine(theme: theme)
         session = EditorSession(engine: engine)
@@ -355,9 +368,12 @@ final class EditorCoordinator: NSObject, NSTextViewDelegate, NSTextStorageDelega
         view.usesFontPanel = false
         view.isAutomaticLinkDetectionEnabled = false
         view.isAutomaticDataDetectionEnabled = false
-        view.textContainerInset = NSSize(width: 20, height: 10)
+        view.editorStyle = engine.theme.style
+        view.textContainerInset = NSSize(width: engine.theme.style.horizontalInset(width: view.frame.width), height: 10)
+        view.setAccessibilityLabel(String(localized: "Note text"))
+        view.insertionPointColor = engine.theme.accent
         view.textContainer?.lineFragmentPadding = 0
-        view.linkTextAttributes = [.foregroundColor: NSColor.controlAccentColor, .underlineStyle: NSUnderlineStyle.single.rawValue, .cursor: NSCursor.pointingHand]
+        view.linkTextAttributes = [.foregroundColor: engine.theme.accent, .underlineStyle: NSUnderlineStyle.single.rawValue, .cursor: NSCursor.pointingHand]
     }
 
     // MARK: NSTextViewDelegate

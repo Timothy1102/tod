@@ -38,8 +38,14 @@ public enum PlainText {
 
     /// A short single-line snippet, skipping a first line equal to the title.
     public static func preview(markdown: String, title: String, maxLength: Int = 160) -> String {
-        let text = from(markdown: markdown)
-        var parts = text.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        preview(plainText: from(markdown: markdown), title: title, maxLength: maxLength)
+    }
+
+    /// The same from text that `from(markdown:)` already made.
+    public static func preview(plainText text: String, title: String, maxLength: Int = 160) -> String {
+        // The start is enough: a preview is short.
+        let start = text.prefix(title.count + 20 * maxLength)
+        var parts = start.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
         if let first = parts.first, first == title.trimmingCharacters(in: .whitespaces) { parts.removeFirst() }
         let joined = parts.joined(separator: " ")
         return joined.count > maxLength ? String(joined.prefix(maxLength - 1)) + "…" : joined

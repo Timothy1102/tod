@@ -111,7 +111,7 @@ public struct InlineMarks: OptionSet, Hashable, Sendable {
     static let delimited: InlineMarks = [.bold, .italic, .strikethrough, .highlight]
 }
 
-public struct InlineRun: Equatable, Sendable {
+public struct InlineRun: Hashable, Sendable {
     public var text: String
     public var marks: InlineMarks
     public var link: String?
@@ -127,7 +127,7 @@ public struct InlineRun: Equatable, Sendable {
 
 /// Text with marks, as runs of uniform formatting. Always normalized: no empty runs and no
 /// two neighbouring runs with the same formatting. A line break inside a block is "\n".
-public struct InlineText: Equatable, Sendable {
+public struct InlineText: Hashable, Sendable {
     public private(set) var runs: [InlineRun]
 
     public init(_ runs: [InlineRun] = []) {

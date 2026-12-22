@@ -133,6 +133,8 @@ public final class EditorController {
     public func indent() { engine?.indent(by: 1) }
     public func outdent() { engine?.indent(by: -1) }
     public func insertDivider() { engine?.insertDivider() }
+    /// Checks or unchecks the checklist items in the selection.
+    public func toggleChecked() { engine?.toggleChecked() }
     public func editLink() { engine?.editLink() }
     public func focus() { focusHandler?() }
     /// Saves pending typing now instead of after the usual short pause.
@@ -214,21 +216,25 @@ final class EditorSession {
 /// The rich text editor for a note body, as a SwiftUI view.
 public struct NotebookTextEditor: View {
     let markdown: String
+    let style: EditorStyle
     let controller: EditorController
     let onCommit: (String) -> Void
     @Environment(\.scenePhase) private var scenePhase
 
     /// - Parameters:
     ///   - markdown: the stored note body.
+    ///   - style: how the text looks. A new style rebuilds the text view.
     ///   - onCommit: called with the new Markdown after a short pause in typing.
-    public init(markdown: String, controller: EditorController, onCommit: @escaping (String) -> Void) {
+    public init(markdown: String, style: EditorStyle = EditorStyle(), controller: EditorController, onCommit: @escaping (String) -> Void) {
         self.markdown = markdown
+        self.style = style
         self.controller = controller
         self.onCommit = onCommit
     }
 
     public var body: some View {
-        PlatformTextEditor(markdown: markdown, controller: controller, onCommit: onCommit)
+        PlatformTextEditor(markdown: markdown, style: style, controller: controller, onCommit: onCommit)
+            .id(style)
             .onChange(of: scenePhase) { _, phase in
                 if phase != .active { controller.flush() }
             }

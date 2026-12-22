@@ -22,6 +22,7 @@ struct NoteEditorView: View {
     /// Image or file being previewed (Quick Look).
     @State private var previewURL: URL?
     @FocusState private var titleFocused: Bool
+    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var editor = EditorController()
     @State private var showingTags = false
     @State private var showingHistory = false
@@ -56,46 +57,57 @@ struct NoteEditorView: View {
     }
 
     private func editor(_ note: NoteItem) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
+        // Reading the text size here makes a change of Dynamic Type lay the note out again.
+        let _ = typeSize
+        let style = model.appearance.editorStyle
+        return VStack(alignment: .leading, spacing: 0) {
             DraftText(value: note.title, prompt: "Title", focus: $titleFocused) { new in
                 model.update(Note.self, id: noteID) { $0.title = new }
             }
             .id(generation)
             .onSubmit { editor.focus() }
-            .font(.title.bold())
+            .font(.system(.title, design: style.design.fontDesign, weight: .bold))
             .textFieldStyle(.plain)
-            .padding(.horizontal, 20)
+            .accessibilityAddTraits(.isHeader)
+            .padding(.horizontal, EditorStyle.margin)
+            .editorColumn(style)
             .padding(.top, 16)
 
             metadata(note)
-                .padding(.horizontal, 20)
+                .padding(.horizontal, EditorStyle.margin)
+                .editorColumn(style)
                 .padding(.top, 6)
                 .padding(.bottom, 4)
 
             ConflictBanner(path: RecordPath(.note, noteID)) { showingHistory = true }
                 .padding(.horizontal, 16)
+                .editorColumn(style)
                 .padding(.bottom, 6)
 
             if let day = note.dailyDate {
                 DailyNoteHeader(day: day)
                     .padding(.horizontal, 16)
+                    .editorColumn(style)
                     .padding(.bottom, 6)
             }
             if note.isTemplate {
                 TemplateBanner(noteID: noteID, kind: note.template ?? .note)
                     .padding(.horizontal, 16)
+                    .editorColumn(style)
                     .padding(.bottom, 6)
             }
 
-            NotebookTextEditor(markdown: note.body, controller: editor) { new in
+            NotebookTextEditor(markdown: note.body, style: style, controller: editor) { new in
                 model.update(Note.self, id: noteID) { $0.body = new }
             }
             .id(generation)
             .overlay(alignment: .topLeading) {
                 if editor.isEmpty {
                     Text(note.isTemplate ? "Write the template. {{date}}, {{time}} and {{weekday}} are filled in for each new note." : "Start writing…")
+                        .font(.system(size: style.size, design: style.design.fontDesign))
                         .foregroundStyle(.tertiary)
-                        .padding(.leading, 20)
+                        .padding(.horizontal, EditorStyle.margin)
+                        .editorColumn(style)
                         .padding(.top, 8)
                         .allowsHitTesting(false)
                 }
@@ -226,13 +238,12 @@ struct TagsEditorSheet: View {
     let tags: [String]
     let onChange: ([String]) -> Void
     @Environment(\.dismiss) private var dismiss
-    @Query(filter: #Predicate<NoteItem> { $0.deletedAt == nil }) private var notes: [NoteItem]
-    @Query(filter: #Predicate<TodoItem> { $0.deletedAt == nil }) private var todos: [TodoItem]
+    @Environment(AppModel.self) private var model
 
     var body: some View {
         NavigationStack {
             Form {
-                TagsField(tags: tags, suggestions: TagUsage.from(notes: notes, todos: todos).map(\.name), onChange: onChange)
+                TagsField(tags: tags, suggestions: model.stats.tags.map(\.name), onChange: onChange)
             }
             .formStyle(.grouped)
             .navigationTitle("Tags")

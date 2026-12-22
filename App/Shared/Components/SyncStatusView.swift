@@ -9,6 +9,9 @@ struct SyncStatusView: View {
     /// Icon only (iPhone toolbar) or icon and text (Mac sidebar footer).
     var compact = false
     @State private var confirmingRebuild = false
+    #if os(iOS)
+    @State private var showingAppearance = false
+    #endif
 
     var body: some View {
         Menu {
@@ -56,6 +59,7 @@ struct SyncStatusView: View {
             #if os(iOS)
             Section {
                 ReminderDeliveryMenu()
+                Button("Appearance…", systemImage: "paintpalette") { showingAppearance = true }
             }
             #endif
             Divider()
@@ -71,6 +75,9 @@ struct SyncStatusView: View {
         }
         .menuIndicator(.hidden)
         .fixedSize()
+        #if os(iOS)
+        .sheet(isPresented: $showingAppearance) { AppearanceSheet() }
+        #endif
         .confirmationDialog("Rebuild the index?", isPresented: $confirmingRebuild, titleVisibility: .visible) {
             Button("Rebuild") { Task { await model.rebuildIndex() } }
             Button("Cancel", role: .cancel) {}

@@ -12,7 +12,7 @@ import SwiftData
 public final class IndexStore: LocalRecordStore {
     public static let schema = Schema([
         RecordEntry.self, RecordVersion.self, NoteItem.self, TodoItem.self,
-        ProjectItem.self, FolderItem.self, AreaItem.self,
+        ProjectItem.self, FolderItem.self, AreaItem.self, FilterItem.self,
     ])
 
     public let container: ModelContainer
@@ -43,7 +43,9 @@ public final class IndexStore: LocalRecordStore {
         r.touch(now)
         let data = r.encoded()
         let entry: RecordEntry
+        var before: Todo?
         if let existing = try self.entry(r.path) {
+            if r is Todo { before = try? Todo.decode(existing.content, fallbackID: r.id) }
             try snapshotIfDue(r.path, old: existing.content, new: r.file, now: now)
             entry = existing
         } else {
@@ -57,6 +59,8 @@ public final class IndexStore: LocalRecordStore {
         try context.save()
         // A checklist line and the todo made from it follow each other (Linking.swift).
         try keepLinkedLinesInStep(after: r, now: now)
+        // Completing a repeating todo makes its next occurrence (Repeating.swift).
+        if let before, let todo = r as? Todo { try continueSeries(before: before, after: todo, now: now) }
         onLocalChange?()
     }
 
@@ -93,7 +97,7 @@ public final class IndexStore: LocalRecordStore {
 
     /// Bump when what the `*Item` projections derive changes (plain text, previews, …), so existing
     /// indexes recompute them once instead of keeping values made by older code.
-    public static let projectionVersion = 3
+    public static let projectionVersion = 5
 
     /// Recomputes every projection if they were made by an older `projectionVersion`. Returns whether it did.
     @discardableResult
@@ -117,6 +121,7 @@ public final class IndexStore: LocalRecordStore {
         try context.fetch(FetchDescriptor<ProjectItem>()).forEach(context.delete)
         try context.fetch(FetchDescriptor<FolderItem>()).forEach(context.delete)
         try context.fetch(FetchDescriptor<AreaItem>()).forEach(context.delete)
+        try context.fetch(FetchDescriptor<FilterItem>()).forEach(context.delete)
         try context.save()
     }
 
@@ -128,8 +133,12 @@ public final class IndexStore: LocalRecordStore {
 
     public func syncStates() throws -> [RecordPath: SyncState] {
         var out: [RecordPath: SyncState] = [:]
-        for e in try context.fetch(FetchDescriptor<RecordEntry>()) {
-            out[e.path] = syncState(e)
+        // Runs on the main actor every pass, over every record: only the columns it needs, and no parsing
+        // of snapshots (a second of stall with thousands of notes).
+        var d = FetchDescriptor<RecordEntry>()
+        d.propertiesToFetch = [\.kindRaw, \.recordID, \.syncedHash, \.stampModified, \.stampSize]
+        for e in try context.fetch(d) {
+            out[e.path] = SyncState(hash: e.syncedHash, stamp: stamp(e))
         }
         return out
     }
@@ -154,6 +163,20 @@ public final class IndexStore: LocalRecordStore {
     }
 
     public func applyRemote(_ path: RecordPath, content: RecordFile, sync: SyncState) throws -> Bool {
+        let applied = try stageRemote(path, content: content, sync: sync)
+        if applied { try context.save() }
+        return applied
+    }
+
+    /// One database save for the whole batch: a first sync reads thousands of files.
+    public func applyRemote(_ changes: [RemoteChange]) throws -> [RecordPath] {
+        var applied: [RecordPath] = []
+        for c in changes where try stageRemote(c.path, content: c.content, sync: c.sync) { applied.append(c.path) }
+        if !applied.isEmpty { try context.save() }
+        return applied
+    }
+
+    private func stageRemote(_ path: RecordPath, content: RecordFile, sync: SyncState) throws -> Bool {
         let e: RecordEntry
         if let existing = try entry(path) {
             if existing.isDirty { return false }
@@ -168,7 +191,6 @@ public final class IndexStore: LocalRecordStore {
         e.isDirty = false
         setSyncState(e, sync)
         try project(path, content)
-        try context.save()
         return true
     }
 
@@ -218,8 +240,12 @@ public final class IndexStore: LocalRecordStore {
         SyncState(
             hash: e.syncedHash,
             snapshot: e.syncedSnapshot.flatMap { try? RecordCodec.decode($0, kind: e.path.kind) },
-            stamp: e.stampModified.map { FileStamp(modified: $0, size: e.stampSize ?? 0) }
+            stamp: stamp(e)
         )
+    }
+
+    private func stamp(_ e: RecordEntry) -> FileStamp? {
+        e.stampModified.map { FileStamp(modified: $0, size: e.stampSize ?? 0) }
     }
 
     private func setSyncState(_ e: RecordEntry, _ s: SyncState) {
@@ -248,6 +274,11 @@ public final class IndexStore: LocalRecordStore {
         case .area:
             let r = Area(file: file, fallbackID: id)
             if let item = try fetchOne(AreaItem.self, #Predicate { $0.recordID == id }) { item.update(r) } else { context.insert(AreaItem(r)) }
+        case .filter:
+            let r = SavedFilter(file: file, fallbackID: id)
+            if let item = try fetchOne(FilterItem.self, #Predicate { $0.recordID == id }) { item.update(r) } else { context.insert(FilterItem(r)) }
+        case .settings:
+            break // Read as a record; nothing lists it.
         }
     }
 
@@ -261,6 +292,8 @@ public final class IndexStore: LocalRecordStore {
         case .project: try context.fetch(FetchDescriptor<ProjectItem>(predicate: #Predicate { $0.recordID == id })).forEach(context.delete)
         case .folder: try context.fetch(FetchDescriptor<FolderItem>(predicate: #Predicate { $0.recordID == id })).forEach(context.delete)
         case .area: try context.fetch(FetchDescriptor<AreaItem>(predicate: #Predicate { $0.recordID == id })).forEach(context.delete)
+        case .filter: try context.fetch(FetchDescriptor<FilterItem>(predicate: #Predicate { $0.recordID == id })).forEach(context.delete)
+        case .settings: break
         }
     }
 

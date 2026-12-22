@@ -55,6 +55,47 @@ struct HardeningTests {
         #expect(try store.search("").isEmpty)
     }
 
+    @Test func tagSearchMatchesWholeTagsOnly() throws {
+        let store = try makeStore()
+        try store.save(Note(title: "A", tags: ["Work", "home/garden"]))
+        try store.save(Note(title: "B", tags: ["workshop"]))
+        #expect(try store.search("#work").notes.map(\.title) == ["A"])
+        #expect(try store.search("#WORK #home/garden").notes.map(\.title) == ["A"])
+        #expect(try store.search("#home").notes.isEmpty)
+        try store.renameTag("work", to: "Büro")
+        #expect(try store.search("#büro").notes.map(\.title) == ["A"])
+        #expect(try store.search("#work").notes.isEmpty)
+    }
+
+    @Test func libraryStatsCountWhatTheSidebarShows() async throws {
+        let store = try makeStore()
+        try store.save(Note(title: "A", folder: "F1", tags: ["Work"]), now: t0)
+        try store.save(Note(title: "B", folder: "F1"), now: t0 + 1)
+        try store.save(Note(title: "C"), now: t0 + 2)
+        var archived = Note(title: "Old", folder: "F1", tags: ["work"])
+        archived.archived = true
+        try store.save(archived, now: t0 + 3)
+        let gone = Note(title: "Gone", folder: "F1", tags: ["lost"])
+        try store.save(gone, now: t0 + 4)
+        try store.trash(Note.self, id: gone.id)
+        try store.save(Todo(title: "T", tags: ["work", "home"], order: "a"), now: t0)
+
+        let container = store.container
+        let (stats, titles, latest) = try await Task.detached {
+            (try LibraryStats.read(from: container), try TitleEntry.notes(from: container), try TitleEntry.notes(from: container, limit: 2))
+        }.value
+        #expect(stats.notes == 3)
+        #expect(stats.archived == 1)
+        #expect(stats.templates == 0)
+        #expect(stats.perFolder == ["F1": 2])
+        #expect(stats.tags == (try store.tagUsage()))
+        #expect(stats.tags.map(\.id) == ["home", "work"])
+        #expect(titles.map(\.title) == ["Old", "C", "B", "A"])
+        #expect(titles[0].isArchived)
+        #expect(latest.map(\.title) == ["Old", "C"])
+        #expect(try TitleEntry.openTodos(from: container).map(\.title) == ["T"])
+    }
+
     @Test func searchAcrossFiveThousandNotesIsFast() throws {
         let store = try makeStore()
         let words = ["alpha", "bravo", "charlie", "delta", "echo", "foxtrot", "golf", "hotel"]
@@ -75,6 +116,18 @@ struct HardeningTests {
         print("search over 5,000 notes: \(elapsed)")
         // The budget is 100 ms on a device (PLAN.md 4.4); allow slack for test machines.
         #expect(elapsed < .milliseconds(500))
+
+        // A word in every note: only the newest are read, and an old title match still comes first.
+        let old = Note(title: "Alpha", body: "old\n", now: Date(timeIntervalSince1970: 0))
+        store.context.insert(NoteItem(old))
+        try store.context.save()
+        let common = try store.search("alpha")
+        #expect(common.hasMoreNotes)
+        #expect(common.notes.count == SearchQuery.noteLimit + 1)
+        #expect(common.notes.first?.recordID == old.id)
+        #expect(!result.hasMoreNotes)
+        #expect(try store.search("needle alpha bravo golf hotel").notes.count == 10)
+        #expect(try store.search("needle zulu").notes.isEmpty)
     }
 
     // MARK: Version history

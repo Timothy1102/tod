@@ -1,7 +1,8 @@
 # The Notebook — Product & Technical Plan
 
 > Working title: **The Notebook**. A personal notes + todo app for macOS and iOS, synced through a folder in iCloud Drive.
-> Status: planning draft, written 2026-12-21, revised the same day for the **zero-cost constraint**. Nothing is implemented yet.
+> Status: planning draft, written 2026-12-21, revised the same day for the **zero-cost constraint**.
+> Phases 1–10 are built (state and open checks in [README.md](README.md)). What comes next is in **section 15**, added 2026-12-22.
 
 ## How to use this document
 
@@ -11,6 +12,7 @@
 - Section 10 is the **roadmap**: phases sized so each one fits one or two implementation sessions and ends in something you can run.
 - Section 11 lists **prerequisites** you must do yourself before Phase 0.
 - Section 12 lists the **decisions I made on your behalf** that you should confirm or overrule.
+- Section 15 plans the **"Later" phases (11–19)**, written after phases 1–10 were built.
 
 ---
 
@@ -157,7 +159,7 @@ Widgets and the share extension need an App Group to share data with the app. Mo
 
 Summarize a note · extract todos from meeting notes · auto-suggest tags and titles · semantic search · "ask my notes" chat · daily briefing ("what matters today") · smart scheduling of unscheduled todos · voice memo → structured note.
 
-Under the zero-cost rule these run on Apple's **on-device model** (Foundation Models framework, free and private). A hosted model API costs money per use and stays out unless you decide otherwise. And because the data is a folder of Markdown, the Claude Code you already use can work with your notes and todos today, with no extra feature built.
+Under the zero-cost rule these run on Apple's **on-device model** (Foundation Models framework, free and private). It does not run on an iPhone 13, so these are Mac features for now (15.1; phases 17 and 18). A hosted model API costs money per use and stays out unless you decide otherwise. And because the data is a folder of Markdown, the Claude Code you already use can work with your notes and todos today, with no extra feature built.
 
 ---
 
@@ -298,7 +300,8 @@ Notebook/
 ├── meta/
 │   ├── folders/<id>.json
 │   ├── areas/<id>.json
-│   └── settings.json            # settings that should follow you (accent colour, tag colours, …)
+│   ├── filters/<id>.json        # saved filters
+│   └── settings.json            # settings that should follow you (accent colour, note font, …)
 └── attachments/<id>.<ext>       # images and files; written once, never modified
 ```
 
@@ -356,7 +359,7 @@ tags: [finance]
 reminders:
   - at: 2026-12-22T09:00
   - before-deadline: P1D
-recurrence: null             # e.g. { every: week, on: [mon, thu] }
+recurrence: null             # e.g. { every: week, on: [mon, thu] }; also interval, day, month, after: completion
 order: "a3m"                 # fractional index for manual ordering
 source: { note: 7C0E…, block: t-91b2 }
 created: 2026-12-21T09:20:00Z
@@ -516,7 +519,7 @@ Each phase ends with something runnable and a short acceptance check. Phases 0�
 | **8** | **System integration** | App Intents; widgets; share extension; Spotlight; deep links; Apple Reminders mirroring | You can add a todo from the Lock Screen and from Safari's share sheet; reminders fire on every device. |
 | **9** | **Editor v2 and linking** | Images/files; `[[note links]]` + backlinks; checklist line ↔ todo linking; daily note; templates | — |
 | **10** | **Power features and polish** | Recurring todos; command palette; saved filters; areas; themes/typography settings; accessibility pass; performance pass against 4.4 | — |
-| **Later** | | On-device AI features · kanban and calendar views · tables and slash menu · iPad layout polish · note locking · preparing for public release | |
+| **11–19** | **"Later"** | Settle in · import from Apple Notes and Reminders · board and calendar views · planning the day · tables and slash menu · scanning and voice notes · AI on the Mac · search by meaning · locked notes. iPad layout, handwriting and publishing depend on your answers in 15.4. | See **section 15** |
 
 Order rationale: the sync engine comes first because everything sits on it and it can be proven with fast tests before any UI exists. The editor is next because it carries the most remaining risk.
 
@@ -585,6 +588,160 @@ Publishing on the App Store requires the paid Developer Program regardless, so t
 
 ---
 
+## 15. The "Later" phases (11–19)
+
+Written 2026-12-22, after phases 1–10 were built. It replaces the single "Later" row of the roadmap. Everything here was planned against the code as it is now, and most platform facts in 15.1 were checked on this Mac (M1 Pro, macOS 27.2.1, Xcode 27.3); the table says which ones come from published sources instead.
+
+Rules that stay in force: zero cost (section 0), nothing silently lost (7.2), and one or two sessions per phase, each ending in something you can run.
+
+### 15.1 What I checked, and what it changes
+
+| Fact | How I know | What it changes |
+|---|---|---|
+| **The iPhone 13 cannot run Apple's on-device language model.** It needs an A17 Pro (iPhone 15 Pro) or newer. | Published device lists; to confirm on the phone with `SystemLanguageModel.default.availability` | AI features run **on the Mac only**. Their results are ordinary notes, tags and todos, so they reach the iPhone through sync. |
+| On this Mac the model is available and supports English, German and Vietnamese. It reads and writes at most **4,096 tokens** at a time, roughly 3–4 characters per token. | Ran it | Long notes have to be processed section by section. |
+| **Its output is not reliable enough to apply by itself.** From one English note it made two wrong todos ("Sync with Lan", "Sync with Marc") and missed "book the room"; it summarised that English note in Spanish; its "summary" of a Vietnamese note was the note itself. The three todos from the Vietnamese note were right. | Ran it on two short sample notes, so an indication, not a measurement | Nothing is applied without your review, and each feature must pass a test on real notes before it ships (Phase 17). |
+| Apple's larger cloud model needs an entitlement that is tied to the paid Developer Program. | Third-party guides; not confirmed on Apple's own page | Out, under the zero-cost rule. |
+| Averaging Apple's built-in text embeddings found the right note first in **4 of 8** test searches; both Vietnamese searches failed. | Ran it on 6 sample notes | Search by meaning is not a given. Phase 18 starts with a test that may end it. |
+| Text recognition and document recognition both support Vietnamese, English and German. | Asked the framework | Scanning works for your languages. |
+| `SpeechTranscriber` has no Vietnamese; `DictationTranscriber` does. | Asked the framework | Voice notes use `DictationTranscriber`. |
+| The Mac app cannot keep a key protected by Touch ID: it is signed without a team ("ad hoc"), and the keychain refuses (error −34018). | Ran it | Locked notes need a different Mac signature, or a password each time (Phase 19). |
+| Tables written by other apps survive in a note as plain text, **except that `\|` inside a cell loses its backslash when the note is saved**, which adds a stray column. | Ran the parser and writer | A small existing bug, fixed in Phase 11 rather than waiting for table support. |
+| All 255 package tests pass, and so do the performance tests. | Ran them | Phase 11 starts from a good state. |
+
+### 15.2 Order at a glance
+
+| # | Phase | Size | Needs | Done when |
+|---|---|---|---|---|
+| **11** | **Settle in** | 1–2 sessions, then two weeks of use | — | The checklist is ticked on your real Mac and iPhone, and your real notebook is in use. |
+| **12** | **Import from Apple Notes and Reminders** | 1 | 11 | A folder of your Apple Notes arrives with its images; your Reminders lists arrive as todos. |
+| **13** | **Board and calendar views** | 2 | 11 | You can drag a todo to "In Progress", or to Thursday, and the other device agrees. |
+| **14** | **Calendar events and planning the day** | 1–2 | 13 | Today shows your meetings, and you can fill the gaps between them with todos. |
+| **15** | **Slash menu and tables** | 2 | 11 | You can make and edit a table on both devices, and it is an ordinary Markdown table on disk. |
+| **16** | **Scanning, text in images, voice notes** | 2 | 15 | A photographed page is found by a word printed on it. |
+| **17** | **AI on the Mac: todos, titles, tags, summaries** | 2 | 16 for voice notes only | On your own test notes, at least 80% of the suggestions are ones you keep. |
+| **18** | **Search by meaning, "ask my notes", daily briefing** | 1–2 | 17 | Passes the test at its start, or is dropped. |
+| **19** | **Locked notes** | 2 | your decision (15.4) | A locked note's text is in no file, index or widget. |
+
+Why this order: 11 and 12 are what stands between you and daily use. 13 and 14 improve the part of the app you touch most, with little technical risk. 15 comes before 16 because a scanned page can contain a table. AI comes late because its quality is the least certain. Locked notes come last because they are the only feature here that can lose a note for good.
+
+You can stop after any phase. After 11, only the "Needs" column is binding; the rest is preference.
+
+### 15.3 The phases
+
+#### Phase 11 — Settle in
+
+No new features. The README still lists real-device checks and leftovers, and Phase 10 is not committed yet.
+
+1. **Commit Phase 10.** 49 changed files and 18 new files or folders are uncommitted on `main`.
+2. **Run [docs/sync-checklist.md](docs/sync-checklist.md) on the real devices** and record the delays. Its step 5 (large attachment) says "not testable yet"; attachments exist now, so update and run it. Include the checks that need a real iPhone: App Groups on the free team (widgets and share sheet depend on them), VoiceOver by ear, and speed.
+3. **Fix the `\|` bug** in table cells (15.1), with round-trip tests for tables.
+4. **Faster start.** Launch takes about 950 ms against a target of 500 ms. Also, with 7,000 files, each sync pass holds up the interface for about 140 ms, and a pass runs every 30 seconds: move that work off the main thread.
+5. **Clean up unused attachments.** `AttachmentFiles.unreferenced` finds them, but the app never calls it. An attachment can reach a device before the note that uses it, so delete only when all of these hold: the file is older than 30 days; no note, todo, project, template, trashed item or kept version refers to it; and no download is pending. Mac only, with a count and a confirmation the first time.
+6. **Small leftovers:** drag and drop into the iPhone editor; tag colours (stored in `meta/settings.json`).
+7. **Use it for two weeks** (the rule from section 13) and write down what annoys you. That list outranks everything below.
+
+#### Phase 12 — Import from Apple Notes and Reminders
+
+- **Apple Notes.** Notes on the Mac can export a selection as Markdown (select all in a folder, then File ▸ Export as ▸ Markdown; newer versions may call it Export To), with images in a folder next to it. Our importer already reads the text but **ignores images and files**, so their links would break. Teach it to follow relative links, copy each file through `AttachmentFiles.store(copyOf:)` and rewrite the link. Handle Obsidian's `![[image.png]]` too, since the same work covers it.
+- What the Notes export reportedly loses: the original dates, and the folder structure when you export several folders at once. So export folder by folder, and start the phase with one real export to see what tables and checklists look like.
+- **Reminders.** Choose lists, preview the count, import. Title, notes, due date, alerts, priority, completion and repeat rules map onto our fields; each list becomes a project, or a tag if you prefer. Apple gives apps no access to subtasks or tags, so those are lost, and the preview says so. The mirror's own "Notebook" list is excluded.
+- Importing twice must not duplicate reminders: keep the source identifier in the todo's front matter (`imported-from`), which older builds preserve.
+- **Tests:** a sample Notes export with images, a missing image and a name with spaces and accents.
+
+#### Phase 13 — Board and calendar views
+
+Both are other ways to look at an existing list, not new places: a List / Board / Calendar switch on projects, saved filters and areas, plus Calendar on Upcoming. The choice is remembered per device.
+
+- **Board.** Columns: To Do, In Progress, Done (last 7 days). Cancelled stays hidden. Dropping a card calls the same code as the checkbox, so repeating todos, linked checklist lines, Undo and the "Completed" message keep working. Order within a column uses the existing `order` key: one file written per move.
+- "In Progress" exists today but can only be set in the detail view. Add it to the context menu, the Todo menu and the command palette.
+- **Calendar.** Month and week. A todo sits on its start date; a deadline shows as a flag on its own day. Dragging the todo changes the start, dragging the flag changes the deadline, and the time of day is kept. A side tray holds todos without a date.
+- Repeating todos show their future dates as faint, fixed marks computed from the rule, because only the next one exists as a file.
+- **iPhone:** the board shows one column at a time and you swipe between them; the calendar is a month strip over a day list. Every drag also has a menu equivalent, for VoiceOver and for small screens.
+- **Tests:** the column and day-grid logic is plain Swift in the package; the views stay thin.
+
+#### Phase 14 — Calendar events and planning the day
+
+- **Events, read-only.** Off by default and set per device: allow access, then choose calendars. Shown in Today, the calendar view and the menu bar popover. Events are never written to the folder or the index.
+- iOS and macOS have no read-only permission, so the system prompt asks for full calendar access. The app's own explanation has to say that it only reads.
+- **Check first on the Mac:** permissions may be tied to the exact build because the app is signed ad hoc, so every reinstall could ask again. If so, sign the Mac app with the free Personal Team. That would also settle Reminders access, and Phase 19 needs it.
+- **Time estimate:** an optional `estimate: PT45M` in the todo file, `~45m` in quick add. Builds that don't know the field keep it.
+- **Plan my day:** overdue and unplanned todos on one side, the day with your meetings on the other. Drag a todo to a time to set its start. A line shows planned against free hours.
+- **"Suggest a plan"** fills the gaps by deadline, priority and estimate. These are fixed rules, not AI, so it works on the iPhone and always gives the same answer. You see the plan before it is applied, and one Undo takes it back.
+
+#### Phase 15 — Slash menu and tables
+
+**Slash menu first; it is small.** Typing `/` at the start of a line or after a space lists the blocks and inserts you already have (heading, checklist, code, image, note link, date, template). It reuses the code that suggests notes after `[[`, keyboard control included. `/` never triggers inside a word, a link, a date such as 12/1, or code, and Escape leaves the `/` as typed.
+
+**Tables:**
+
+- On disk: a standard Markdown table. Builds without this phase show it as text and keep it.
+- In the note: one object on its own line, drawn as a grid, the way images work today. A click or tap opens a table editor (popover on the Mac, sheet on the iPhone) with Tab and Return to move, and add, delete, move and align for rows and columns.
+- **Why not type directly in the grid:** the text system the editor is built on (TextKit 2) has no table layout. The older one has it only on the Mac, and switching back would mean giving up our custom drawing. A separate table editor is far less work and risk. Revisit it if it annoys you in daily use.
+- Places that must learn about tables: parser, writer, plain text for search, note links and attachments inside cells, tidy export, PDF and HTML, version history, VoiceOver ("Table, 3 columns, 4 rows").
+- Pasting cells from Numbers, Excel or Google Sheets makes a table.
+- **Tests:** round trips including `\|`, empty cells, links in cells and uneven rows, plus tables written by Obsidian and Apple Notes.
+
+#### Phase 16 — Scanning, text in images, voice notes
+
+- **Scan (iPhone):** "Scan Document" beside Take Photo, using Apple's scanner, saved as one PDF. "Scan as Text" instead turns the page into headings, lists and tables in the note.
+- **Scan to the Mac:** try the system's "Insert from iPhone" menu, which may work in our text view with little code.
+- **Text in images and PDFs becomes searchable,** in app search and Spotlight. The recognised text stays in the local index and is never written to the folder. Each device works through its images in the background while idle and charging.
+- **Voice note:** record into a note. The audio is an attachment and the transcript appears as text below it. First check that Vietnamese dictation works offline on the iPhone 13; if it doesn't, the iPhone records and the Mac transcribes.
+- Audio is never deleted automatically. Show its size, because it counts against the free 5 GB.
+
+#### Phase 17 — AI on the Mac
+
+- **One small interface** (`AIProvider`, as in 8.2) with Apple's on-device model behind it. Where the model is unavailable, as on your iPhone, the commands don't appear at all.
+- **Features, in this order:** todos from a note → title and tags, preferring tags you already use → summary → a voice transcript turned into a structured note. Smart scheduling is not here; Phase 14 covers it without AI.
+- **Always a proposal.** Todos appear as a list with checkboxes and nothing is ticked for you. Accepting is one Undo step, and the note's previous version is kept in its history.
+- **Dates are not the model's job.** It copies the words ("trước thứ Sáu", "tomorrow") and the quick-add parser turns them into a date. That parser knows only English, so this phase adds Vietnamese date words, which improves quick add as well.
+- **State the language explicitly** in every request, detected from the note. Leaving it to the model is what produced the Spanish summary.
+- **Test before building the interface:** about 20 of your real notes, English and Vietnamese, with the answers you would want, kept outside the repository. A feature ships only if you would keep at least 80% of its suggestions. One that fails is left out, not shipped with a warning.
+- **Free alternative that works today:** Claude Code pointed at the notebook folder can do all of this with a much stronger model. If the on-device results disappoint, make that easier instead: a short guide to the file format in the folder, and a few ready-made prompts.
+
+#### Phase 18 — Search by meaning, "ask my notes", daily briefing
+
+- **Start with a test:** 30 searches you would really make, in both languages, against your own notes. Compare the system's Spotlight search, which already holds our notes, with Apple's embeddings. My attempt to test Spotlight from the command line returned nothing at all, so it says nothing either way; this must run inside the app.
+- **Rule:** the right note must be in the top 3 for at least 80% of the searches. Otherwise stop, and keep today's word search, which is fast and predictable.
+- **If it passes:** matches by meaning appear in a separate group below the exact ones, and never replace them.
+- **"Ask my notes" (Mac):** the model answers using only notes found by that search, and links every note it used. With no matching note it says so instead of answering.
+- **Daily briefing (Mac):** overdue and today's todos, meetings, and notes changed yesterday, in the menu bar popover. The list is assembled by ordinary code. The model may add one sentence on top, and the briefing works without it.
+
+#### Phase 19 — Locked notes
+
+Only if you want it (15.4, question 2). The folder holds readable files in iCloud Drive with a copy in Google Drive, so hiding a note behind Face ID in the app would protect nothing. It has to be real encryption.
+
+- A **note password** you choose protects the key; Face ID or Touch ID is a shortcut on each device. **If you forget the password, the note is gone.** Nobody can recover it.
+- The note's text is stored encrypted inside its normal file; title, tags and dates stay readable. Each file carries what is needed to unlock it with the password, so there is no separate key file to lose.
+- When the first note is locked, the folder's format number goes from 1 to 2. Older builds then refuse to sync instead of damaging the encrypted text; the check for that already exists.
+- **Everywhere the text goes today must be closed:** the index (text, preview, links), version history, Spotlight, the pinned-note widget, Shortcuts, exports, recognised image text, AI and attachments. A test searches all of them for a known phrase from a locked note.
+- Locking cannot reach old copies: Google Drive and iCloud may keep earlier versions of the file for a while. The app says so when you lock a note.
+- Touch ID on the Mac needs the Personal Team signature from Phase 14. Without it, the Mac asks for the password once per session.
+- Claude Code and other tools cannot read locked notes.
+
+### 15.4 Decisions for you
+
+| # | Question | My recommendation | When to choose otherwise |
+|---|---|---|---|
+| 1 | **Do you use an iPad?** | Assume not. The iPad keeps the iPhone layout, and handwriting is dropped. | If you do, a two- or three-column iPad layout becomes its own phase after 13, and handwriting (PencilKit) one after 16. |
+| 2 | **Do you need locked notes?** | Skip Phase 19. Keep passwords in Apple's Passwords app and the odd private note in Apple Notes, which can lock notes. | If private notes must live here and you accept that a forgotten password loses them. |
+| 3 | **Will you replace the iPhone 13 soon?** | Plan for Mac-only AI. | An iPhone 15 Pro or newer can run Phase 17 too, with no redesign. |
+| 4 | **Publish on the App Store?** | Not now. It costs $99 a year and is a project of its own (section 14). | If you do, the first step is a String Catalog. Section 4.3 promised one, but the project has none yet. |
+
+### 15.5 Risks in these phases
+
+| Risk | Likelihood | Mitigation |
+|---|---|---|
+| Building more before using what exists | High | Phase 11 ends with two weeks of real use, and the list from those weeks goes first. |
+| On-device AI not good enough | High | The 80% rule, tested before the interface is built; Claude Code on the folder as the alternative. |
+| Table work damages existing notes | Low, serious | Round-trip tests come first; version history keeps the text from before each editing session. |
+| Attachment clean-up deletes something still needed | Low, serious | The conditions in Phase 11; Mac only; confirmation the first time. |
+| Scans and recordings fill the free 5 GB of iCloud | Medium | Show sizes and the folder's total; clean up unused files. |
+| Locked text leaks through a forgotten path | Medium | The search-everywhere test in Phase 19. |
+
+---
+
 ## References
 
 - [Providing access to directories (Apple)](https://developer.apple.com/documentation/uikit/providing-access-to-directories) — the folder-picker + bookmark mechanism the sync design relies on.
@@ -594,3 +751,7 @@ Publishing on the App Store requires the paid Developer Program regardless, so t
 - [BreakTimer (App Groups + widgets on a Personal Team)](https://github.com/arsph/BreakTimer) and [Signing with a free Personal Team](https://zudo-tauri-wisdom.takazudomodular.com/docs/mobile/ios-signing-free-team/) — the conflicting reports on App Groups.
 - [Using rich text in the TextEditor with SwiftUI](https://www.createwithswift.com/using-rich-text-in-the-texteditor-with-swiftui/) and [Apple Developer Forums: TextEditor and text attachments](https://developer.apple.com/forums/thread/787898) — basis for the editor decision.
 - [Xcode 27 release notes](https://developer.apple.com/documentation/xcode-release-notes/xcode-27-release-notes) — toolchain requirements.
+- [iOS 27 supported devices (TechPP)](https://techpp.com/2026/06/09/ios-27-supported-devices-list/) and [iOS 27 (Wikipedia)](https://en.wikipedia.org/wiki/IOS_27) — the iPhone 13 runs iOS 27 without Apple Intelligence (15.1).
+- [Private Cloud Compute in the Foundation Models framework (Ivan Magda)](https://ivanmagda.dev/posts/foundation-models-private-cloud-compute/) — the entitlement Apple's cloud model needs (15.1).
+- [Exporting Apple Notes in bulk](https://harbor.my/blog/export-apple-notes/) and [Apple Notes to Markdown (Skysa)](https://skysa.com/move/apple-notes) — what the built-in Markdown export keeps and loses (Phase 12).
+- [Core Spotlight natural language search in iOS 27](https://ecorpit.com/core-spotlight-natural-language-search-spotlightsearchtool/) and [Support semantic search with Core Spotlight (WWDC24)](https://developer.apple.com/videos/play/wwdc2024/10131/) — the search candidates in Phase 18.

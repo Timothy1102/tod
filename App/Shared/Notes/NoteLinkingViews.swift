@@ -58,7 +58,7 @@ struct DailyNoteHeader: View {
                 model.toggleDone(todo.recordID, undoManager: undoManager)
             } label: {
                 Image(systemName: todo.isOpen ? "circle" : "checkmark.circle.fill")
-                    .foregroundStyle(todo.isOpen ? Color.secondary : Color.accentColor)
+                    .foregroundStyle(todo.isOpen ? Color.secondary : model.appearance.accentColor)
                     .contentTransition(.symbolEffect(.replace))
             }
             .buttonStyle(.borderless)
@@ -141,6 +141,7 @@ struct TemplateBanner: View {
 /// Notes to link to while typing `[[`: a list under the caret on the Mac (↑↓, Return, Esc), a bar above
 /// the keyboard on iPhone.
 struct LinkSuggestionsOverlay: View {
+    @Environment(AppModel.self) private var model
     let editor: EditorController
     let pick: (LinkSuggestion) -> Void
 
@@ -183,7 +184,7 @@ struct LinkSuggestionsOverlay: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.horizontal, 8)
                         .frame(height: 26)
-                        .background(i == editor.selectedSuggestion ? Color.accentColor.opacity(0.85) : .clear, in: RoundedRectangle(cornerRadius: 5))
+                        .background(i == editor.selectedSuggestion ? model.appearance.accentColor.opacity(0.85) : .clear, in: RoundedRectangle(cornerRadius: 5))
                         .foregroundStyle(i == editor.selectedSuggestion ? Color.white : Color.primary)
                         .contentShape(Rectangle())
                 }
@@ -224,7 +225,13 @@ struct BacklinksBar: View {
     let noteID: String
     let title: String
     @Environment(ShellState.self) private var shell
-    @Query(filter: #Predicate<NoteItem> { $0.deletedAt == nil }, sort: \NoteItem.updated, order: .reverse) private var notes: [NoteItem]
+    @Query private var notes: [NoteItem]
+
+    init(noteID: String, title: String) {
+        self.noteID = noteID
+        self.title = title
+        _notes = Query(filter: NoteItem.mayLink(to: noteID), sort: \NoteItem.updated, order: .reverse)
+    }
 
     var body: some View {
         let links = NoteItem.backlinks(to: noteID, title: title, in: notes)

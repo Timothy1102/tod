@@ -102,6 +102,38 @@ final class EditorTextView: UITextView, EditorHost {
         return text.contains("\u{FEFF}") ? text.replacingOccurrences(of: "\u{FEFF}", with: "\n") : text
     }
 
+    // MARK: Text column
+
+    var editorStyle = EditorStyle()
+
+    override func layoutSubviews() {
+        let inset = editorStyle.horizontalInset(width: bounds.width)
+        if textContainerInset.left != inset {
+            textContainerInset.left = inset
+            textContainerInset.right = inset
+        }
+        super.layoutSubviews()
+    }
+
+    // MARK: VoiceOver
+
+    /// The box of a checklist line is drawn, not a view of its own, so it is changed with an action
+    /// (VoiceOver's rotor ▸ Actions).
+    override var accessibilityCustomActions: [UIAccessibilityCustomAction]? {
+        get {
+            guard let engine, case .checklist(let checked) = engine.selectionState.block.kind else { return super.accessibilityCustomActions }
+            let title = checked ? String(localized: "Uncheck this line") : String(localized: "Check off this line")
+            return (super.accessibilityCustomActions ?? []) + [
+                UIAccessibilityCustomAction(name: title) { [weak engine] _ in
+                    engine?.toggleChecked()
+                    UIAccessibility.post(notification: .announcement, argument: checked ? String(localized: "Not checked") : String(localized: "Checked"))
+                    return true
+                },
+            ]
+        }
+        set { super.accessibilityCustomActions = newValue }
+    }
+
     // MARK: Focus
 
     override func becomeFirstResponder() -> Bool {
@@ -178,6 +210,7 @@ final class EditorTextView: UITextView, EditorHost {
     @objc func indentList() { engine?.indent(by: 1) }
     @objc func editLink() { engine?.editLink() }
     @objc func toggleStrikethrough() { engine?.toggle(.strikethrough) }
+    @objc func toggleChecked() { engine?.toggleChecked() }
     @objc func toggleChecklist() { engine?.setBlock(.checklist(checked: false)) }
 
     override var keyCommands: [UIKeyCommand]? {
@@ -188,16 +221,18 @@ final class EditorTextView: UITextView, EditorHost {
             UIKeyCommand(input: "k", modifierFlags: .command, action: #selector(editLink)),
             UIKeyCommand(input: "x", modifierFlags: [.command, .shift], action: #selector(toggleStrikethrough)),
             UIKeyCommand(input: "l", modifierFlags: [.command, .shift], action: #selector(toggleChecklist)),
+            UIKeyCommand(input: "u", modifierFlags: [.command, .shift], action: #selector(toggleChecked)),
         ]
     }
 }
 
 struct PlatformTextEditor: UIViewRepresentable {
     let markdown: String
+    let style: EditorStyle
     let controller: EditorController
     let onCommit: (String) -> Void
 
-    func makeCoordinator() -> EditorCoordinator { EditorCoordinator(controller: controller) }
+    func makeCoordinator() -> EditorCoordinator { EditorCoordinator(controller: controller, style: style) }
 
     func makeUIView(context: Context) -> EditorTextView {
         let view = EditorTextView(usingTextLayoutManager: true)
@@ -227,8 +262,8 @@ final class EditorCoordinator: NSObject, UITextViewDelegate, NSTextStorageDelega
     nonisolated let decorations = EditorDecorations()
     private weak var textView: EditorTextView?
 
-    init(controller: EditorController) {
-        let theme = EditorTheme()
+    init(controller: EditorController, style: EditorStyle = EditorStyle()) {
+        let theme = EditorTheme(style: style)
         self.controller = controller
         engine = EditorEngine(theme: theme)
         session = EditorSession(engine: engine)
@@ -284,8 +319,11 @@ final class EditorCoordinator: NSObject, UITextViewDelegate, NSTextStorageDelega
         view.keyboardDismissMode = .interactive
         view.isFindInteractionEnabled = true
         view.textContainer.lineFragmentPadding = 0
-        view.textContainerInset = UIEdgeInsets(top: 8, left: 20, bottom: 60, right: 20)
-        view.linkTextAttributes = [.foregroundColor: UIColor.tintColor, .underlineStyle: NSUnderlineStyle.single.rawValue]
+        view.editorStyle = engine.theme.style
+        view.textContainerInset = UIEdgeInsets(top: 8, left: EditorStyle.margin, bottom: 60, right: EditorStyle.margin)
+        view.accessibilityLabel = String(localized: "Note text")
+        if engine.theme.style.accent != nil { view.tintColor = engine.theme.accent }
+        view.linkTextAttributes = [.foregroundColor: engine.theme.accent, .underlineStyle: NSUnderlineStyle.single.rawValue]
         engine.defersAfterInput = true
         view.inputAccessoryView = makeAccessoryBar()
 

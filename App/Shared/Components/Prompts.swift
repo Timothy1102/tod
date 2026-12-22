@@ -24,6 +24,8 @@ struct ConfirmPrompt: Identifiable {
 final class PromptState {
     var name: NamePrompt?
     var confirm: ConfirmPrompt?
+    /// The saved filter being made or edited.
+    var filter: FilterDraft?
 }
 
 private struct PromptsModifier: ViewModifier {
@@ -56,6 +58,10 @@ private struct PromptsModifier: ViewModifier {
                 Button("Cancel", role: .cancel) {}
             } message: { prompt in
                 Text(prompt.message)
+            }
+            // In the background: a second `.sheet` next to the window's own would not present.
+            .background {
+                Color.clear.sheet(item: $prompts.filter) { FilterEditor($0) }
             }
     }
 }

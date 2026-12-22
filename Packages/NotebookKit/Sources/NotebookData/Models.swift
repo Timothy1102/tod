@@ -70,6 +70,8 @@ public final class NoteItem {
     public var preview: String
     /// What the note links to (`NoteLinks.References.keys`): `id:<note id>` and `title:<lowercased [[title]]>`.
     public var links: [String] = []
+    /// The tags as one text the database can search: lowercased, each between line breaks (see `tagKey`).
+    public var tagText: String = ""
     /// `TemplateKind` raw value; nil for ordinary notes.
     public var templateRaw: String?
     /// The day of a daily note (`2026-12-21`).
@@ -86,6 +88,7 @@ public final class NoteItem {
         title = n.title
         folderID = n.folder
         tags = n.tags
+        tagText = n.tags.isEmpty ? "" : "\n" + n.tags.map { $0.lowercased() }.joined(separator: "\n") + "\n"
         pinned = n.pinned
         archived = n.archived
         deletedAt = n.deleted
@@ -93,7 +96,7 @@ public final class NoteItem {
         updated = n.updated
         body = n.body
         plainText = PlainText.from(markdown: n.body)
-        preview = PlainText.preview(markdown: n.body, title: n.title)
+        preview = PlainText.preview(plainText: plainText, title: n.title)
         let keys = NoteLinks.references(inMarkdown: n.body).keys
         if links != keys { links = keys }
         templateRaw = n.template?.rawValue
@@ -102,6 +105,9 @@ public final class NoteItem {
 
     public var template: TemplateKind? { templateRaw.flatMap(TemplateKind.init(rawValue:)) }
     public var isTemplate: Bool { templateRaw != nil }
+
+    /// What `tagText` contains when the note has this tag.
+    public static func tagKey(_ tag: String) -> String { "\n" + tag.lowercased() + "\n" }
     public var dailyDate: LocalDate? { daily.flatMap(LocalDate.init) }
 }
 
@@ -131,6 +137,7 @@ public final class TodoItem {
     /// The note and line (anchor) this todo was made from.
     public var sourceNoteID: String?
     public var sourceAnchor: String?
+    public var repeats: Bool = false
 
     init(_ t: Todo) {
         recordID = t.id
@@ -160,6 +167,7 @@ public final class TodoItem {
         notes = t.body
         sourceNoteID = t.source?.note
         sourceAnchor = t.source?.block
+        repeats = t.repeats != nil
     }
 
     public var status: TodoStatus { TodoStatus(rawValue: statusRaw) ?? .todo }
@@ -241,5 +249,32 @@ public final class AreaItem {
         name = a.name
         order = a.order
         deletedAt = a.deleted
+    }
+}
+
+@Model
+public final class FilterItem {
+    @Attribute(.unique) public var recordID: String
+    public var name: String
+    public var order: String
+    public var deletedAt: Date?
+    /// The encoded record.
+    public var content: Data
+
+    init(_ f: SavedFilter) {
+        recordID = f.id
+        name = ""; order = ""; content = Data()
+        update(f)
+    }
+
+    func update(_ f: SavedFilter) {
+        name = f.name
+        order = f.order
+        deletedAt = f.deleted
+        content = f.encoded()
+    }
+
+    public var saved: SavedFilter {
+        (try? SavedFilter.decode(content, fallbackID: recordID)) ?? SavedFilter(id: recordID, name: name)
     }
 }
