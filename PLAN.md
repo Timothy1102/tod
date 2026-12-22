@@ -570,7 +570,7 @@ I made a recommendation on each so the plan is complete; overrule any before Pha
 | 5 | **Reminders across devices** | Local notifications in the MVP; Apple Reminders mirroring in Phase 8 | Pull the mirroring forward into Phase 4 if reminders created on the Mac must reliably alert on the iPhone from day one. |
 | 6 | **Minimum OS** | iOS 27 / macOS 27 only | Lower targets only matter if you publish. |
 | 7 | **iPad** | Runs, but no dedicated layout work until later | Tell me if you use an iPad daily and it moves up. (It would count as one of the 3 free devices.) |
-| 8 | **App name** | "The Notebook" as working title | Yours to choose. |
+| 8 | **App name** | **Tod** (working title was "The Notebook") | Decided December 2026. |
 
 ---
 

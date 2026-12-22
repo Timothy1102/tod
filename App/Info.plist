@@ -34,7 +34,7 @@
 	<key>CFBundleVersion</key>
 	<string>$(CURRENT_PROJECT_VERSION)</string>
 	<key>NSRemindersFullAccessUsageDescription</key>
-	<string>Notebook copies todos that have reminders into a list in Reminders, so their alerts reach all your devices, and completes a todo when you complete its reminder.</string>
+	<string>Tod copies todos that have reminders into a list in Reminders, so their alerts reach all your devices, and completes a todo when you complete its reminder.</string>
 	<key>NotebookAppGroup</key>
 	<string>$(NOTEBOOK_APP_GROUP)</string>
 	<key>NotebookURLScheme</key>

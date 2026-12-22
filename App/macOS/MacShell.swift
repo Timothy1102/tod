@@ -52,6 +52,10 @@ struct MacShell: View {
                 case nil: ContentUnavailableView("No Selection", systemImage: "square.dashed", description: Text("Select a note or todo."))
                 }
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(model.appearance.surfaces.page, ignoresSafeAreaEdges: .all)
+            // The page goes on behind the toolbar, instead of a grey strip.
+            .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
             .toolbar {
                 if case .beside = columns {
                     ToolbarItem(placement: .primaryAction) {

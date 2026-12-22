@@ -129,7 +129,7 @@ struct PhoneCalendar: View {
 
     private func dayList(_ calendar: TodoCalendar) -> some View {
         let entries = calendar[day]
-        return List {
+        return CardList {
             Section(day.startOfDay().formatted(.dateTime.weekday(.wide).day().month(.wide))) {
                 if data.canAddToDays, data.areaProjects.isEmpty {
                     NewTodoField(context: data.selection) { todo in

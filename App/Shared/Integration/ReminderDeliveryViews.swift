@@ -6,7 +6,7 @@ import AppKit
 extension ReminderDelivery {
     var title: LocalizedStringKey {
         switch self {
-        case .notifications: "Notebook notifications"
+        case .notifications: "Tod notifications"
         case .mirror: "Apple Reminders, mirrored from this device"
         case .elsewhere: "Apple Reminders, mirrored from another device"
         }
@@ -14,7 +14,7 @@ extension ReminderDelivery {
 
     var shortTitle: LocalizedStringKey {
         switch self {
-        case .notifications: "Notebook Notifications"
+        case .notifications: "Tod Notifications"
         case .mirror: "Mirror to Apple Reminders"
         case .elsewhere: "Apple Reminders (Other Device)"
         }
@@ -25,9 +25,9 @@ extension ReminderDelivery {
         case .notifications:
             "This device shows its own notifications, with Complete, Snooze and Tomorrow buttons. A reminder added on another device alerts here only after this device has synced."
         case .mirror:
-            "Todos with reminders are copied into the “\(AppConfig.remindersListName)” list in Apple Reminders. Its alerts reach every device signed in to your Apple Account, whether or not Notebook has run there. Completing in either app completes in both. Use this on one device only, ideally the Mac."
+            "Todos with reminders are copied into the “\(AppConfig.remindersListName)” list in Apple Reminders. Its alerts reach every device signed in to your Apple Account, whether or not Tod has run there. Completing in either app completes in both. Use this on one device only, ideally the Mac."
         case .elsewhere:
-            "Another device copies reminders into Apple Reminders, which alerts here. Notebook shows no notifications of its own on this device, so nothing alerts twice."
+            "Another device copies reminders into Apple Reminders, which alerts here. Tod shows no notifications of its own on this device, so nothing alerts twice."
         }
     }
 }

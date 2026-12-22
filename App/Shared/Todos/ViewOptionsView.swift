@@ -44,7 +44,7 @@ struct ViewOptionsPanel: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
-        Form {
+        CardForm {
             Section {
                 HStack(spacing: 8) {
                     ForEach(selection.layouts, id: \.self) { layout in

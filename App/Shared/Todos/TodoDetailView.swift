@@ -100,7 +100,7 @@ struct TodoDetailView: View {
     #endif
 
     private func fields(_ todo: TodoItem, reveal: @escaping (CommentField) -> Void) -> some View {
-        Form {
+        CardForm {
             if model.hasUnseenConflict(RecordPath(.todo, todoID)) {
                 Section {
                     ConflictBanner(path: RecordPath(.todo, todoID)) { showingHistory = true }

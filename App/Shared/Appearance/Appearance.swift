@@ -8,15 +8,22 @@ import AppKit
 import UIKit
 #endif
 
-/// The accent colours to choose from. `system` is the Mac's own accent colour, or blue on iPhone.
+/// The accent colours to choose from. `violet` is the app's own colour, from its icon, and the default;
+/// `system` is the Mac's own accent colour, or blue on iPhone.
 enum AccentChoice: String, CaseIterable, Identifiable {
-    case system, blue, indigo, purple, pink, red, orange, green, teal, graphite
+    case violet, system, blue, indigo, purple, pink, red, orange, green, teal, graphite
     var id: String { rawValue }
 
     /// Nil follows the system.
     var color: Color? {
         switch self {
+        case .violet: Color(.accent)
+        #if os(macOS)
         case .system: nil
+        #else
+        // Said outright: without a tint, iOS would use the app's own accent colour.
+        case .system: .blue
+        #endif
         case .blue: .blue
         case .indigo: .indigo
         case .purple: .purple
@@ -31,6 +38,7 @@ enum AccentChoice: String, CaseIterable, Identifiable {
 
     var label: LocalizedStringKey {
         switch self {
+        case .violet: "Violet"
         case .system: "System"
         case .blue: "Blue"
         case .indigo: "Indigo"
@@ -89,8 +97,10 @@ enum SchemeChoice: String, CaseIterable, Identifiable {
 @Observable
 final class Appearance {
     /// Synced: change them through `AppModel.setAccent` and `setNoteFont`.
-    fileprivate(set) var accent: AccentChoice
+    fileprivate(set) var accent: AccentChoice { didSet { if accent != oldValue { surfaces = Surfaces(accent) } } }
     fileprivate(set) var noteFont: EditorStyle.Design
+    /// The backgrounds that go with the accent colour.
+    private(set) var surfaces: Surfaces
 
     /// Steps above or below the default size.
     var textSizeStep: Int {
@@ -112,7 +122,7 @@ final class Appearance {
 
     private enum Keys {
         // The synced choices are cached so the first frame has the right colour before the index is read.
-        static let accent = "appearance.accent", noteFont = "appearance.noteFont"
+        static let accent = "appearance.accentChoice", noteFont = "appearance.noteFont"
         static let textSize = "appearance.textSizeStep", lineWidth = "appearance.lineWidth", scheme = "appearance.scheme"
     }
 
@@ -120,7 +130,9 @@ final class Appearance {
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
-        accent = AccentChoice(rawValue: defaults.string(forKey: Keys.accent) ?? "") ?? .system
+        let accent = AccentChoice(rawValue: defaults.string(forKey: Keys.accent) ?? "") ?? .violet
+        self.accent = accent
+        surfaces = Surfaces(accent)
         noteFont = EditorStyle.Design(rawValue: defaults.string(forKey: Keys.noteFont) ?? "") ?? .system
         textSizeStep = defaults.integer(forKey: Keys.textSize)
         lineWidth = LineWidth(rawValue: defaults.string(forKey: Keys.lineWidth) ?? "") ?? .medium
@@ -132,7 +144,7 @@ final class Appearance {
 
     /// Takes over the synced settings. A name this version doesn't know shows as the default and stays in the file.
     func adopt(_ settings: NotebookSettings?) {
-        let newAccent = settings?.accent.flatMap(AccentChoice.init(rawValue:)) ?? .system
+        let newAccent = settings?.accent.flatMap(AccentChoice.init(rawValue:)) ?? .violet
         let newFont = settings?.noteFont.flatMap(EditorStyle.Design.init(rawValue:)) ?? .system
         if accent != newAccent { accent = newAccent }
         if noteFont != newFont { noteFont = newFont }
@@ -179,7 +191,7 @@ final class Appearance {
 
 extension AppModel {
     func setAccent(_ choice: AccentChoice) {
-        perform { try store.updateSettings { $0.accent = choice == .system ? nil : choice.rawValue } }
+        perform { try store.updateSettings { $0.accent = choice == .violet ? nil : choice.rawValue } }
         refreshAppearance()
     }
 

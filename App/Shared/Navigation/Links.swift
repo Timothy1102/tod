@@ -49,8 +49,9 @@ struct ItemList<Content: View>: View {
         #if os(macOS)
         @Bindable var shell = shell
         List(selection: $shell.detail, content: content)
+            .modifier(OnCanvas())
         #else
-        List(content: content)
+        CardList(content: content)
         #endif
     }
 }

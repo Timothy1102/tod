@@ -47,7 +47,7 @@ public enum AttachmentPath {
 
 /// Links from one note to another (PLAN.md 3.1, "wiki links").
 ///
-/// Notebook writes them as ordinary Markdown links to the other note's file,
+/// Tod writes them as ordinary Markdown links to the other note's file,
 /// `[Title](../notes/<id>.md)`: stable when the note is renamed, and they open the right file in
 /// any Markdown app. `[[Title]]` links written by hand or imported (Obsidian) are understood too,
 /// matched by title.

@@ -104,7 +104,7 @@ struct TodoQuery: EntityStringQuery {
     }
 }
 
-/// The built-in todo lists, for "Show … in Notebook".
+/// The built-in todo lists, for "Show … in Tod".
 enum TodoListChoice: String, AppEnum {
     case inbox, today, upcoming, anytime, someday, logbook
 

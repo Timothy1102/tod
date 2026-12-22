@@ -82,6 +82,8 @@ struct TodoScreen: View {
                 TodoCalendarView(data: data).transition(.opacity)
             }
         }
+        // A list brings its own background; boards and calendars lie on the canvas.
+        .background(data.options.layout == .list ? .clear : model.appearance.surfaces.canvas, ignoresSafeAreaEdges: .all)
         .safeAreaBar(edge: .top, spacing: 0) {
             if data.options.isFiltering {
                 ActiveFilterBar(options: model.views.binding(selection))
@@ -175,14 +177,14 @@ private struct ProjectDetails: View {
 
     var body: some View {
         #if os(macOS)
-        Form { ProjectHeader(projectID: projectID) }
+        CardForm { ProjectHeader(projectID: projectID) }
             .formStyle(.grouped)
             .frame(width: 360)
             .frame(minHeight: 200, maxHeight: 420)
             .fixedSize(horizontal: false, vertical: true)
         #else
         SheetFrame(title: "Project Details") {
-            Form { ProjectHeader(projectID: projectID) }
+            CardForm { ProjectHeader(projectID: projectID) }
         }
         #endif
     }

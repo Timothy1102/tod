@@ -287,7 +287,7 @@ struct TodoLinkRow: View {
             Button(todo.isOpen ? "Complete" : "Reopen", systemImage: todo.isOpen ? "checkmark" : "arrow.uturn.backward") {
                 model.toggleDone(todo.recordID, undoManager: undoManager)
             }
-            .tint(.green)
+            .tint(model.appearance.accentColor)
         }
         .swipeActions(edge: .trailing) {
             Button("Delete", systemImage: "trash", role: .destructive, action: delete)

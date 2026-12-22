@@ -81,7 +81,7 @@ struct StorageSection: View {
 struct StorageSheet: View {
     var body: some View {
         SheetFrame(title: "Storage") {
-            Form { StorageSection() }
+            CardForm { StorageSection() }
         }
     }
 }

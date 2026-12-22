@@ -23,6 +23,8 @@ settings:
     ENABLE_USER_SCRIPT_SANDBOXING: YES
     LOCALIZATION_PREFERS_STRING_CATALOGS: YES
     SWIFT_EMIT_LOC_STRINGS: YES
+    # The violet of the app icon, for the app, the widgets and the share sheet (App/Shared/Appearance/Brand.xcassets).
+    ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
   # Debug and Release are separate apps (PLAN.md 7.5): their own bundle IDs, URL schemes and App Group,
   # so the extensions of one never read the other's data.
   configs:
@@ -30,12 +32,12 @@ settings:
       APP_BUNDLE_ID: $(BUNDLE_ID_PREFIX).notebook.dev
       NOTEBOOK_URL_SCHEME: notebook-dev
       APP_GROUP_ID: group.$(BUNDLE_ID_PREFIX).notebook.dev
-      NOTEBOOK_DISPLAY_NAME: Notebook Dev
+      NOTEBOOK_DISPLAY_NAME: Tod Dev
     Release:
       APP_BUNDLE_ID: $(BUNDLE_ID_PREFIX).notebook
       NOTEBOOK_URL_SCHEME: notebook
       APP_GROUP_ID: group.$(BUNDLE_ID_PREFIX).notebook
-      NOTEBOOK_DISPLAY_NAME: Notebook
+      NOTEBOOK_DISPLAY_NAME: Tod
 
 packages:
   NotebookKit:
@@ -66,7 +68,7 @@ targets:
         NotebookAppGroup: $(NOTEBOOK_APP_GROUP)
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
-        NSRemindersFullAccessUsageDescription: Notebook copies todos that have reminders into a list in Reminders, so their alerts reach all your devices, and completes a todo when you complete its reminder.
+        NSRemindersFullAccessUsageDescription: Tod copies todos that have reminders into a list in Reminders, so their alerts reach all your devices, and completes a todo when you complete its reminder.
         # iOS: opportunistic background refresh (sync, widgets).
         BGTaskSchedulerPermittedIdentifiers: [$(PRODUCT_BUNDLE_IDENTIFIER).refresh]
         UIBackgroundModes: [fetch]
@@ -92,9 +94,11 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: $(APP_BUNDLE_ID)
-        PRODUCT_NAME: Notebook
+        PRODUCT_NAME: Tod
         GENERATE_INFOPLIST_FILE: YES
-        INFOPLIST_KEY_CFBundleDisplayName: Notebook
+        INFOPLIST_KEY_CFBundleDisplayName: Tod
+        # App/Shared/AppIcon.icon (Icon Composer); the drawings are in design/logo.
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         # The App Group (shared with the widgets and the share extension) is iPhone/iPad only: the Mac
         # app has neither, and an unentitled Mac app asking for a group container triggers a privacy prompt.
         NOTEBOOK_APP_GROUP: $(APP_GROUP_ID)
@@ -115,8 +119,8 @@ targets:
         # Debug builds are a separate app with a separate index and a separate ("… Dev") folder,
         # so experiments never touch real notes (PLAN.md 7.5).
         Debug:
-          PRODUCT_NAME: Notebook Dev
-          INFOPLIST_KEY_CFBundleDisplayName: Notebook Dev
+          PRODUCT_NAME: Tod Dev
+          INFOPLIST_KEY_CFBundleDisplayName: Tod Dev
 
   # iPhone widgets: Today, Quick Add, Pinned Note, Control Center buttons. They read a snapshot the app
   # writes into the App Group and queue their actions there (PLAN.md 3.3).
@@ -125,6 +129,7 @@ targets:
     platform: iOS
     sources:
       - path: Extensions/Widgets
+      - path: App/Shared/Appearance/Brand.xcassets
     dependencies:
       - package: NotebookKit
         product: NotebookShared
@@ -153,6 +158,7 @@ targets:
     platform: iOS
     sources:
       - path: Extensions/ShareExtension
+      - path: App/Shared/Appearance/Brand.xcassets
     dependencies:
       - package: NotebookKit
         product: NotebookShared

@@ -138,7 +138,7 @@ struct NoteLinkRow: View {
         .swipeActions(edge: .trailing) {
             Button("Delete", systemImage: "trash", role: .destructive, action: delete)
             Button(note.archived ? "Unarchive" : "Archive", systemImage: note.archived ? "tray.and.arrow.up" : "archivebox") { toggleArchive() }
-                .tint(.indigo)
+                .tint(model.appearance.accentColor)
         }
         .contextMenu {
             if !note.archived {
@@ -200,7 +200,7 @@ struct NoteRow: View {
                         .font(.caption2.weight(.medium))
                         .padding(.horizontal, 5)
                         .padding(.vertical, 1)
-                        .background(.quaternary, in: Capsule())
+                        .background(model.appearance.surfaces.fill, in: Capsule())
                         .foregroundStyle(.secondary)
                 }
             }

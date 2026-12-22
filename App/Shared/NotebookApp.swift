@@ -51,7 +51,7 @@ struct NotebookApp: App {
         .commands { NotebookCommands(model: model) }
         #if os(macOS)
         .defaultSize(width: 1100, height: 700)
-        // With the Dock icon hidden, Notebook starts in the menu bar only (once a folder is chosen).
+        // With the Dock icon hidden, Tod starts in the menu bar only (once a folder is chosen).
         .defaultLaunchBehavior(model.hasFolder && !MacIntegration.shared.showsDockIcon ? .suppressed : .automatic)
         #endif
 

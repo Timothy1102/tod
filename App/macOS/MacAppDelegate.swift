@@ -20,7 +20,7 @@ final class MacAppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    /// A Notebook result chosen in Spotlight.
+    /// A Tod result chosen in Spotlight.
     func application(_ application: NSApplication, continue userActivity: NSUserActivity,
                      restorationHandler: @escaping ([any NSUserActivityRestoring]) -> Void) -> Bool {
         guard userActivity.activityType == CSSearchableItemActionType else { return false }

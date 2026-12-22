@@ -63,7 +63,7 @@ struct VersionHistoryView: View {
 
     var body: some View {
         NavigationStack {
-            List {
+            CardList {
                 if let current {
                     Section {
                         VersionRow(title: String(localized: "Current version"), date: current.updated ?? .now, reason: nil,
@@ -161,6 +161,7 @@ private struct VersionRow: View {
 
 private struct ReasonTag: View {
     let reason: VersionReason
+    @Environment(AppModel.self) private var model
 
     var body: some View {
         Text(label)
@@ -183,7 +184,7 @@ private struct ReasonTag: View {
         switch reason {
         case .conflict: .orange
         case .snapshot: .secondary
-        case .restore: .blue
+        case .restore: model.appearance.accentColor
         }
     }
 }

@@ -3,9 +3,9 @@ import Foundation
 /// One note turned into something to hand to another app: clean Markdown, plain text, or HTML
 /// (the input for PDF). Pure functions, so every format is unit-tested without a UI.
 ///
-/// The title is a separate field in Notebook, so every format starts with it as a heading,
+/// The title is a separate field in Tod, so every format starts with it as a heading,
 /// unless the body already starts with that heading. `^id` anchors (links to todos) are left out:
-/// they mean nothing outside Notebook.
+/// they mean nothing outside Tod.
 public enum NoteExport {
     public enum Format: String, Sendable, Hashable, CaseIterable, Codable {
         case markdown, pdf, plainText

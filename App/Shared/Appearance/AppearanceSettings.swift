@@ -97,17 +97,17 @@ struct AccentPicker: View {
         }
     }
 
-    /// One row on the Mac, two rows of five on iPhone.
+    /// One row on the Mac, two rows on iPhone.
     private var layout: AnyLayout {
         #if os(macOS)
         AnyLayout(HStackLayout(spacing: 8))
         #else
-        AnyLayout(FiveColumns())
+        AnyLayout(DotGrid())
         #endif
     }
 
     @ViewBuilder private func dot(_ choice: AccentChoice) -> some View {
-        if let color = choice.color {
+        if choice != .system, let color = choice.color {
             Circle().fill(color)
         } else {
             Circle().fill(AngularGradient(colors: [.red, .orange, .yellow, .green, .blue, .purple, .red], center: .center))
@@ -124,21 +124,22 @@ struct AccentPicker: View {
 }
 
 #if os(iOS)
-private struct FiveColumns: Layout {
-    private let spacing: CGFloat = 14
+private struct DotGrid: Layout {
+    private let spacing: CGFloat = 12
+    private let columns = 6
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         let cell = subviews.first?.sizeThatFits(.unspecified) ?? .zero
-        let rows = CGFloat((subviews.count + 4) / 5)
-        let natural = 5 * cell.width + 4 * spacing
+        let rows = CGFloat((subviews.count + columns - 1) / columns)
+        let natural = CGFloat(columns) * cell.width + CGFloat(columns - 1) * spacing
         return CGSize(width: max(proposal.width ?? natural, natural), height: rows * cell.height + max(rows - 1, 0) * spacing)
     }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
         let cell = subviews.first?.sizeThatFits(.unspecified) ?? .zero
-        let step = (bounds.width - cell.width) / 4
+        let step = (bounds.width - cell.width) / CGFloat(columns - 1)
         for (i, view) in subviews.enumerated() {
-            view.place(at: CGPoint(x: bounds.minX + CGFloat(i % 5) * step, y: bounds.minY + CGFloat(i / 5) * (cell.height + spacing)),
+            view.place(at: CGPoint(x: bounds.minX + CGFloat(i % columns) * step, y: bounds.minY + CGFloat(i / columns) * (cell.height + spacing)),
                        proposal: .unspecified)
         }
     }
@@ -150,7 +151,7 @@ struct AppearanceSheet: View {
 
     var body: some View {
         NavigationStack {
-            Form { AppearanceSections() }
+            CardForm { AppearanceSections() }
                 .navigationTitle("Appearance")
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {

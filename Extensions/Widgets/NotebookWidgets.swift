@@ -20,7 +20,7 @@ struct TodayWidget: Widget {
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: WidgetKind.today, provider: NotebookProvider()) { entry in
             TodayWidgetView(entry: entry)
-                .containerBackground(.fill.tertiary, for: .widget)
+                .containerBackground(for: .widget) { WidgetCanvas() }
         }
         .configurationDisplayName("Today")
         .description("Today’s todos. Tap a circle to complete one.")
@@ -77,18 +77,18 @@ struct TodayWidgetView: View {
                 Link(destination: appLink(.list("today"))) {
                     Label("Today", systemImage: "star.fill")
                         .font(.headline)
-                        .foregroundStyle(.tint)
+                        .foregroundStyle(Color(.accent))
                 }
                 Spacer()
                 Link(destination: appLink(.newTodo)) {
                     Image(systemName: "plus.circle.fill")
                         .font(.title3)
-                        .foregroundStyle(.tint)
+                        .foregroundStyle(Color(.accent))
                 }
                 .accessibilityLabel(Text("Add Todo"))
             }
             if entry.snapshot?.hasFolder == false {
-                Text("Open Notebook and choose your folder.").font(.caption).foregroundStyle(.secondary)
+                Text("Open Tod and choose your folder.").font(.caption).foregroundStyle(.secondary)
             } else if entry.today.isEmpty {
                 Spacer(minLength: 0)
                 Text("Nothing for today.").font(.callout).foregroundStyle(.secondary)
@@ -105,6 +105,20 @@ struct TodayWidgetView: View {
             }
             Spacer(minLength: 0)
         }
+    }
+}
+
+/// The app icon's violet, faintly, behind every widget.
+struct WidgetCanvas: View {
+    var body: some View {
+        LinearGradient(colors: [Color(.widgetTop), Color(.widgetBottom)], startPoint: .top, endPoint: .bottom)
+    }
+}
+
+/// A label with its icon in the app's violet.
+struct AccentIconLabelStyle: LabelStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        Label { configuration.title } icon: { configuration.icon.foregroundStyle(Color(.accent)) }
     }
 }
 
@@ -153,10 +167,10 @@ struct QuickAddWidget: Widget {
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: WidgetKind.quickAdd, provider: NotebookProvider()) { entry in
             QuickAddWidgetView(entry: entry)
-                .containerBackground(.fill.tertiary, for: .widget)
+                .containerBackground(for: .widget) { WidgetCanvas() }
         }
         .configurationDisplayName("Quick Add")
-        .description("Opens Notebook ready to type a todo.")
+        .description("Opens Tod ready to type a todo.")
         .supportedFamilies([.accessoryCircular, .systemSmall])
     }
 }
@@ -174,7 +188,7 @@ struct QuickAddWidgetView: View {
                 }
             } else {
                 VStack(alignment: .leading) {
-                    Image(systemName: "plus.circle.fill").font(.largeTitle).foregroundStyle(.tint)
+                    Image(systemName: "plus.circle.fill").font(.largeTitle).foregroundStyle(Color(.accent))
                     Spacer()
                     Text("New Todo").font(.headline)
                     Text("\(entry.today.count) today").font(.caption).foregroundStyle(.secondary)
@@ -253,7 +267,7 @@ struct PinnedNoteWidget: Widget {
     var body: some WidgetConfiguration {
         AppIntentConfiguration(kind: WidgetKind.pinnedNote, intent: PinnedNoteConfiguration.self, provider: PinnedNoteProvider()) { entry in
             PinnedNoteView(entry: entry)
-                .containerBackground(.fill.tertiary, for: .widget)
+                .containerBackground(for: .widget) { WidgetCanvas() }
         }
         .configurationDisplayName("Pinned Note")
         .description("One of your pinned notes, a tap away.")
@@ -268,6 +282,7 @@ struct PinnedNoteView: View {
         if let note = entry.note {
             VStack(alignment: .leading, spacing: 6) {
                 Label(note.title.isEmpty ? String(localized: "Untitled") : note.title, systemImage: "pin.fill")
+                    .labelStyle(AccentIconLabelStyle())
                     .font(.headline)
                     .lineLimit(2)
                 Text(note.preview)
@@ -280,7 +295,7 @@ struct PinnedNoteView: View {
         } else {
             VStack(alignment: .leading, spacing: 6) {
                 Image(systemName: "pin").font(.title2).foregroundStyle(.secondary)
-                Text(entry.hasPinned ? "This note is no longer pinned." : "Pin a note in Notebook to show it here.")
+                Text(entry.hasPinned ? "This note is no longer pinned." : "Pin a note in Tod to show it here.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -300,7 +315,7 @@ struct NewTodoControl: ControlWidget {
             }
         }
         .displayName("New Todo")
-        .description("Opens Notebook ready to type a todo.")
+        .description("Opens Tod ready to type a todo.")
     }
 }
 
@@ -312,6 +327,6 @@ struct NewNoteControl: ControlWidget {
             }
         }
         .displayName("New Note")
-        .description("Opens a new note in Notebook.")
+        .description("Opens a new note in Tod.")
     }
 }

@@ -111,7 +111,7 @@ struct NotesHome: View {
     @Environment(ShellState.self) private var shell
 
     var body: some View {
-        List {
+        CardList {
             LibrarySections(parts: [.notes, .tags, .trash])
         }
         .navigationTitle("Notes")
@@ -120,7 +120,7 @@ struct NotesHome: View {
 
 struct TodosHome: View {
     var body: some View {
-        List {
+        CardList {
             LibrarySections(parts: [.smartLists, .projects, .filters, .tags])
         }
         .navigationTitle("Todos")
@@ -148,7 +148,7 @@ struct SearchScreen: View {
     /// Before typing: how search works, and the tags to filter by.
     private var tips: some View {
         let tags = model.stats.tags
-        return List {
+        return CardList {
             Section {
                 Label("Every word you type has to appear, in any order.", systemImage: "text.magnifyingglass")
                 Label("Put \u{201C}quotes\u{201D} around words that belong together.", systemImage: "quote.opening")

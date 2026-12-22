@@ -92,7 +92,7 @@ struct FilterEditor: View {
 
     var body: some View {
         NavigationStack {
-            Form {
+            CardForm {
                 Section {
                     TextField("Name", text: $draft.name, prompt: Text("Name"))
                         .focused($nameFocused)

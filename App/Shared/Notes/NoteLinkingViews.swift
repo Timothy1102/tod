@@ -49,7 +49,7 @@ struct DailyNoteHeader: View {
             }
         }
         .padding(10)
-        .background(.quaternary.opacity(0.45), in: RoundedRectangle(cornerRadius: 10))
+        .background(.tint.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
     }
 
     private func row(_ todo: TodoItem, today: LocalDate) -> some View {
@@ -254,7 +254,7 @@ struct BacklinksBar: View {
                                         .lineLimit(1)
                                         .padding(.horizontal, 8)
                                         .padding(.vertical, 4)
-                                        .background(.quaternary.opacity(0.6), in: Capsule())
+                                        .background(.tint.opacity(0.1), in: Capsule())
                                 }
                                 .buttonStyle(.plain)
                             }

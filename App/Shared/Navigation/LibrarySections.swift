@@ -37,9 +37,10 @@ extension SmartList {
         }
     }
 
-    var tint: Color {
+    /// Nil is the app's accent colour.
+    var tint: Color? {
         switch self {
-        case .inbox: .blue
+        case .inbox: nil
         case .today: .yellow
         case .upcoming: .red
         case .anytime: .teal
@@ -98,7 +99,7 @@ struct LibrarySections: View {
             let today = LocalDate.today()
             ForEach(SmartList.allCases) { list in
                 ListLink(selection: .smart(list)) {
-                    Label { Text(list.title) } icon: { Image(systemName: list.systemImage).foregroundStyle(list.tint) }
+                    Label { Text(list.title) } icon: { Image(systemName: list.systemImage).foregroundStyle(list.tint ?? model.appearance.accentColor) }
                         .badge(badge(list, today: today))
                 }
                 .dropDestination(for: String.self) { items, _ in
@@ -443,7 +444,7 @@ struct ProgressRing: View {
     var body: some View {
         let fraction = total == 0 ? 0 : Double(done) / Double(total)
         ZStack {
-            Circle().stroke(.secondary.opacity(0.35), lineWidth: 1.5)
+            Circle().stroke(.tint.opacity(0.6), lineWidth: 1.5)
             // A circle of diameter r stroked r wide fills a pie of radius r.
             Circle()
                 .trim(from: 0, to: fraction)

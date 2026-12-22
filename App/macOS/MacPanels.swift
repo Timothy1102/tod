@@ -23,7 +23,7 @@ enum MacPanels {
     static func chooseImportSources() -> [URL] {
         let panel = NSOpenPanel()
         panel.title = String(localized: "Import Markdown Files")
-        panel.message = String(localized: "Choose Markdown or text files, or a folder of them (an Obsidian vault, for example). A folder comes in as a new folder in Notebook, with its subfolders.")
+        panel.message = String(localized: "Choose Markdown or text files, or a folder of them (an Obsidian vault, for example). A folder comes in as a new folder in Tod, with its subfolders.")
         panel.prompt = String(localized: "Import")
         panel.canChooseDirectories = true
         panel.canChooseFiles = true

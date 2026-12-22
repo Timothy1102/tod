@@ -171,7 +171,7 @@ struct CompleteTodoIntent: AppIntent {
 
 struct OpenNoteIntent: OpenIntent {
     static let title: LocalizedStringResource = "Open Note"
-    static let description = IntentDescription("Opens a note in Notebook.")
+    static let description = IntentDescription("Opens a note in Tod.")
 
     @Parameter(title: "Note")
     var target: NoteEntity
@@ -187,7 +187,7 @@ struct OpenNoteIntent: OpenIntent {
 
 struct OpenTodoIntent: OpenIntent {
     static let title: LocalizedStringResource = "Open Todo"
-    static let description = IntentDescription("Opens a todo in Notebook.")
+    static let description = IntentDescription("Opens a todo in Tod.")
 
     @Parameter(title: "Todo")
     var target: TodoEntity
@@ -203,7 +203,7 @@ struct OpenTodoIntent: OpenIntent {
 
 struct ShowListIntent: AppIntent {
     static let title: LocalizedStringResource = "Show Todo List"
-    static let description = IntentDescription("Opens Notebook at Today, the Inbox or another list.")
+    static let description = IntentDescription("Opens Tod at Today, the Inbox or another list.")
     static let supportedModes: IntentModes = .foreground(.immediate)
 
     @Parameter(title: "List", default: .today)
@@ -225,7 +225,7 @@ struct ShowListIntent: AppIntent {
 /// Opens quick add with the keyboard up (iPhone) or the quick-capture panel (Mac). For the Action Button.
 struct QuickAddIntent: AppIntent {
     static let title: LocalizedStringResource = "Quick Add"
-    static let description = IntentDescription("Opens Notebook ready to type a new todo.")
+    static let description = IntentDescription("Opens Tod ready to type a new todo.")
     static let supportedModes: IntentModes = .foreground(.immediate)
 
     @Dependency private var model: AppModel
@@ -238,8 +238,8 @@ struct QuickAddIntent: AppIntent {
 }
 
 struct SearchNotebookIntent: AppIntent {
-    static let title: LocalizedStringResource = "Search Notebook"
-    static let description = IntentDescription("Opens Notebook's search with the given words.")
+    static let title: LocalizedStringResource = "Search Tod"
+    static let description = IntentDescription("Opens Tod's search with the given words.")
     static let supportedModes: IntentModes = .foreground(.immediate)
 
     @Parameter(title: "Search For", requestValueDialog: "What are you looking for?")
@@ -260,7 +260,7 @@ enum IntentError: LocalizedError {
 
     var errorDescription: String? {
         switch self {
-        case .notFound: String(localized: "It is no longer in Notebook.")
+        case .notFound: String(localized: "It is no longer in Tod.")
         case .failed(let message): message
         }
     }

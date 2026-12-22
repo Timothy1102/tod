@@ -153,7 +153,7 @@ struct MenuBarContent: View {
                 ContentUnavailableView {
                     Label("No folder yet", systemImage: "folder.badge.questionmark")
                 } description: {
-                    Text("Open Notebook and choose your sync folder to start.")
+                    Text("Open Tod and choose your sync folder to start.")
                 }
                 .frame(maxHeight: .infinity)
             }
@@ -161,6 +161,7 @@ struct MenuBarContent: View {
             footer
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(model.appearance.surfaces.canvas)
         .environment(state.shell)
         .onChange(of: state.shell.detail) { state.follow(from: $0, to: $1) }
         // A project found by the search.
@@ -223,7 +224,7 @@ struct MenuBarContent: View {
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 5)
-        .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 7))
+        .background(.tint.opacity(0.1), in: RoundedRectangle(cornerRadius: 7))
         .help("Search (⌘F)")
     }
 
@@ -244,7 +245,7 @@ struct MenuBarContent: View {
                 .accessibilityHidden(narrow && showsDetail)
             detail
                 .frame(width: listWidth < width ? width - listWidth : narrow ? width : Self.detailWidth)
-                .background(Color(nsColor: .textBackgroundColor))
+                .background(model.appearance.surfaces.page)
                 .overlay(alignment: .leading) { if !narrow { divider(width) } }
                 .offset(x: narrow ? 0 : listWidth)
                 .opacity(showsDetail ? 1 : 0)
@@ -359,13 +360,13 @@ struct MenuBarContent: View {
             SyncStatusView()
                 .menuStyle(.button)
             Spacer()
-            Button("Open Notebook", systemImage: "macwindow", action: openMainWindow)
+            Button("Open Tod", systemImage: "macwindow", action: openMainWindow)
                 .labelStyle(.titleAndIcon)
                 .help("Continue in the main window (⌘O)")
             Menu("More", systemImage: "gearshape") {
                 Button("Settings…", action: openSettings)
                 Divider()
-                Button("Quit Notebook") { NSApp.terminate(nil) }
+                Button("Quit Tod") { NSApp.terminate(nil) }
             }
             .menuIndicator(.hidden)
             .menuStyle(.button)

@@ -92,7 +92,7 @@ struct SyncStatusView: View {
             Button("Rebuild") { Task { await model.rebuildIndex() } }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("Notebook forgets what it has stored on this device and reads every note and todo again from the folder. Your files are not changed. Use this if something looks out of date.")
+            Text("Tod forgets what it has stored on this device and reads every note and todo again from the folder. Your files are not changed. Use this if something looks out of date.")
         }
         .accessibilityLabel(Text("Sync status: \(shortText)"))
         .help(detailText)

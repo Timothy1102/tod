@@ -115,7 +115,7 @@ private struct ChipLabel: View {
         .foregroundStyle(value == nil ? AnyShapeStyle(.secondary) : AnyShapeStyle(color))
         .padding(.horizontal, 8)
         .padding(.vertical, 3)
-        .background(.quaternary.opacity(value == nil ? 0.35 : 0.8), in: Capsule())
+        .background(.tint.opacity(value == nil ? 0.06 : 0.14), in: Capsule())
         .contentShape(Capsule())
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text(name))

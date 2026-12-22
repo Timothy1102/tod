@@ -57,10 +57,10 @@ struct QuickAddChips: View {
         }
         if let id = result.projectID {
             let title = (try? model.store.record(Project.self, id: id))?.title ?? ""
-            out.append(Chip(field: .project, symbol: "folder", text: title.orUntitled(String(localized: "Untitled Project")), color: model.appearance.accentColor))
+            out.append(Chip(field: .project, symbol: "folder", text: title.orUntitled(String(localized: "Untitled Project")), color: .blue))
         }
         for tag in result.tags {
-            out.append(Chip(field: .tag(tag), symbol: "number", text: tag, color: .purple))
+            out.append(Chip(field: .tag(tag), symbol: "number", text: tag, color: model.appearance.accentColor))
         }
         return out
     }
@@ -81,12 +81,12 @@ struct ScheduleSheet: View {
 
     var body: some View {
         NavigationStack {
-            List {
+            CardList {
                 Section {
                     choice("Today", "star.fill", .yellow, .today)
                     choice("Tomorrow", "sunrise.fill", .orange, .tomorrow)
                     choice("This Weekend", "sofa.fill", .blue, .weekend)
-                    choice("Next Week", "calendar.badge.clock", .purple, .nextWeek)
+                    choice("Next Week", "calendar.badge.clock", model.appearance.accentColor, .nextWeek)
                     choice("Someday", "archivebox.fill", .brown, .someday)
                 }
                 Section {
@@ -133,7 +133,7 @@ struct CompletionToastView: View {
         ZStack {
             if let toast = model.completionToast {
                 HStack(spacing: 12) {
-                    Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
+                    Image(systemName: "checkmark.circle.fill").foregroundStyle(.tint)
                     VStack(alignment: .leading, spacing: 1) {
                         Text("Completed “\(toast.title)”").lineLimit(1)
                         if let next = toast.next {

@@ -4,7 +4,7 @@ import NotebookServices
 import ServiceManagement
 import SwiftUI
 
-/// Notebook ▸ Settings… on the Mac.
+/// Tod ▸ Settings… on the Mac.
 struct MacSettingsView: View {
     var body: some View {
         TabView {
@@ -71,7 +71,7 @@ private struct GeneralSettings: View {
                 Toggle("Open at login", isOn: Binding(get: { launchesAtLogin }, set: setLaunchAtLogin))
                 if needsApproval {
                     HStack {
-                        Text("Allow Notebook in System Settings ▸ General ▸ Login Items.")
+                        Text("Allow Tod in System Settings ▸ General ▸ Login Items.")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                         Button("Open Login Items") { SMAppService.openSystemSettingsLoginItems() }
@@ -83,7 +83,7 @@ private struct GeneralSettings: View {
                 }
                 Toggle("Show in Dock when no window is open", isOn: $showsDockIcon)
                     .onChange(of: showsDockIcon) { MacIntegration.shared.updateActivationPolicy() }
-                Text("Notebook keeps running in the menu bar after you close its window, so your folder stays in sync.")
+                Text("Tod keeps running in the menu bar after you close its window, so your folder stays in sync.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -170,7 +170,7 @@ private struct BackupSettingsSection: View {
     }
 
     private var footer: String {
-        var text = String(localized: "Keeps a copy of the sync folder in another folder, updated a few seconds after each change while Notebook runs. Pick a folder in Google Drive for a second cloud copy. The copy is never read back.")
+        var text = String(localized: "Keeps a copy of the sync folder in another folder, updated a few seconds after each change while Tod runs. Pick a folder in Google Drive for a second cloud copy. The copy is never read back.")
         if googleDrive == nil {
             text += " " + String(localized: "For Google Drive, install the free Google Drive for desktop app first.")
         }

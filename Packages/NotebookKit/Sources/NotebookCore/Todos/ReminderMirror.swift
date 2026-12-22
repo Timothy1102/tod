@@ -1,19 +1,19 @@
 import Foundation
 
 // Mirroring todos that have reminders into a list in Apple Reminders (PLAN.md 9.2), so Apple's own
-// sync delivers the alerts on every device whether or not Notebook has run there.
+// sync delivers the alerts on every device whether or not Tod has run there.
 //
 // This file is the decision logic only: given the todos, the reminders found in the list, and what
 // the last pass recorded, it says what to change on either side. `NotebookServices.RemindersMirror`
 // carries it out with EventKit.
 //
 // Rules:
-// - Notebook owns the reminder's title, notes, due date and alarms: they follow the todo, and edits to
+// - Tod owns the reminder's title, notes, due date and alarms: they follow the todo, and edits to
 //   them in Reminders are overwritten the next time the todo changes (not before, so a snooze set in
 //   Reminders lasts until then).
 // - Completion goes both ways: completing (or reopening) on either side does the same on the other.
 //   If both changed since the last pass, the reminder's side wins (it is the newer action in practice:
-//   the pass runs right after every edit in Notebook).
+//   the pass runs right after every edit in Tod).
 // - A reminder deleted in Reminders is not recreated unless the todo changes afterwards.
 // - A todo that is deleted, or loses all its reminders, has its reminder removed.
 

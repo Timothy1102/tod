@@ -143,8 +143,8 @@ extension AppModel {
     func requestTidyExport() {
         #if os(macOS)
         if let url = MacPanels.chooseFolder(
-            title: String(localized: "Export Notebook"),
-            message: String(localized: "Notebook makes a new folder here with every note, project and todo as Markdown files named after their titles."),
+            title: String(localized: "Export from Tod"),
+            message: String(localized: "Tod makes a new folder here with every note, project and todo as Markdown files named after their titles."),
             prompt: String(localized: "Export Here")
         ) {
             Task { await exportTidyCopy(to: url) }
@@ -166,7 +166,7 @@ extension AppModel {
         #endif
     }
 
-    /// Writes `Notebook Export <date>` into `parent` (PLAN.md 3.5 "tidy export").
+    /// Writes `Tod Export <date>` into `parent` (PLAN.md 3.5 "tidy export").
     func exportTidyCopy(to parent: URL) async {
         let accessing = parent.startAccessingSecurityScopedResource()
         defer { if accessing { parent.stopAccessingSecurityScopedResource() } }
@@ -177,7 +177,7 @@ extension AppModel {
             report(error)
             return
         }
-        let name = String(localized: "Notebook Export \(LocalDate.today().description)")
+        let name = String(localized: "Tod Export \(LocalDate.today().description)")
         let attachments = folderURL
         busyMessage = String(localized: "Exporting…")
         defer { busyMessage = nil }

@@ -17,13 +17,16 @@ enum AppConfig {
     /// Debug builds refuse folders whose name does not end with this.
     static let requiredFolderSuffix: String? = "Dev"
     /// The list mirrored todos go into in Apple Reminders.
-    static let remindersListName = "Notebook Dev"
+    static let remindersListName = "Tod Dev"
+    /// What the list was called before the app was renamed: an existing one is kept and retitled.
+    static let formerRemindersListName = "Notebook Dev"
     #else
     static let indexName = "Index"
     static let bookmarkKey = "syncFolderBookmark"
     static let backupBookmarkKey = "backupFolderBookmark"
     static let requiredFolderSuffix: String? = nil
-    static let remindersListName = "Notebook"
+    static let remindersListName = "Tod"
+    static let formerRemindersListName = "Notebook"
     #endif
 
     /// Where per-device integration state lives (Spotlight and Reminders bookkeeping). Not synced.
@@ -75,7 +78,7 @@ final class AppModel {
     var pendingOpen: DetailItem?
     /// A list, search or quick add to show, requested from outside a window (a link, a widget, a shortcut).
     var pendingLink: DeepLink?
-    /// How reminders alert on this device: Notebook's notifications or Apple Reminders.
+    /// How reminders alert on this device: Tod's notifications or Apple Reminders.
     var reminderDelivery: ReminderDelivery = ReminderDelivery.saved {
         didSet { reminderDeliveryChanged(from: oldValue) }
     }
@@ -190,7 +193,7 @@ final class AppModel {
         var errorDescription: String? {
             switch self {
             case .wrongFolderForDebug(let picked, let suffix):
-                "“\(picked)” can’t be used: debug builds only use a folder whose name ends in “\(suffix)” (for example “Notebook \(suffix)”), so they can never touch your real notes."
+                "“\(picked)” can’t be used: debug builds only use a folder whose name ends in “\(suffix)” (for example “Tod \(suffix)”), so they can never touch your real notes."
             }
         }
     }
@@ -318,13 +321,13 @@ final class AppModel {
     static func describe(_ error: any Error) -> String {
         switch error {
         case SyncError.unsupportedFormat(let format):
-            return String(localized: "The folder was written by a newer version of Notebook (format \(format)). Update this app to keep syncing.")
+            return String(localized: "The folder was written by a newer version of Tod (format \(format)). Update this app to keep syncing.")
         case SyncError.manifestMissing:
             return String(localized: "The folder has no notebook.json, so it may be the wrong folder or not available right now. Nothing was changed. Check the folder or choose it again.")
         case SyncError.massDeletion(let count):
             return String(localized: "\(count) items disappeared from the folder at once.")
         case let error as CocoaError where error.code == .fileReadNoPermission || error.code == .fileWriteNoPermission:
-            return String(localized: "Notebook lost access to the folder. Choose it again.")
+            return String(localized: "Tod lost access to the folder. Choose it again.")
         default:
             return error.localizedDescription
         }
@@ -382,7 +385,7 @@ extension AppModel {
     /// Schedules the 64 soonest reminders of open todos (the iOS limit), and only those.
     func updateReminders() async {
         guard var todos = try? store.todosWithReminders() else { return }
-        // Alerts come from Apple Reminders instead: no notifications of Notebook's own (no duplicates).
+        // Alerts come from Apple Reminders instead: no notifications of Tod's own (no duplicates).
         if reminderDelivery != .notifications { todos = [] }
         let plan = ReminderPlanner.plan(todos, defaultTime: AppConfig.defaultReminderTime)
         let byID = Dictionary(todos.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })

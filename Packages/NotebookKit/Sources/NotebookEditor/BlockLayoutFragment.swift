@@ -212,7 +212,7 @@ final class BlockLayoutFragment: NSTextLayoutFragment, @unchecked Sendable {
 
     private func drawCheckbox(in rect: CGRect, checked: Bool) {
         let name = checked ? "checkmark.circle.fill" : "circle"
-        let color = checked ? metrics?.accent ?? .systemBlue : EditorPalette.tertiary
+        let color = checked ? metrics?.accent ?? .systemBlue : EditorPalette.secondary
         #if canImport(UIKit)
         let config = UIImage.SymbolConfiguration(pointSize: rect.height * 0.92, weight: .regular)
         guard let image = UIImage(systemName: name, withConfiguration: config)?.withTintColor(color, renderingMode: .alwaysOriginal) else { return }

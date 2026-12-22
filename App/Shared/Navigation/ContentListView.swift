@@ -91,7 +91,7 @@ struct TrashContent: View {
         let areas = allAreas.filter { !gone.contains(RecordPath(.area, $0.recordID)) }
         let filters = allFilters.filter { !gone.contains(RecordPath(.filter, $0.recordID)) }
         let total = notes.count + todos.count + projects.count + folders.count + areas.count + filters.count
-        List {
+        CardList {
             if !folders.isEmpty {
                 Section("Folders") {
                     ForEach(folders) { f in
@@ -188,7 +188,7 @@ struct TrashContent: View {
             Spacer()
             Button("Restore", action: restore).buttonStyle(.borderless)
         }
-        .swipeActions(edge: .leading) { Button("Restore", systemImage: "arrow.uturn.backward", action: restore).tint(.blue) }
+        .swipeActions(edge: .leading) { Button("Restore", systemImage: "arrow.uturn.backward", action: restore).tint(model.appearance.accentColor) }
         .swipeActions(edge: .trailing) {
             // Not `role: .destructive`: that hides the row at once, before the confirmation is answered.
             Button("Delete Now", systemImage: "trash") { confirmDelete(path) }

@@ -10,7 +10,7 @@ public enum ExportWriter {
         let fm = FileManager.default
         let existing = Set(((try? fm.contentsOfDirectory(atPath: parent.path(percentEncoded: false))) ?? []).map { $0.lowercased() })
         var taken = existing
-        let folderName = ExportFileName.unique(ExportFileName.safe(name, fallback: "Notebook Export"), ext: nil, taken: &taken)
+        let folderName = ExportFileName.unique(ExportFileName.safe(name, fallback: "Tod Export"), ext: nil, taken: &taken)
         let root = parent.appending(path: folderName, directoryHint: .isDirectory)
 
         try coordinatedWrite(root) { root in
@@ -65,9 +65,9 @@ public enum MarkdownFileReader {
         public var errorDescription: String? {
             switch self {
             case .isNotebookFolder:
-                "This is a Notebook sync folder. To use it, choose it as the sync folder instead of importing it."
+                "This is a Tod sync folder. To use it, choose it as the sync folder instead of importing it."
             case .insideSyncFolder:
-                "This folder is inside your sync folder. Notebook already reads everything there."
+                "This folder is inside your sync folder. Tod already reads everything there."
             case .tooManyFiles(let n):
                 "The folder holds more than \(n) files. Import a smaller folder."
             }

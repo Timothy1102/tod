@@ -11,8 +11,10 @@ public final class RemindersMirror {
         case notDetermined, granted, denied
     }
 
-    /// The list's name in Reminders ("Notebook", or "Notebook Dev" for the debug build).
+    /// The list's name in Reminders ("Tod", or "Tod Dev" for the debug build).
     public let listName: String
+    /// The list's name before the app was renamed: a list made under it is adopted and retitled.
+    private let formerListName: String?
     /// The deep-link scheme used as the marker in each reminder's notes.
     public let scheme: String
     /// Called when the todo should be completed (`true`) or reopened because that happened in Reminders.
@@ -23,14 +25,27 @@ public final class RemindersMirror {
     private let store = EKEventStore()
     private let stateURL: URL
     private let defaults: UserDefaults
-    private var calendarKey: String { "remindersMirror.calendar.\(listName)" }
+    private var calendarKey: String { Self.calendarKey(listName) }
+    private static func calendarKey(_ name: String) -> String { "remindersMirror.calendar.\(name)" }
     private var observer: (any NSObjectProtocol)?
 
-    public init(listName: String, scheme: String, stateURL: URL, defaults: UserDefaults = .standard) {
+    public init(listName: String, formerListName: String? = nil, scheme: String, stateURL: URL, defaults: UserDefaults = .standard) {
         self.listName = listName
+        self.formerListName = formerListName
         self.scheme = scheme
         self.stateURL = stateURL
         self.defaults = defaults
+        if let formerListName { Self.moveSavedList(from: formerListName, to: listName, in: defaults) }
+    }
+
+    /// Carries the saved list over to the new name, so the same list (and what is recorded about it) stays in use.
+    static func moveSavedList(from old: String, to new: String, in defaults: UserDefaults) {
+        for suffix in ["", ".seen"] {
+            let oldKey = calendarKey(old) + suffix, newKey = calendarKey(new) + suffix
+            guard let id = defaults.string(forKey: oldKey) else { continue }
+            if defaults.string(forKey: newKey) == nil { defaults.set(id, forKey: newKey) }
+            defaults.removeObject(forKey: oldKey)
+        }
     }
 
     public var access: Access {
@@ -134,11 +149,14 @@ public final class RemindersMirror {
     /// The mirror list, found by its saved identifier or its name, created if missing.
     private func mirrorCalendar() throws -> EKCalendar {
         if let id = defaults.string(forKey: calendarKey), let cal = store.calendar(withIdentifier: id) {
+            retitleIfFormer(cal)
             return cal
         }
         // Another device may already have made the list (it syncs through iCloud): adopt it by name.
-        if let cal = store.calendars(for: .reminder).first(where: { $0.title == listName && $0.allowsContentModifications }) {
+        let lists = store.calendars(for: .reminder).filter(\.allowsContentModifications)
+        if let cal = lists.first(where: { $0.title == listName }) ?? lists.first(where: { $0.title == formerListName }) {
             defaults.set(cal.calendarIdentifier, forKey: calendarKey)
+            retitleIfFormer(cal)
             return cal
         }
         let cal = EKCalendar(for: .reminder, eventStore: store)
@@ -151,6 +169,14 @@ public final class RemindersMirror {
         try store.saveCalendar(cal, commit: true)
         defaults.set(cal.calendarIdentifier, forKey: calendarKey)
         return cal
+    }
+
+    /// Gives a list from before the rename its new title. A title the user chose is left alone, and a
+    /// failure is harmless: the list is found by its identifier.
+    private func retitleIfFormer(_ calendar: EKCalendar) {
+        guard let formerListName, calendar.title == formerListName else { return }
+        calendar.title = listName
+        try? store.saveCalendar(calendar, commit: true)
     }
 
     private func fetchReminders(in calendar: EKCalendar) async -> [MirroredReminder] {

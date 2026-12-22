@@ -8,7 +8,7 @@ import Foundation
 /// - Front matter is kept: `title`, `tags`, `created`/`date`, `updated`, `pinned`, `archived` are used,
 ///   other keys stay in the file untouched.
 /// - The title is the front-matter title, else a leading `# Heading` (taken out of the body, since
-///   Notebook shows the title separately), else the file name.
+///   Tod shows the title separately), else the file name.
 public enum MarkdownImport {
     public static let fileExtensions: Set<String> = ["md", "markdown", "mdown", "mkd", "txt"]
     /// Larger files are skipped: they are not notes, and would make the editor slow.

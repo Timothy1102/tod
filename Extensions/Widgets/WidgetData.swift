@@ -100,7 +100,7 @@ struct CompleteTodoFromWidgetIntent: AppIntent {
 
 /// Control Center and Lock Screen buttons: open the app at a link.
 struct OpenNotebookLinkIntent: AppIntent {
-    static let title: LocalizedStringResource = "Open Notebook"
+    static let title: LocalizedStringResource = "Open Tod"
     static let isDiscoverable = false
 
     @Parameter(title: "Link")

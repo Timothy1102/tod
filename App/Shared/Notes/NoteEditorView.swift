@@ -126,6 +126,7 @@ struct NoteEditorView: View {
             BacklinksBar(noteID: noteID, title: note.title)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background(model.appearance.surfaces.page, ignoresSafeAreaEdges: .all)
         .focusedSceneValue(\.editor, editor)
         .onAppear(perform: connectEditor)
         .onChange(of: Set(lineTodos.compactMap(\.sourceAnchor)), initial: true) { _, anchors in editor.linkedAnchors = anchors }
@@ -280,7 +281,7 @@ struct TagsEditorSheet: View {
 
     var body: some View {
         NavigationStack {
-            Form {
+            CardForm {
                 TagsField(tags: tags, suggestions: model.stats.tags.map(\.name), onChange: onChange)
             }
             .formStyle(.grouped)

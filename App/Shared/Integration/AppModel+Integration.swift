@@ -15,10 +15,10 @@ import WidgetKit
 
 /// How todo reminders alert on this device.
 enum ReminderDelivery: String, CaseIterable, Identifiable {
-    /// Notebook schedules its own notifications (with Complete / Snooze / Tomorrow buttons).
+    /// Tod schedules its own notifications (with Complete / Snooze / Tomorrow buttons).
     case notifications
     /// This device copies todos with reminders into a list in Apple Reminders, whose alerts reach every
-    /// device; Notebook's own notifications are off here.
+    /// device; Tod's own notifications are off here.
     case mirror
     /// Another device does the mirroring; this one relies on Apple Reminders and stays quiet.
     case elsewhere
@@ -188,6 +188,7 @@ extension AppModel {
     func makeRemindersMirror() -> RemindersMirror {
         let mirror = RemindersMirror(
             listName: AppConfig.remindersListName,
+            formerListName: AppConfig.formerRemindersListName,
             scheme: BuildInfo.urlScheme,
             stateURL: AppConfig.supportDirectory.appending(path: "RemindersMirror-\(AppConfig.indexName).json")
         )
@@ -219,9 +220,9 @@ extension AppModel {
 
     static var noRemindersAccess: String {
         #if os(macOS)
-        String(localized: "Notebook has no access to Reminders. Allow it in System Settings ▸ Privacy & Security ▸ Reminders.")
+        String(localized: "Tod has no access to Reminders. Allow it in System Settings ▸ Privacy & Security ▸ Reminders.")
         #else
-        String(localized: "Notebook has no access to Reminders. Allow it in Settings ▸ Privacy & Security ▸ Reminders.")
+        String(localized: "Tod has no access to Reminders. Allow it in Settings ▸ Privacy & Security ▸ Reminders.")
         #endif
     }
 
@@ -241,7 +242,7 @@ extension AppModel {
         } else {
             remindersMirror.stopObserving()
         }
-        // Turns Notebook's own notifications on or off.
+        // Turns Tod's own notifications on or off.
         scheduleReminderUpdate(after: .zero)
     }
 

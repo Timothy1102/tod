@@ -37,7 +37,7 @@ final class MenuBarController: NSObject, NSWindowDelegate {
         #else
         let symbol = "checklist"
         #endif
-        button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: String(localized: "Notebook"))
+        button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: String(localized: "Tod"))
         button.target = self
         button.action = #selector(iconClicked)
         // Opens on the press, like the system's own menu bar items.
@@ -269,7 +269,7 @@ final class MenuBarPanel: NSPanel {
         titleVisibility = .hidden
         titlebarAppearsTransparent = true
         for button in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] { standardWindowButton(button)?.isHidden = true }
-        title = String(localized: "Notebook")
+        title = String(localized: "Tod")
         isFloatingPanel = true
         level = .floating
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient, .ignoresCycle]

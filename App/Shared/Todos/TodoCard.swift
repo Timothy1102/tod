@@ -2,18 +2,10 @@ import NotebookCore
 import NotebookData
 import SwiftUI
 
-/// The surfaces of a board and calendar: cards stand out from the lane they lie in, light and dark.
+/// The measures of a board and calendar. Their colours are `Appearance.card` and `lane`.
 enum BoardStyle {
     static let corner: CGFloat = 10
     static let gap: CGFloat = 8
-
-    static func card(_ scheme: ColorScheme) -> Color {
-        scheme == .dark ? Color(white: 0.19) : .white
-    }
-
-    static func lane(_ scheme: ColorScheme) -> Color {
-        scheme == .dark ? Color.white.opacity(0.05) : Color.black.opacity(0.045)
-    }
 }
 
 /// A todo on a board: checkbox, title, the start of its notes, and its details as small labels.
@@ -63,7 +55,7 @@ struct TodoCard: View {
         .padding(.horizontal, 10)
         .padding(.vertical, 9)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(BoardStyle.card(scheme), in: shape)
+        .background(model.appearance.surfaces.card, in: shape)
         .overlay(shape.strokeBorder(border, lineWidth: isSelected ? 2 : 1))
         .shadow(color: .black.opacity(scheme == .dark ? 0 : isHovered ? 0.12 : 0.05), radius: isHovered ? 4 : 1.5, y: 1)
         .opacity(done ? 0.75 : 1)
@@ -84,7 +76,7 @@ struct TodoCard: View {
 
     private var border: Color {
         if isSelected { return model.appearance.accentColor }
-        return Color.primary.opacity(isHovered ? 0.18 : 0.08)
+        return isHovered ? model.appearance.accentColor.opacity(0.45) : Color.primary.opacity(0.08)
     }
 
     private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: BoardStyle.corner) }

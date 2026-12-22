@@ -25,7 +25,7 @@ public struct FolderMirror: Sendable {
     public var coordinated: Bool
     public var massDeletionLimit: Int
 
-    /// - Parameter destination: the copy itself (created if missing), e.g. `My Drive/Notebook`.
+    /// - Parameter destination: the copy itself (created if missing), e.g. `My Drive/Tod`.
     public init(source: URL, destination: URL, coordinated: Bool = true, massDeletionLimit: Int = 50) {
         self.source = source
         self.destination = destination

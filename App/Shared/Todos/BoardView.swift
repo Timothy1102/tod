@@ -372,7 +372,6 @@ private struct BoardColumnView: View {
     let hover: () -> Void
     let move: (String, Int) -> Void
 
-    @Environment(\.colorScheme) private var scheme
     @Environment(AppModel.self) private var model
     @Environment(\.roomBelow) private var roomBelow
     @State private var limit = 60
@@ -411,7 +410,7 @@ private struct BoardColumnView: View {
             }
         }
         .coordinateSpace(.named(space))
-        .background(isTarget ? model.appearance.accentColor.opacity(0.08) : BoardStyle.lane(scheme), in: lane)
+        .background(isTarget ? model.appearance.accentColor.opacity(0.08) : model.appearance.surfaces.lane, in: lane)
         .overlay(lane.strokeBorder(isTarget ? model.appearance.accentColor.opacity(0.5) : .clear, lineWidth: 1.5))
         .clipShape(lane)
         .contentShape(lane)

@@ -192,7 +192,7 @@ struct RepeatSection: View {
                 if let rule, let next = nextText(todo, rule) {
                     Text(next)
                 } else if unreadable {
-                    Text("This version of Notebook can’t read the rule in the file. It is kept as it is, but completing the todo won’t repeat it.")
+                    Text("This version of Tod can’t read the rule in the file. It is kept as it is, but completing the todo won’t repeat it.")
                 }
             }
         }

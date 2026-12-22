@@ -90,7 +90,7 @@ final class ShareModel {
 
     func save() -> Bool {
         guard let inbox = SharedInbox.appGroup() else {
-            error = String(localized: "Notebook can’t receive shared items on this device (its App Group is not available).")
+            error = String(localized: "Tod can’t receive shared items on this device (its App Group is not available).")
             return false
         }
         let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -137,12 +137,12 @@ struct ShareView: View {
                     if let error = model.error {
                         Text(error).foregroundStyle(.red)
                     } else {
-                        Text("It appears in Notebook the next time you open it.")
+                        Text("It appears in Tod the next time you open it.")
                     }
                 }
             }
             .overlay { if model.loading { ProgressView() } }
-            .navigationTitle("Notebook")
+            .navigationTitle("Tod")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {

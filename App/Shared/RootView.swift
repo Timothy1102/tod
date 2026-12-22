@@ -92,9 +92,12 @@ struct OnboardingView: View {
 
     var body: some View {
         VStack(spacing: 20) {
-            Image(systemName: "folder.badge.plus")
-                .font(.system(size: 56))
-                .foregroundStyle(.tint)
+            Image(.logo)
+                .resizable()
+                .scaledToFit()
+                .frame(width: 88, height: 88)
+                .padding(.bottom, 8)
+                .accessibilityHidden(true)
             Text("Choose your notebook folder")
                 .font(.title2.bold())
             Text(explanation)
@@ -116,10 +119,11 @@ struct OnboardingView: View {
         }
         .padding(32)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .modifier(OnCanvas())
     }
 
     private var explanation: String {
-        var text = String(localized: "Create a folder in iCloud Drive (for example “Notebook”) and pick it here on each device. Your notes and todos are stored in it as plain Markdown files.")
+        var text = String(localized: "Create a folder in iCloud Drive (for example “Tod”) and pick it here on each device. Your notes and todos are stored in it as plain Markdown files.")
         if let suffix = AppConfig.requiredFolderSuffix {
             text += "\n\n" + String(localized: "This is a development build: use a separate folder whose name ends in “\(suffix)”.")
         }

@@ -49,7 +49,7 @@ xcodebuild \
   -quiet \
   build
 
-APP="build/DerivedData/Build/Products/Release-iphoneos/Notebook.app"
+APP="build/DerivedData/Build/Products/Release-iphoneos/Tod.app"
 BUNDLE_ID="$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$APP/Info.plist")"
 
 echo "→ Installing $BUNDLE_ID…"

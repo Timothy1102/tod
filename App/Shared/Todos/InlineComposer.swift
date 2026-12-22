@@ -12,7 +12,6 @@ struct InlineComposer: View {
     let close: () -> Void
     @Environment(AppModel.self) private var model
     @Environment(ShellState.self) private var shell
-    @Environment(\.colorScheme) private var scheme
     @State private var title = ""
     @State private var ignoring: Set<String> = []
     /// In an area a todo needs one of its projects.
@@ -52,7 +51,7 @@ struct InlineComposer: View {
             .controlSize(.small)
         }
         .padding(10)
-        .background(BoardStyle.card(scheme), in: shape)
+        .background(model.appearance.surfaces.card, in: shape)
         .overlay(shape.strokeBorder(model.appearance.accentColor, lineWidth: 1.5))
         .onAppear {
             project = data.areaProjects.first?.recordID
