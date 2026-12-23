@@ -1,5 +1,5 @@
-import NotebookCore
-import NotebookData
+import TodCore
+import TodData
 import SwiftUI
 
 /// The calendar on the Mac: a month grid or seven tall days, with a tray of todos without a date beside it.

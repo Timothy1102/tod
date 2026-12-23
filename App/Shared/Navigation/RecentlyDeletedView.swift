@@ -1,6 +1,6 @@
-import NotebookCore
-import NotebookData
-import NotebookEditor
+import TodCore
+import TodData
+import TodEditor
 import QuickLook
 import SwiftData
 import SwiftUI
@@ -425,7 +425,7 @@ private struct DeletedNote: View {
             .padding(.bottom, 4)
 
             // Never editable, so there is nothing to save.
-            NotebookTextEditor(markdown: text, style: style, controller: editor) { _ in }
+            TodTextEditor(markdown: text, style: style, controller: editor) { _ in }
                 .overlay(alignment: .topLeading) {
                     if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                         Text("No text")

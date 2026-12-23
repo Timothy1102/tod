@@ -1,6 +1,6 @@
-import NotebookCore
-import NotebookData
-import NotebookEditor
+import TodCore
+import TodData
+import TodEditor
 import SwiftUI
 
 /// The Mac window: sidebar · list · note. Todos open in a dialog over it.

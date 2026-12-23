@@ -1,15 +1,15 @@
 # Manual sync checklist (PLAN.md 7.6)
 
 Run this on your **real Mac and real iPhone** before trusting the app with real notes. Use the
-**Dev** builds and a test folder (`iCloud Drive/Notebook Dev`) for every step, then switch to the
+**Dev** builds and a test folder (`iCloud Drive/Tod Dev`) for every step, then switch to the
 real folder (end of this page).
 
 The automated tests already cover the logic: two simulated devices sharing one folder, merges,
 tombstones, iCloud conflict copies, placeholders, mass-deletion guard, purge, index rebuild
-(`swift test` in `Packages/NotebookKit`). This checklist covers what only real devices and real
+(`swift test` in `Packages/TodKit`). This checklist covers what only real devices and real
 iCloud Drive can show: timing, eviction, bookmarks, and the app UI around it.
 
-**Setup.** Mac: run the Debug scheme from Xcode and pick `iCloud Drive/Notebook Dev`. iPhone: run
+**Setup.** Mac: run the Debug scheme from Xcode and pick `iCloud Drive/Tod Dev`. iPhone: run
 the Debug scheme on the phone from Xcode (so it is also "Tod Dev") and pick the same folder.
 Keep both apps in the foreground unless a step says otherwise. "A" and "B" mean either device;
 do each step in both directions where it says so.
@@ -92,7 +92,7 @@ Write the result next to each box (time it took, anything odd).
 
 ## 11. Safety rails
 
-- [ ] **Wrong or unavailable folder.** Quit the Mac app, move `notebook.json` out of the test folder
+- [ ] **Wrong or unavailable folder.** Quit the Mac app, move `tod.json` out of the test folder
   in Finder, start the app. Expected: a sync problem ("may be the wrong folder or not available"),
   and nothing deleted. Move the file back; Sync Now recovers. (Renaming or moving the folder itself
   is fine: the app follows it.)
@@ -111,7 +111,7 @@ Write the result next to each box (time it took, anything odd).
 ## 13. Backup, export, import
 
 - [ ] **Mac backup.** Settings ▸ Backup ▸ Choose Backup Folder… opens in Google Drive's My Drive
-  (when Google Drive for desktop is installed). Pick it. Expected: `My Drive/Notebook Dev` appears
+  (when Google Drive for desktop is installed). Pick it. Expected: `My Drive/Tod Dev` appears
   with the same `notes/`, `todos/`, … and the status says "Backed up …". Edit a note: about 10 s
   later the copy has the change (and drive.google.com shows it shortly after).
 - [ ] Quit Tod, delete a file inside the copy, start Tod. Expected: the file comes back
@@ -140,16 +140,16 @@ Update Tod on both devices first: an older version stops syncing as soon as ther
 
 ---
 
-## Switching to your real notebook
+## Switching to your real notes
 
 Do this once every box above is ticked (or its problem understood).
 
-1. In iCloud Drive, create the real folder, e.g. `iCloud Drive/Notebook` (no "Dev" suffix).
+1. In iCloud Drive, create the real folder, e.g. `iCloud Drive/Tod` (no "Dev" suffix).
 2. **Mac:** `./scripts/install-mac.sh` — builds the Release app ("Tod"), installs it in
-   `/Applications` and opens it. Pick `iCloud Drive/Notebook`. Optionally turn on **Open at login**
+   `/Applications` and opens it. Pick `iCloud Drive/Tod`. Optionally turn on **Open at login**
    in Settings, and set the quick-capture hotkey.
 3. **iPhone:** `./scripts/install-iphone.sh` — installs the Release app ("Tod") next to
-   "Tod Dev". Pick the same `Notebook` folder.
+   "Tod Dev". Pick the same `Tod` folder.
 4. Bring your old notes in with **Import Markdown Files…** (export them as Markdown from your old
    app first). Anything you drop into the folder's `notes/` as `.md` also becomes a note.
 5. On the Mac, turn on **Settings ▸ Backup** with a folder in Google Drive.

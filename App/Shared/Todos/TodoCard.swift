@@ -1,5 +1,5 @@
-import NotebookCore
-import NotebookData
+import TodCore
+import TodData
 import SwiftUI
 
 /// The measures of a board and calendar. Their colours are `Appearance.card` and `lane`.

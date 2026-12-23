@@ -1,5 +1,5 @@
-import NotebookCore
-import NotebookData
+import TodCore
+import TodData
 import SwiftUI
 
 /// A todo's dates, reminders, status, priority, project and tags as a wrapping row of chips. A chip shows its

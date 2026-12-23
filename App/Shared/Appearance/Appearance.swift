@@ -1,6 +1,6 @@
-import NotebookCore
-import NotebookData
-import NotebookEditor
+import TodCore
+import TodData
+import TodEditor
 import SwiftUI
 #if os(macOS)
 import AppKit
@@ -143,7 +143,7 @@ final class Appearance {
     var accentColor: Color { accent.color ?? .accentColor }
 
     /// Takes over the synced settings. A name this version doesn't know shows as the default and stays in the file.
-    func adopt(_ settings: NotebookSettings?) {
+    func adopt(_ settings: TodSettings?) {
         let newAccent = settings?.accent.flatMap(AccentChoice.init(rawValue:)) ?? .violet
         let newFont = settings?.noteFont.flatMap(EditorStyle.Design.init(rawValue:)) ?? .system
         if accent != newAccent { accent = newAccent }

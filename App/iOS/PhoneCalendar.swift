@@ -1,5 +1,5 @@
-import NotebookCore
-import NotebookData
+import TodCore
+import TodData
 import SwiftUI
 
 /// The calendar on iPhone: a month (or one week) with a dot per todo, over the todos of the chosen day.

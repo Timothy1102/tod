@@ -13,7 +13,7 @@ final class MacAppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    /// `notebook://` links.
+    /// `tod://` links.
     func application(_ application: NSApplication, open urls: [URL]) {
         MainActor.assumeIsolated {
             for url in urls { MacIntegration.shared.model?.open(url: url) }

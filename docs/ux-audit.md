@@ -93,7 +93,7 @@ I used every main screen of the Mac app and the iPhone app with made-up sample d
 
 **Happens:** no reaction in a note or in a list. The Edit menu has no Find entry. Only ⌥⌘F reaches the search field.
 **Why it matters:** ⌘F is one of the first shortcuts anyone tries in a notes app.
-**Cause:** the editor has its find bar switched on ([PlatformEditor+macOS.swift:365](../Packages/NotebookKit/Sources/NotebookEditor/PlatformEditor+macOS.swift#L365)), but no menu command opens it. A comment in [Commands.swift](../App/Shared/Navigation/Commands.swift) assumes Edit ▸ Find exists.
+**Cause:** the editor has its find bar switched on ([PlatformEditor+macOS.swift:365](../Packages/TodKit/Sources/TodEditor/PlatformEditor+macOS.swift#L365)), but no menu command opens it. A comment in [Commands.swift](../App/Shared/Navigation/Commands.swift) assumes Edit ▸ Find exists.
 **Fix:** add Edit ▸ Find (⌘F, ⌘G, ⇧⌘G, Replace) for notes, and let ⌘F focus the search field when no note is being edited. Add the standard Spelling and Substitutions menus at the same time.
 
 ### D6
@@ -118,7 +118,7 @@ I used every main screen of the Mac app and the iPhone app with made-up sample d
 - [x] **Settings ▸ Sync & Backup froze the app for about 16 seconds** · P1 · S
 
 **Happens:** the first time I opened this tab, the whole app stopped responding. Later openings took about half a second. I saw the long freeze once.
-**Likely cause (not measured during the freeze):** the view reads the Google Drive folder on the main thread while it is being created: [MacSettings.swift:114](../App/macOS/MacSettings.swift#L114) and [FolderMirror.swift:260](../Packages/NotebookKit/Sources/NotebookServices/FolderMirror.swift#L260). A cloud folder can take seconds to answer.
+**Likely cause (not measured during the freeze):** the view reads the Google Drive folder on the main thread while it is being created: [MacSettings.swift:114](../App/macOS/MacSettings.swift#L114) and [FolderMirror.swift:260](../Packages/TodKit/Sources/TodServices/FolderMirror.swift#L260). A cloud folder can take seconds to answer.
 **Fix:** look it up in the background, only when the folder picker is about to open.
 
 ### D9
@@ -181,7 +181,7 @@ Adding "Call Anna tomorrow" while in Today creates the todo, but the list doesn'
 ### D17
 - [x] **A project can never be finished** · P2 · M
 
-The menu offers only Rename, Move to Area and Delete ([LibrarySections.swift:330](../App/Shared/Navigation/LibrarySections.swift#L330)). The project record already stores a status and a completion date ([Records.swift:301](../Packages/NotebookKit/Sources/NotebookCore/Records/Records.swift#L301)), so only the UI is missing. Add Complete Project and Archive Project, and list completed projects in the Logbook.
+The menu offers only Rename, Move to Area and Delete ([LibrarySections.swift:330](../App/Shared/Navigation/LibrarySections.swift#L330)). The project record already stores a status and a completion date ([Records.swift:301](../Packages/TodKit/Sources/TodCore/Records/Records.swift#L301)), so only the UI is missing. Add Complete Project and Archive Project, and list completed projects in the Logbook.
 
 ### D18
 - [x] **The project page wastes its top area** · P2 · S
@@ -273,7 +273,7 @@ The hint line always ends in "#tag…", so nobody finds out that `@project` work
 - [x] **D39** The explanation at the top of Version History is one bold line that gets cut off.
 - [x] **D40** Change Folder… is only in the sync status menu. Put it in Settings ▸ Sync & Backup, and move Rebuild Index there under Advanced.
 - [x] **D41** Quick add doesn't understand "at 5" or "12/1". It also reads a date in "Buy Saturday newspaper". You can dismiss the chip, so this is minor.
-- [x] **D42** The first-run screen still says "Choose your notebook folder" after the rename to Tod ([RootView.swift:101](../App/Shared/RootView.swift#L101)), and only explains the folder, not what the app does.
+- [x] **D42** The first-run screen still uses the app's former name ([RootView.swift:101](../App/Shared/RootView.swift#L101)), and only explains the folder, not what the app does.
 - [x] **D43** Small visual slips: the Reminders settings tab scrolls for no reason, Storage says "Zero kB", the New Filter form shows "Name" twice, the focused New todo field has an off-colour box, and board cards have an empty gap above the chips.
 - [x] **D44** The database files sit loose in `~/Library/Application Support/` as `Index.store`. Put them in a folder of the app's own.
 
@@ -299,7 +299,7 @@ A full swipe to the left deletes at once, with no message. It is easy to do whil
 
 - [x] **M3 · The swipe Delete button is violet, not red** · S. The app's tint overrides the warning colour. Set `.tint(.red)`.
 - [x] **M4 · The + button in Notes creates a todo** · S. It should start on Note when you are in the Notes tab: [PhoneShell.swift:186](../App/iOS/PhoneShell.swift#L186).
-- [x] **M5 · Notification permission comes too early** · S. iOS asks right after the folder is chosen, with no reason given. If you decline, reminders stay silent. Ask when the first reminder is set: [ReminderNotifications.swift:65](../Packages/NotebookKit/Sources/NotebookServices/ReminderNotifications.swift#L65).
+- [x] **M5 · Notification permission comes too early** · S. iOS asks right after the folder is chosen, with no reason given. If you decline, reminders stay silent. Ask when the first reminder is set: [ReminderNotifications.swift:65](../Packages/TodKit/Sources/TodServices/ReminderNotifications.swift#L65).
 - [x] **M6 · Todo details** · S. The title is cut to one line, links in the notes can't be tapped, and the checkbox doesn't show priority or progress.
 - [x] **M7 · Formatting bar while typing** · M. With a hardware keyboard it covers the tab bar. With the on-screen keyboard the line you type touches the bar, and there is no visible way to close the keyboard.
 - [x] **M8 · The project page header fills more than half the first screen** · S. It repeats the title and shows no progress. Use the compact header from the board and calendar.

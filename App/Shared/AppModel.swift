@@ -1,10 +1,10 @@
 import Foundation
-import NotebookCore
-import NotebookData
-import NotebookEditor
-import NotebookServices
-import NotebookShared
-import NotebookSync
+import TodCore
+import TodData
+import TodEditor
+import TodServices
+import TodShared
+import TodSync
 import Observation
 
 /// Build-specific settings. Debug builds use their own index and their own folder so
@@ -18,15 +18,12 @@ enum AppConfig {
     static let requiredFolderSuffix: String? = "Dev"
     /// The list mirrored todos go into in Apple Reminders.
     static let remindersListName = "Tod Dev"
-    /// What the list was called before the app was renamed: an existing one is kept and retitled.
-    static let formerRemindersListName = "Notebook Dev"
     #else
     static let indexName = "Index"
     static let bookmarkKey = "syncFolderBookmark"
     static let backupBookmarkKey = "backupFolderBookmark"
     static let requiredFolderSuffix: String? = nil
     static let remindersListName = "Tod"
-    static let formerRemindersListName = "Notebook"
     #endif
 
     /// The folder of the index, or nil for the system's usual place.
@@ -51,10 +48,10 @@ enum AppConfig {
 
     /// Where per-device integration state lives (Spotlight and Reminders bookkeeping). Not synced.
     static var supportDirectory: URL {
-        URL.applicationSupportDirectory.appending(path: Bundle.main.bundleIdentifier ?? "Notebook", directoryHint: .isDirectory)
+        URL.applicationSupportDirectory.appending(path: Bundle.main.bundleIdentifier ?? "Tod", directoryHint: .isDirectory)
     }
     /// Background refresh task (iOS), listed in Info.plist.
-    static var refreshTaskID: String { (Bundle.main.bundleIdentifier ?? "notebook") + ".refresh" }
+    static var refreshTaskID: String { (Bundle.main.bundleIdentifier ?? "tod") + ".refresh" }
 
     /// Idle time after the last edit before files are written.
     static let writeDebounce: Duration = .milliseconds(1500)
@@ -267,7 +264,7 @@ final class AppModel {
         let switching = engine != nil
         try bookmark.save(url)
         if switching {
-            // A different notebook: the index belongs to the old folder.
+            // A different folder: the index belongs to the old folder.
             try store.eraseIndex()
             indexWasErased()
         }
@@ -377,7 +374,7 @@ final class AppModel {
         case SyncError.unsupportedFormat(let format):
             return String(localized: "The folder was written by a newer version of Tod (format \(format)). Update this app to keep syncing.")
         case SyncError.manifestMissing:
-            return String(localized: "The folder has no notebook.json, so it may be the wrong folder or not available right now. Nothing was changed. Check the folder or choose it again.")
+            return String(localized: "The folder has no tod.json, so it may be the wrong folder or not available right now. Nothing was changed. Check the folder or choose it again.")
         case SyncError.massDeletion(let count):
             return String(localized: "\(count) items disappeared from the folder at once.")
         case let error as CocoaError where error.code == .fileReadNoPermission || error.code == .fileWriteNoPermission:

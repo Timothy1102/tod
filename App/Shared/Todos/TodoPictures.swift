@@ -1,7 +1,7 @@
-import NotebookCore
-import NotebookData
-import NotebookEditor
-import NotebookServices
+import TodCore
+import TodData
+import TodEditor
+import TodServices
 import SwiftUI
 import UniformTypeIdentifiers
 #if os(iOS)

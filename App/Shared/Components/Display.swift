@@ -1,4 +1,4 @@
-import NotebookCore
+import TodCore
 import SwiftUI
 #if os(macOS)
 import AppKit
@@ -161,7 +161,7 @@ struct ReadableOnSelection<Style: ShapeStyle>: ViewModifier {
     }
 }
 
-/// "Copy Link": puts the record's `notebook://` link on the clipboard, to paste into another note,
+/// "Copy Link": puts the record's `tod://` link on the clipboard, to paste into another note,
 /// a calendar event, a Shortcut or another app.
 struct CopyLinkButton: View {
     let item: DetailItem

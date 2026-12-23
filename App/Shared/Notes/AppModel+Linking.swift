@@ -1,8 +1,8 @@
 import Foundation
-import NotebookCore
-import NotebookData
-import NotebookEditor
-import NotebookServices
+import TodCore
+import TodData
+import TodEditor
+import TodServices
 import SwiftData
 
 // Phase 9: attachments, links between notes, todos made from lines, daily notes, templates.
@@ -58,7 +58,7 @@ extension AppModel {
         switch link {
         case .note(let id):
             if (try? store.record(Note.self, id: id)) == nil {
-                errorMessage = String(localized: "The linked note isn’t in this notebook (it may have been deleted for good).")
+                errorMessage = String(localized: "The linked note isn’t in Tod (it may have been deleted for good).")
             } else {
                 shell.open(.note(id))
             }

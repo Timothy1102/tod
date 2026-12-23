@@ -1,5 +1,5 @@
-import NotebookCore
-import NotebookData
+import TodCore
+import TodData
 import SwiftUI
 
 /// What just happened, with a button to undo it or to go there: "Completed “…” · Undo". It goes by itself after a few seconds.

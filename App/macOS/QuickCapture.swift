@@ -1,6 +1,6 @@
 import AppKit
-import NotebookCore
-import NotebookData
+import TodCore
+import TodData
 import Observation
 import SwiftUI
 

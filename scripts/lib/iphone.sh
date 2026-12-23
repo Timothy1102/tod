@@ -74,7 +74,7 @@ set_profiles_aside() {
 build_iphone_app() {
   local derived="$1" destination="$2" aside prefix
   prefix="$(sed -nE 's/^BUNDLE_ID_PREFIX *= *([^ ]+).*/\1/p' Config/Base.xcconfig Config/Local.xcconfig | tail -1)"
-  BUNDLE_ID="$prefix.notebook"
+  BUNDLE_ID="$prefix.tod"
   APP="$derived/Build/Products/Release-iphoneos/Tod.app"
 
   xcodegen generate --quiet || return 1
@@ -82,8 +82,8 @@ build_iphone_app() {
   aside="$(mktemp -d)"
   set_profiles_aside "$aside"
   if ! xcodebuild \
-    -project TheNotebook.xcodeproj \
-    -scheme TheNotebook \
+    -project Tod.xcodeproj \
+    -scheme Tod \
     -configuration Release \
     -destination "$destination" \
     -derivedDataPath "$derived" \

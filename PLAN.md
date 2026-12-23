@@ -1,6 +1,6 @@
-# The Notebook — Product & Technical Plan
+# Tod — Product & Technical Plan
 
-> Working title: **The Notebook**. A personal notes + todo app for macOS and iOS, synced through a folder in iCloud Drive.
+> A personal notes + todo app for macOS and iOS, synced through a folder in iCloud Drive.
 > Status: planning draft, written 2026-12-21, revised the same day for the **zero-cost constraint**.
 > Phases 1–10 and 13 are built (state and open checks in [README.md](README.md)). What comes next is in **section 15**, added 2026-12-22.
 
@@ -142,7 +142,7 @@ Widgets and the share extension need an App Group to share data with the app. Mo
 | Global search across notes and todos, results as you type, matches highlighted | MVP |
 | **Command palette (⌘K)** on Mac: jump to any note/project, run any action | v1 |
 | Spotlight indexing (find notes and todos from system search) | v1 |
-| Deep links: `notebook://note/<id>`, `notebook://todo/<id>` | v1 |
+| Deep links: `tod://note/<id>`, `tod://todo/<id>` | v1 |
 | Semantic ("meaning-based") search | Later (AI) |
 
 ### 3.5 Sync, export, backup
@@ -231,8 +231,8 @@ Under the zero-cost rule these run on Apple's **on-device model** (Foundation Mo
 ### 5.1 Layout
 
 ```
-the-notebook/
-├── project.yml                  # XcodeGen spec → generates TheNotebook.xcodeproj (not committed)
+tod/
+├── project.yml                  # XcodeGen spec → generates Tod.xcodeproj (not committed)
 ├── scripts/install-iphone.sh    # one-command rebuild + reinstall (the weekly refresh)
 ├── scripts/auto-refresh-iphone.sh  # the Mac does that refresh by itself
 ├── App/                         # the single multiplatform app target (iPhone, iPad, Mac)
@@ -242,21 +242,21 @@ the-notebook/
 ├── Extensions/
 │   ├── Widgets/                 # WidgetKit (v1)
 │   └── ShareExtension/          # (v1)
-├── Packages/NotebookKit/        # local Swift package, several library targets:
-│   ├── NotebookCore             # pure Swift: record types, file formats (Markdown + front matter),
+├── Packages/TodKit/             # local Swift package, several library targets:
+│   ├── TodCore                  # pure Swift: record types, file formats (Markdown + front matter),
 │   │                            #   block document model, merge logic, date logic, recurrence,
 │   │                            #   quick-add parser
-│   ├── NotebookSync             # the file store and sync engine (Foundation only)
-│   ├── NotebookData             # SwiftData index, queries
-│   ├── NotebookEditor           # the TextKit 2 rich text editor
-│   ├── NotebookServices         # notifications, Spotlight, backup mirror, (later) AI
-│   └── NotebookUI               # design tokens, reusable components
+│   ├── TodSync                  # the file store and sync engine (Foundation only)
+│   ├── TodData                  # SwiftData index, queries
+│   ├── TodEditor                # the TextKit 2 rich text editor
+│   ├── TodServices              # notifications, Spotlight, backup mirror, (later) AI
+│   └── TodUI                    # design tokens, reusable components
 └── PLAN.md
 ```
 
 Why this shape:
 
-- **`NotebookCore` and `NotebookSync` have no UI dependency**, so the trickiest logic (file format round-trips, merging, sync, recurrence, parsing) is unit-tested with `swift test` in seconds, without a simulator.
+- **`TodCore` and `TodSync` have no UI dependency**, so the trickiest logic (file format round-trips, merging, sync, recurrence, parsing) is unit-tested with `swift test` in seconds, without a simulator.
 - **One multiplatform app target** rather than separate Mac and iOS apps: shared views by default, `#if os(macOS)` only at the edges.
 
 ### 5.2 Data flow
@@ -280,9 +280,9 @@ Why this shape:
 
 | Layer | How |
 |---|---|
-| `NotebookCore` | Swift Testing unit tests; round-trip tests for block model ↔ Markdown and record ↔ file |
-| `NotebookSync` | **Two simulated devices sharing one temporary folder** — create/edit/delete/conflict scenarios run as ordinary unit tests. (File-based sync is far more testable than CloudKit.) |
-| `NotebookData` | Tests against an in-memory `ModelContainer` |
+| `TodCore` | Swift Testing unit tests; round-trip tests for block model ↔ Markdown and record ↔ file |
+| `TodSync` | **Two simulated devices sharing one temporary folder** — create/edit/delete/conflict scenarios run as ordinary unit tests. (File-based sync is far more testable than CloudKit.) |
+| `TodData` | Tests against an in-memory `ModelContainer` |
 | Editor | Unit tests on the model ↔ attributed-string mapping; manual checklist for typing feel |
 | Real iCloud Drive behaviour | Manual two-device checklist (7.6) |
 | UI | A few UI tests for the critical paths only |
@@ -293,11 +293,11 @@ Why this shape:
 
 ### 6.1 The sync folder
 
-You create one folder in iCloud Drive (for example `iCloud Drive/Notebook`) and pick it once on each device.
+You create one folder in iCloud Drive (for example `iCloud Drive/Tod`) and pick it once on each device.
 
 ```
-Notebook/
-├── notebook.json                # format version (1, or 2 once there are locked notes), created date
+Tod/
+├── tod.json                     # format version (1, or 2 once there are locked notes), created date
 ├── notes/<id>.md                # one file per note
 ├── todos/<id>.md                # one file per todo
 ├── projects/<id>.md             # one file per project (it has its own notes)
@@ -308,7 +308,7 @@ Notebook/
 │   ├── sections/<id>.json       # board sections (name and order); a todo names its own with `section:`
 │   ├── keys/<id>.json           # the key of locked notes, encrypted with their password
 │   └── settings.json            # settings that should follow you (accent colour, note font, …)
-└── attachments/<Notebook>/<Note title>/<name>-<random>.<ext>   # images and files; written once, never modified
+└── attachments/<Folder>/<Note title>/<name>-<random>.<ext>   # images and files; written once, never modified
                                  # (pictures of todos: Todos/<Project>/<Todo title>/)
                                  # (<id>.<ext>.locked if encrypted; before December 2026 all were attachments/<id>.<ext>)
 ```
@@ -395,7 +395,7 @@ Details that matter:
 
 ### 6.4 In-memory document model
 
-The editor does not edit Markdown text. It edits a list of blocks (paragraph, heading, bullet, numbered, checklist, quote, code, divider, image, file; later table), each with inline marks (bold, italic, underline, strike, code, highlight, link, note link). `NotebookCore` converts blocks ↔ Markdown. That conversion gets exhaustive round-trip tests, and the parser is tolerant so that a file edited by hand or by another tool still opens cleanly.
+The editor does not edit Markdown text. It edits a list of blocks (paragraph, heading, bullet, numbered, checklist, quote, code, divider, image, file; later table), each with inline marks (bold, italic, underline, strike, code, highlight, link, note link). `TodCore` converts blocks ↔ Markdown. That conversion gets exhaustive round-trip tests, and the parser is tolerant so that a file edited by hand or by another tool still opens cleanly.
 
 ### 6.5 Local index (SwiftData)
 
@@ -448,7 +448,7 @@ For one person switching between a Mac and an iPhone this is a good trade. The p
 
 ### 7.5 Development vs. real data
 
-Debug builds use a separate index and insist on a different folder (e.g. `Notebook Dev`), so experiments can never touch your real notes. On the Mac the dev build has its own bundle ID and can sit next to the real app. The iPhone runs only the real build; iOS testing happens in the Simulator against a local folder.
+Debug builds use a separate index and insist on a different folder (e.g. `Tod Dev`), so experiments can never touch your real notes. On the Mac the dev build has its own bundle ID and can sit next to the real app. The iPhone runs only the real build; iOS testing happens in the Simulator against a local folder.
 
 ### 7.6 Manual sync test checklist (run before trusting it with real data)
 
@@ -484,7 +484,7 @@ The sync folder already *is* the export: Markdown + YAML + attachments, document
 
 The editor is the highest-value component and one of the two highest-risk ones (with sync), so it gets its own package and its own phase.
 
-- One text view per note (TextKit 2): `UITextView` on iOS, `NSTextView` on Mac, behind a shared `NotebookEditor` SwiftUI view. The platform-specific part is a thin wrapper; the mapping between the block model and the attributed string is shared.
+- One text view per note (TextKit 2): `UITextView` on iOS, `NSTextView` on Mac, behind a shared `TodEditor` SwiftUI view. The platform-specific part is a thin wrapper; the mapping between the block model and the attributed string is shared.
 - Each paragraph carries custom attributes (`blockKind`, `indent`, `checked`, optional link ID). Styling (fonts, spacing, list markers, checkboxes) is **derived from those attributes at render time**, never stored — so themes, text size and dark mode just work, and Mac and iPhone render the same document identically.
 - Saving converts attributed string → blocks → Markdown, debounced.
 - Input rules handle Markdown shortcuts, list continuation on Return, exit-list on empty Return, Tab/Shift-Tab indent.
@@ -497,7 +497,7 @@ The editor is the highest-value component and one of the two highest-risk ones (
 - iOS allows only 64 pending local notifications per app → schedule the 64 soonest and top up on every launch.
 - Notification actions: **Complete**, **Snooze 1 hour**, **Tomorrow**.
 - **The limitation without push**: a reminder you create on the Mac can only fire on the iPhone after the iPhone app has synced once (opened, or given background time by iOS). Likewise a todo completed on the Mac may still alert on the iPhone if it hasn't synced.
-- **Recommended fix, still free — mirror to Apple Reminders**: optionally, every todo that has a reminder is mirrored into a dedicated "Notebook" list in Apple's Reminders app (EventKit, no paid entitlement). Apple's own sync then delivers alerts on all your devices, including the Watch, whether or not this app has run. Completing it in either place updates the other. This is a v1 feature because it adds two-way bookkeeping.
+- **Recommended fix, still free — mirror to Apple Reminders**: optionally, every todo that has a reminder is mirrored into a dedicated "Tod" list in Apple's Reminders app (EventKit, no paid entitlement). Apple's own sync then delivers alerts on all your devices, including the Watch, whether or not this app has run. Completing it in either place updates the other. This is a v1 feature because it adds two-way bookkeeping.
 - Date-only items notify at a configurable default time (e.g. 09:00).
 
 ### 9.3 Mac menu bar and quick capture
@@ -516,7 +516,7 @@ The editor is the highest-value component and one of the two highest-risk ones (
 
 ### 9.5 Quick-add parser
 
-Pure Swift in `NotebookCore`, heavily unit-tested. Recognises dates (`today`, `tomorrow`, `fri`, `next week`, `21 dec`, `in 3 days`), times (`5pm`, `17:00`), `!low/!med/!high`, `#tag`, `@project`, `due <date>` for deadlines, `every <…>` for recurrence. `NSDataDetector` helps with dates; the rest is a small hand-written tokenizer. Recognised tokens show as removable chips so a misparse is one tap to fix.
+Pure Swift in `TodCore`, heavily unit-tested. Recognises dates (`today`, `tomorrow`, `fri`, `next week`, `21 dec`, `in 3 days`), times (`5pm`, `17:00`), `!low/!med/!high`, `#tag`, `@project`, `due <date>` for deadlines, `every <…>` for recurrence. `NSDataDetector` helps with dates; the rest is a small hand-written tokenizer. Recognised tokens show as removable chips so a misparse is one tap to fix.
 
 ---
 
@@ -527,7 +527,7 @@ Each phase ends with something runnable and a short acceptance check. Phases 0�
 | # | Phase | Scope | Done when |
 |---|---|---|---|
 | **0** | **Setup and spikes** | Install Xcode; `project.yml`; packages skeleton; git repo; free-signed build running on your iPhone; `install-iphone.sh`; **folder-sync spike** (pick an iCloud Drive folder on both devices, write on one, observe on the other; evicted files; bookmark persistence; try a Google Drive folder on iPhone); **App Group check**; **editor spike** (9.1) | A text file written by the Mac app shows up in the iPhone app and vice versa, and you know the typical delay. Editor approach confirmed. |
-| **1** | **File formats and sync engine** | Record types and file formats in `NotebookCore` with round-trip tests; `NotebookSync` with the two-simulated-devices test suite, including three-way merge and tombstones; SwiftData index | `swift test` proves create/edit/delete/conflict scenarios converge. No UI yet beyond a debug list. |
+| **1** | **File formats and sync engine** | Record types and file formats in `TodCore` with round-trip tests; `TodSync` with the two-simulated-devices test suite, including three-way merge and tombstones; SwiftData index | `swift test` proves create/edit/delete/conflict scenarios converge. No UI yet beyond a debug list. |
 | **2** | **App shell and basic CRUD** | Mac three-column shell; iPhone tab shell; folder onboarding; plain CRUD for notes (plain-text body for now), todos, folders, projects, tags; sync status indicator | You can create notes and todos on either device and see them on the other. |
 | **3** | **Editor v1** | Block model ↔ Markdown with tests; TextKit 2 editor with inline marks, headings, lists, checklists, quote, code, divider, links; input rules; formatting toolbar (Mac) and keyboard bar (iPhone); autosave | Writing a long, formatted note feels as good as Apple Notes on both devices. |
 | **4** | **Todos, complete, with reminders** | Status, priority, start date, deadline, subtasks; smart lists; inline editing (Mac), detail sheet (iPhone); reorder; swipe actions; quick-add parser; completion animation + undo; local notification scheduler and actions | You can run a normal working day out of it, and reminders fire. |
@@ -588,7 +588,7 @@ I made a recommendation on each so the plan is complete; overrule any before Pha
 | 5 | **Reminders across devices** | Local notifications in the MVP; Apple Reminders mirroring in Phase 8 | Pull the mirroring forward into Phase 4 if reminders created on the Mac must reliably alert on the iPhone from day one. |
 | 6 | **Minimum OS** | iOS 27 / macOS 27 only | Lower targets only matter if you publish. |
 | 7 | **iPad** | Runs, but no dedicated layout work until later | Tell me if you use an iPad daily and it moves up. (It would count as one of the 3 free devices.) |
-| 8 | **App name** | **Tod** (working title was "The Notebook") | Decided December 2026. |
+| 8 | **App name** | **Tod** | Decided December 2026. |
 
 ---
 
@@ -637,7 +637,7 @@ Rules that stay in force: zero cost (section 0), nothing silently lost (7.2), an
 
 | # | Phase | Size | Needs | Done when |
 |---|---|---|---|---|
-| **11** | **Settle in** | 1–2 sessions, then two weeks of use | — | The checklist is ticked on your real Mac and iPhone, and your real notebook is in use. |
+| **11** | **Settle in** | 1–2 sessions, then two weeks of use | — | The checklist is ticked on your real Mac and iPhone, and your real notes are in use. |
 | **12** | **Import from Apple Notes and Reminders** | 1 | 11 | A folder of your Apple Notes arrives with its images; your Reminders lists arrive as todos. |
 | **13** | **Board and calendar views** (built) | 2 | 11 | You can drag a todo to "In Progress", or to Thursday, and the other device agrees. |
 | **14** | **Calendar events and planning the day** | 1–2 | 13 | Today shows your meetings, and you can fill the gaps between them with todos. |
@@ -669,7 +669,7 @@ No new features. The README still lists real-device checks and leftovers, and Ph
 
 - **Apple Notes.** Notes on the Mac can export a selection as Markdown (select all in a folder, then File ▸ Export as ▸ Markdown; newer versions may call it Export To), with images in a folder next to it. Our importer already reads the text but **ignores images and files**, so their links would break. Teach it to follow relative links, copy each file through `AttachmentFiles.store(copyOf:)` and rewrite the link. Handle Obsidian's `![[image.png]]` too, since the same work covers it.
 - What the Notes export reportedly loses: the original dates, and the folder structure when you export several folders at once. So export folder by folder, and start the phase with one real export to see what tables and checklists look like.
-- **Reminders.** Choose lists, preview the count, import. Title, notes, due date, alerts, priority, completion and repeat rules map onto our fields; each list becomes a project, or a tag if you prefer. Apple gives apps no access to subtasks or tags, so those are lost, and the preview says so. The mirror's own "Notebook" list is excluded.
+- **Reminders.** Choose lists, preview the count, import. Title, notes, due date, alerts, priority, completion and repeat rules map onto our fields; each list becomes a project, or a tag if you prefer. Apple gives apps no access to subtasks or tags, so those are lost, and the preview says so. The mirror's own "Tod" list is excluded.
 - Importing twice must not duplicate reminders: keep the source identifier in the todo's front matter (`imported-from`), which older builds preserve.
 - **Tests:** a sample Notes export with images, a missing image and a name with spaces and accents.
 
@@ -724,7 +724,7 @@ Both are other ways to look at an existing list, not new places: a List / Board 
 - **Dates are not the model's job.** It copies the words ("trước thứ Sáu", "tomorrow") and the quick-add parser turns them into a date. That parser knows only English, so this phase adds Vietnamese date words, which improves quick add as well.
 - **State the language explicitly** in every request, detected from the note. Leaving it to the model is what produced the Spanish summary.
 - **Test before building the interface:** about 20 of your real notes, English and Vietnamese, with the answers you would want, kept outside the repository. A feature ships only if you would keep at least 80% of its suggestions. One that fails is left out, not shipped with a warning.
-- **Free alternative that works today:** Claude Code pointed at the notebook folder can do all of this with a much stronger model. If the on-device results disappoint, make that easier instead: a short guide to the file format in the folder, and a few ready-made prompts.
+- **Free alternative that works today:** Claude Code pointed at the notes folder can do all of this with a much stronger model. If the on-device results disappoint, make that easier instead: a short guide to the file format in the folder, and a few ready-made prompts.
 
 #### Phase 18 — Search by meaning, "ask my notes", daily briefing
 

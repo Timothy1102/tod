@@ -2,10 +2,10 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
-**Tod** is a personal notes + todo app for macOS and iOS 27 (Swift 6, SwiftUI, strict concurrency), synced through plain Markdown files in an iCloud Drive folder. It was called "Notebook" until December 2026: users see "Tod", while the project, modules, bundle IDs, `notebook://` links and `notebook.json` keep the old name on purpose, so that existing data keeps working.
+**Tod** is a personal notes + todo app for macOS and iOS 27 (Swift 6, SwiftUI, strict concurrency), synced through plain Markdown files in an iCloud Drive folder. It had another name until December 2026. `FormerName.swift` is the one place that knows it, to take over data from then (`FormerAppData`, `SyncEngine.prepareFolder`, old links); don't use it for anything new. The text in `Todo.nextOccurrenceID` keeps it for good, as record IDs come from it.
 
 - `README.md`: state of every feature, what was tested and what was not, performance figures, folder layout. Commits that change behaviour update its status table.
-- `PLAN.md`: product and technical plan. Code comments cite its sections ("PLAN.md 7.5"). Sections 6 (file formats) and 7 (sync) are the reference for the data; section 15 has the phases still to come. It is partly out of date: there is no `NotebookUI` module, and Markdown is parsed by hand-written code, not `swift-markdown`.
+- `PLAN.md`: product and technical plan. Code comments cite its sections ("PLAN.md 7.5"). Sections 6 (file formats) and 7 (sync) are the reference for the data; section 15 has the phases still to come. It is partly out of date: there is no `TodUI` module, and Markdown is parsed by hand-written code, not `swift-markdown`.
 
 Hard constraint (PLAN.md 0): no paid Apple Developer Program, services or products. So no CloudKit, iCloud containers or push notifications.
 
@@ -21,12 +21,12 @@ Xcode is installed but not selected on this Mac, so `swift` and `xcodebuild` nee
 export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
 ```
 
-Tests are all in the package (Swift Testing); the app target has none. Run them from `Packages/NotebookKit`:
+Tests are all in the package (Swift Testing); the app target has none. Run them from `Packages/TodKit`:
 
 ```bash
 swift test                                   # everything (~40 s)
 swift test --skip PerformanceTests           # without the two performance suites (~10 s)
-swift test --filter NotebookCoreTests        # one target
+swift test --filter TodCoreTests        # one target
 swift test --filter IndexStoreTests          # one suite, by type name (not its display name)
 swift test --filter differentFieldsEditedOfflineBothSurvive   # one test
 ```
@@ -37,13 +37,13 @@ Build the app (Debug) from the repository root:
 
 ```bash
 xcodegen generate      # after adding, moving or removing files under App/ or Extensions/, or editing project.yml
-xcodebuild -project TheNotebook.xcodeproj -scheme TheNotebook -destination 'platform=macOS' -derivedDataPath build/DerivedData -quiet build
-xcodebuild -project TheNotebook.xcodeproj -scheme TheNotebook -destination 'platform=iOS Simulator,name=iPhone 13' -derivedDataPath build/DerivedData -quiet build
+xcodebuild -project Tod.xcodeproj -scheme Tod -destination 'platform=macOS' -derivedDataPath build/DerivedData -quiet build
+xcodebuild -project Tod.xcodeproj -scheme Tod -destination 'platform=iOS Simulator,name=iPhone 13' -derivedDataPath build/DerivedData -quiet build
 ```
 
-`TheNotebook.xcodeproj` is generated and not committed: change `project.yml` instead. The app target covers both platforms, so build both after touching `App/Shared`. There is no linter or formatter.
+`Tod.xcodeproj` is generated and not committed: change `project.yml` instead. The app target covers both platforms, so build both after touching `App/Shared`. There is no linter or formatter.
 
-`scripts/install-mac.sh` and `scripts/install-iphone.sh` replace the **real** app the user keeps their notes in. They are not a way to try a change; use Debug builds for that. Debug is a separate app, "Tod Dev", with its own bundle ID, index, URL scheme (`notebook-dev://`) and App Group, and it only accepts a sync folder whose name ends in "Dev" (`AppConfig` in `App/Shared/AppModel.swift`).
+`scripts/install-mac.sh` and `scripts/install-iphone.sh` replace the **real** app the user keeps their notes in. They are not a way to try a change; use Debug builds for that. Debug is a separate app, "Tod Dev", with its own bundle ID, index, URL scheme (`tod-dev://`) and App Group, and it only accepts a sync folder whose name ends in "Dev" (`AppConfig` in `App/Shared/AppModel.swift`).
 
 ## Architecture
 
@@ -59,18 +59,18 @@ SwiftUI views ──@Query──▶ *Item projections ◀─┐
 
 **The folder is the truth; the SwiftData index is a cache** that can be deleted and rebuilt from it. The UI never touches record files and never waits for sync.
 
-### Package modules (`Packages/NotebookKit`)
+### Package modules (`Packages/TodKit`)
 
-`NotebookCore` is pure logic with no I/O; put new logic there first, where it is cheapest to test. `NotebookSync` and `NotebookEditor` depend only on Core. `NotebookData` joins Core, Sync and Shared. `NotebookServices` wraps system frameworks (notifications, EventKit, Spotlight, keychain, PDF). `NotebookShared` is Foundation-only and the only module the extensions link.
+`TodCore` is pure logic with no I/O; put new logic there first, where it is cheapest to test. `TodSync` and `TodEditor` depend only on Core. `TodData` joins Core, Sync and Shared. `TodServices` wraps system frameworks (notifications, EventKit, Spotlight, keychain, PDF). `TodShared` is Foundation-only and the only module the extensions link.
 
 ### Records and files
 
-- Each type in `Records.swift` is a `NotebookRecord` that maps to a `RecordFile` (front matter + body). Decoding is tolerant, and unknown front-matter keys are kept in `extra`: files are also edited by hand, by other tools and by other versions of the app.
+- Each type in `Records.swift` is a `TodRecord` that maps to a `RecordFile` (front matter + body). Decoding is tolerant, and unknown front-matter keys are kept in `extra`: files are also edited by hand, by other tools and by other versions of the app.
 - File names are stable IDs. Deleting sets a `deleted` tombstone (this is Recently Deleted); files are removed 30 days later.
-- Attachments are the exception to stable IDs as names: `attachments/<Notebook>/<Note title>/<name>-<random>.<ext>` (`AttachmentPath`). Pictures of todos are in `attachments/Todos/<Project>/<Todo title>/`. The path is a hint from the day the file was added and never follows the note. In a locked note the file name must say nothing.
+- Attachments are the exception to stable IDs as names: `attachments/<Folder>/<Note title>/<name>-<random>.<ext>` (`AttachmentPath`). Pictures of todos are in `attachments/Todos/<Project>/<Todo title>/`. The path is a hint from the day the file was added and never follows the note. In a locked note the file name must say nothing.
 - Dates without a time are `LocalDate`/`PlanDate`, not `Date`, so they don't shift between time zones. Manual order is a `FractionalIndex` string, so a move rewrites one file.
 - Some IDs are derived so that two devices making the same record agree: daily notes and the next occurrence of a repeating todo.
-- `NotebookManifest.format` (`SyncEngine.swift`) goes up only when older versions would damage the data; they then refuse to sync.
+- `TodManifest.format` (`SyncEngine.swift`) goes up only when older versions would damage the data; they then refuse to sync.
 
 ### Editing data
 
@@ -91,7 +91,7 @@ SwiftUI views ──@Query──▶ *Item projections ◀─┐
 
 `SyncEngine.sync()` is one pass: resolve iCloud conflict copies, write dirty records, read changed files, drop records whose files are gone, purge old tombstones along with the attachments nothing else uses. If both sides changed, `RecordMerge` does a three-way merge against the last synced snapshot: per front-matter key, comments one by one, the body as a whole, with the losing side kept in version history. Store methods are compare-and-set, so an edit made during a pass is never lost. Files not downloaded yet count as pending, never as deleted, and a pass that would remove many records stops and asks. Two simulated devices sharing a folder (`TwoDeviceSyncTests`) are the place to test any change here.
 
-### Editor (`NotebookEditor`)
+### Editor (`TodEditor`)
 
 TextKit 2 with one shared `EditorEngine` behind thin `UITextView`/`NSTextView` wrappers. Markdown ↔ `BlockDocument` (Core) ↔ attributed string (`DocumentMapping`). Read the comments at the top of `EditorAttributes.swift` and `EditorEngine` before changing it. The two rules that are easy to break:
 

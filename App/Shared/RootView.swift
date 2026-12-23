@@ -25,7 +25,7 @@ struct RootView: View {
         }
         .fileImporter(isPresented: $model.isPickingFolder, allowedContentTypes: [.folder], onCompletion: model.handlePickedFolder)
         #if os(iOS)
-        // notebook:// links (widgets, other apps) and Spotlight results. On the Mac they arrive
+        // tod:// links (widgets, other apps) and Spotlight results. On the Mac they arrive
         // through the app delegate, so no new window is opened for them.
         .onOpenURL { model.open(url: $0) }
         .onContinueUserActivity(CSSearchableItemActionType) { model.open(userActivity: $0) }

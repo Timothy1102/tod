@@ -1,6 +1,6 @@
-import NotebookCore
-import NotebookData
-import NotebookEditor
+import TodCore
+import TodData
+import TodEditor
 import QuickLook
 import SwiftData
 import SwiftUI
@@ -158,7 +158,7 @@ struct NoteEditorView: View {
                     .padding(.bottom, 6)
             }
 
-            NotebookTextEditor(markdown: text, style: style, controller: editor) { new in
+            TodTextEditor(markdown: text, style: style, controller: editor) { new in
                 model.perform { try model.store.setText(new, ofNote: noteID) }
                 model.notesInUse()
             }

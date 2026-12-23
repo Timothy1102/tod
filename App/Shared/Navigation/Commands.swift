@@ -1,10 +1,10 @@
-import NotebookCore
-import NotebookData
-import NotebookEditor
+import TodCore
+import TodData
+import TodEditor
 import SwiftUI
 
 /// The menu bar: New Note/Todo, Find, Go to a list, Format, Todo, Help. Shown with their keys in `ShortcutsView` too.
-struct NotebookCommands: Commands {
+struct TodCommands: Commands {
     let model: AppModel
     @FocusedValue(\.shell) private var shell
     @FocusedValue(\.editor) private var editor

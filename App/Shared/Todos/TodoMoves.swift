@@ -1,6 +1,6 @@
 import Foundation
-import NotebookCore
-import NotebookData
+import TodCore
+import TodData
 import SwiftUI
 
 // Changing todos from menus, by dragging or several at once. Every change can be undone with ⌘Z.

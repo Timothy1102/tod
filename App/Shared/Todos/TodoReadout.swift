@@ -1,5 +1,5 @@
-import NotebookCore
-import NotebookData
+import TodCore
+import TodData
 import SwiftUI
 
 /// Everything a todo holds, to read and copy but not to change: an earlier version, or one in Recently Deleted.

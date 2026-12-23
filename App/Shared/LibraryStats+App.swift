@@ -1,5 +1,5 @@
 import Foundation
-import NotebookData
+import TodData
 
 extension LibraryStats {
     /// Whether a list of notes, a tag or the trash has something to show beside it.

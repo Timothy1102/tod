@@ -1,8 +1,8 @@
 import Foundation
-import NotebookCore
-import NotebookData
-import NotebookServices
-import NotebookSync
+import TodCore
+import TodData
+import TodServices
+import TodSync
 
 /// A finished file operation, shown as an alert.
 struct Notice: Identifiable, Equatable {

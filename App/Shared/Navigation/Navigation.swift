@@ -1,7 +1,7 @@
-import NotebookCore
-import NotebookData
-import NotebookEditor
-import NotebookShared
+import TodCore
+import TodData
+import TodEditor
+import TodShared
 import SwiftData
 import SwiftUI
 
@@ -391,7 +391,7 @@ extension AppModel {
         do { try edit() } catch { report(error) }
     }
 
-    func update<R: NotebookRecord>(_ type: R.Type, id: String, _ mutate: (inout R) -> Void) {
+    func update<R: TodRecord>(_ type: R.Type, id: String, _ mutate: (inout R) -> Void) {
         perform { try store.update(type, id: id, mutate) }
     }
 

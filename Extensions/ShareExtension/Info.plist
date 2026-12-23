@@ -35,9 +35,9 @@
 		<key>NSExtensionPrincipalClass</key>
 		<string>$(PRODUCT_MODULE_NAME).ShareViewController</string>
 	</dict>
-	<key>NotebookAppGroup</key>
+	<key>TodAppGroup</key>
 	<string>$(APP_GROUP_ID)</string>
-	<key>NotebookURLScheme</key>
-	<string>$(NOTEBOOK_URL_SCHEME)</string>
+	<key>TodURLScheme</key>
+	<string>$(TOD_URL_SCHEME)</string>
 </dict>
 </plist>

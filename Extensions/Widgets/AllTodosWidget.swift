@@ -1,5 +1,5 @@
 import AppIntents
-import NotebookShared
+import TodShared
 import SwiftUI
 import WidgetKit
 
@@ -45,7 +45,7 @@ struct AllTodosConfiguration: WidgetConfigurationIntent {
 }
 
 struct AllTodosEntry: TimelineEntry {
-    let base: NotebookEntry
+    let base: TodEntry
     let project: ProjectChoice?
 
     var date: Date { base.date }
@@ -64,7 +64,7 @@ struct AllTodosProvider: AppIntentTimelineProvider {
 
     func timeline(for configuration: AllTodosConfiguration, in context: Context) async -> Timeline<AllTodosEntry> {
         // A new entry each midnight, so "Today" and "Overdue" stay right.
-        let days = dailyTimeline { NotebookEntry.load(at: $0) }
+        let days = dailyTimeline { TodEntry.load(at: $0) }
         return Timeline(entries: days.entries.map { AllTodosEntry(base: $0, project: configuration.onlyProject) }, policy: .atEnd)
     }
 }

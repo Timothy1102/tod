@@ -1,9 +1,9 @@
 import CoreSpotlight
 import Foundation
-import NotebookCore
-import NotebookData
-import NotebookServices
-import NotebookShared
+import TodCore
+import TodData
+import TodServices
+import TodShared
 import SwiftData
 #if os(iOS)
 import BackgroundTasks
@@ -85,7 +85,7 @@ extension AppModel {
     }
 
     func open(url: URL) {
-        if let link = DeepLink(url: url) { open(link) }
+        if let link = DeepLink(url: FormerName.current(url)) { open(link) }
     }
 
     /// A Spotlight result was opened.
@@ -189,7 +189,6 @@ extension AppModel {
     func makeRemindersMirror() -> RemindersMirror {
         let mirror = RemindersMirror(
             listName: AppConfig.remindersListName,
-            formerListName: AppConfig.formerRemindersListName,
             scheme: BuildInfo.urlScheme,
             stateURL: AppConfig.supportDirectory.appending(path: "RemindersMirror-\(AppConfig.indexName).json")
         )

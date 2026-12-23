@@ -1,5 +1,5 @@
-import NotebookCore
-import NotebookData
+import TodCore
+import TodData
 import SwiftUI
 
 /// "Add Todo" in a board's column or on a day of the calendar: understands quick-add text, and gives the

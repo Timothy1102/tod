@@ -27,7 +27,8 @@
 			<string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
 			<key>CFBundleURLSchemes</key>
 			<array>
-				<string>$(NOTEBOOK_URL_SCHEME)</string>
+				<string>$(TOD_URL_SCHEME)</string>
+				<string>$(TOD_FORMER_URL_SCHEME)</string>
 			</array>
 		</dict>
 	</array>
@@ -39,10 +40,10 @@
 	<string>Tod checks that it’s you before it lets you replace a forgotten password for your locked notes.</string>
 	<key>NSRemindersFullAccessUsageDescription</key>
 	<string>Tod copies todos that have reminders into a list in Reminders, so their alerts reach all your devices, and completes a todo when you complete its reminder.</string>
-	<key>NotebookAppGroup</key>
-	<string>$(NOTEBOOK_APP_GROUP)</string>
-	<key>NotebookURLScheme</key>
-	<string>$(NOTEBOOK_URL_SCHEME)</string>
+	<key>TodAppGroup</key>
+	<string>$(TOD_APP_GROUP)</string>
+	<key>TodURLScheme</key>
+	<string>$(TOD_URL_SCHEME)</string>
 	<key>UIBackgroundModes</key>
 	<array>
 		<string>fetch</string>

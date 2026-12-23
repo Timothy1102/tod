@@ -1,4 +1,4 @@
-import NotebookCore
+import TodCore
 import SwiftUI
 
 /// A text field (or multi-line editor) that commits to the index after a short pause in typing.

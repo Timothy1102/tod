@@ -1,5 +1,5 @@
 import AppKit
-import NotebookCore
+import TodCore
 import UniformTypeIdentifiers
 
 /// Open panels for picking export, import and backup locations on the Mac (with a prompt and a

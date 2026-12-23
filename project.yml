@@ -1,6 +1,6 @@
 # XcodeGen spec. Generate the project with:  xcodegen generate
-# TheNotebook.xcodeproj is generated, not committed.
-name: TheNotebook
+# Tod.xcodeproj is generated, not committed.
+name: Tod
 options:
   bundleIdPrefix: com.timthang
   deploymentTarget:
@@ -29,26 +29,28 @@ settings:
   # so the extensions of one never read the other's data.
   configs:
     Debug:
-      APP_BUNDLE_ID: $(BUNDLE_ID_PREFIX).notebook.dev
-      NOTEBOOK_URL_SCHEME: notebook-dev
-      APP_GROUP_ID: group.$(BUNDLE_ID_PREFIX).notebook.dev
-      NOTEBOOK_DISPLAY_NAME: Tod Dev
+      APP_BUNDLE_ID: $(BUNDLE_ID_PREFIX).tod.dev
+      TOD_URL_SCHEME: tod-dev
+      TOD_FORMER_URL_SCHEME: notebook-dev
+      APP_GROUP_ID: group.$(BUNDLE_ID_PREFIX).tod.dev
+      TOD_DISPLAY_NAME: Tod Dev
     Release:
-      APP_BUNDLE_ID: $(BUNDLE_ID_PREFIX).notebook
-      NOTEBOOK_URL_SCHEME: notebook
-      APP_GROUP_ID: group.$(BUNDLE_ID_PREFIX).notebook
-      NOTEBOOK_DISPLAY_NAME: Tod
+      APP_BUNDLE_ID: $(BUNDLE_ID_PREFIX).tod
+      TOD_URL_SCHEME: tod
+      TOD_FORMER_URL_SCHEME: notebook
+      APP_GROUP_ID: group.$(BUNDLE_ID_PREFIX).tod
+      TOD_DISPLAY_NAME: Tod
 
 packages:
-  NotebookKit:
-    path: Packages/NotebookKit
+  TodKit:
+    path: Packages/TodKit
   # Mac global hotkey with a recorder for Settings (open source, MIT).
   KeyboardShortcuts:
     url: https://github.com/sindresorhus/KeyboardShortcuts
     from: 3.0.0
 
 targets:
-  TheNotebook:
+  Tod:
     type: application
     supportedDestinations: [iOS, macOS]
     sources:
@@ -60,12 +62,13 @@ targets:
     info:
       path: App/Info.plist
       properties:
-        # notebook:// links (notebook-dev:// for the Dev build): widgets, Copy Link, Shortcuts.
+        # tod:// links (tod-dev:// for the Dev build): widgets, Copy Link, Shortcuts.
         CFBundleURLTypes:
           - CFBundleURLName: $(PRODUCT_BUNDLE_IDENTIFIER)
-            CFBundleURLSchemes: [$(NOTEBOOK_URL_SCHEME)]
-        NotebookURLScheme: $(NOTEBOOK_URL_SCHEME)
-        NotebookAppGroup: $(NOTEBOOK_APP_GROUP)
+            # The second one is for links from before the app's rename (FormerName.swift).
+            CFBundleURLSchemes: [$(TOD_URL_SCHEME), $(TOD_FORMER_URL_SCHEME)]
+        TodURLScheme: $(TOD_URL_SCHEME)
+        TodAppGroup: $(TOD_APP_GROUP)
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         NSCameraUsageDescription: Tod takes photos to put into your notes and todos.
@@ -75,22 +78,22 @@ targets:
         BGTaskSchedulerPermittedIdentifiers: [$(PRODUCT_BUNDLE_IDENTIFIER).refresh]
         UIBackgroundModes: [fetch]
     dependencies:
-      - target: NotebookWidgets
+      - target: TodWidgets
         destinationFilters: [iOS]
-      - target: NotebookShare
+      - target: TodShare
         destinationFilters: [iOS]
-      - package: NotebookKit
-        product: NotebookShared
-      - package: NotebookKit
-        product: NotebookCore
-      - package: NotebookKit
-        product: NotebookSync
-      - package: NotebookKit
-        product: NotebookData
-      - package: NotebookKit
-        product: NotebookEditor
-      - package: NotebookKit
-        product: NotebookServices
+      - package: TodKit
+        product: TodShared
+      - package: TodKit
+        product: TodCore
+      - package: TodKit
+        product: TodSync
+      - package: TodKit
+        product: TodData
+      - package: TodKit
+        product: TodEditor
+      - package: TodKit
+        product: TodServices
       - package: KeyboardShortcuts
         destinationFilters: [macOS]
     settings:
@@ -103,10 +106,10 @@ targets:
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         # The App Group (shared with the widgets and the share extension) is iPhone/iPad only: the Mac
         # app has neither, and an unentitled Mac app asking for a group container triggers a privacy prompt.
-        NOTEBOOK_APP_GROUP: $(APP_GROUP_ID)
-        NOTEBOOK_APP_GROUP[sdk=macosx*]: ""
-        CODE_SIGN_ENTITLEMENTS[sdk=iphoneos*]: Config/Notebook-iOS.entitlements
-        CODE_SIGN_ENTITLEMENTS[sdk=iphonesimulator*]: Config/Notebook-iOS.entitlements
+        TOD_APP_GROUP: $(APP_GROUP_ID)
+        TOD_APP_GROUP[sdk=macosx*]: ""
+        CODE_SIGN_ENTITLEMENTS[sdk=iphoneos*]: Config/Tod-iOS.entitlements
+        CODE_SIGN_ENTITLEMENTS[sdk=iphonesimulator*]: Config/Tod-iOS.entitlements
         INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.productivity
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
         INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
@@ -126,44 +129,44 @@ targets:
 
   # iPhone widgets: Today, Quick Add, Pinned Note, Control Center buttons. They read a snapshot the app
   # writes into the App Group and queue their actions there (PLAN.md 3.3).
-  NotebookWidgets:
+  TodWidgets:
     type: app-extension
     platform: iOS
     sources:
       - path: Extensions/Widgets
       - path: App/Shared/Appearance/Brand.xcassets
     dependencies:
-      - package: NotebookKit
-        product: NotebookShared
+      - package: TodKit
+        product: TodShared
     info:
       path: Extensions/Widgets/Info.plist
       properties:
         NSExtension:
           NSExtensionPointIdentifier: com.apple.widgetkit-extension
-        NotebookURLScheme: $(NOTEBOOK_URL_SCHEME)
+        TodURLScheme: $(TOD_URL_SCHEME)
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
-        NotebookAppGroup: $(APP_GROUP_ID)
+        TodAppGroup: $(APP_GROUP_ID)
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: $(APP_BUNDLE_ID).widgets
-        PRODUCT_NAME: NotebookWidgets
+        PRODUCT_NAME: TodWidgets
         GENERATE_INFOPLIST_FILE: YES
-        INFOPLIST_KEY_CFBundleDisplayName: $(NOTEBOOK_DISPLAY_NAME)
+        INFOPLIST_KEY_CFBundleDisplayName: $(TOD_DISPLAY_NAME)
         TARGETED_DEVICE_FAMILY: "1,2"
         CODE_SIGN_ENTITLEMENTS: Config/Extensions.entitlements
         SKIP_INSTALL: YES
 
   # The share sheet: text and links from any app into the Inbox or a new note.
-  NotebookShare:
+  TodShare:
     type: app-extension
     platform: iOS
     sources:
       - path: Extensions/ShareExtension
       - path: App/Shared/Appearance/Brand.xcassets
     dependencies:
-      - package: NotebookKit
-        product: NotebookShared
+      - package: TodKit
+        product: TodShared
     info:
       path: Extensions/ShareExtension/Info.plist
       properties:
@@ -174,25 +177,25 @@ targets:
             NSExtensionActivationRule:
               NSExtensionActivationSupportsText: true
               NSExtensionActivationSupportsWebURLWithMaxCount: 1
-        NotebookURLScheme: $(NOTEBOOK_URL_SCHEME)
+        TodURLScheme: $(TOD_URL_SCHEME)
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
-        NotebookAppGroup: $(APP_GROUP_ID)
+        TodAppGroup: $(APP_GROUP_ID)
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: $(APP_BUNDLE_ID).share
-        PRODUCT_NAME: NotebookShare
+        PRODUCT_NAME: TodShare
         GENERATE_INFOPLIST_FILE: YES
-        INFOPLIST_KEY_CFBundleDisplayName: $(NOTEBOOK_DISPLAY_NAME)
+        INFOPLIST_KEY_CFBundleDisplayName: $(TOD_DISPLAY_NAME)
         TARGETED_DEVICE_FAMILY: "1,2"
         CODE_SIGN_ENTITLEMENTS: Config/Extensions.entitlements
         SKIP_INSTALL: YES
 
 schemes:
-  TheNotebook:
+  Tod:
     build:
       targets:
-        TheNotebook: all
+        Tod: all
     run:
       config: Debug
     archive:

@@ -1,11 +1,11 @@
 import AppIntents
-import NotebookShared
+import TodShared
 import WidgetKit
 
 // The widgets cannot see the index or the sync folder. They read the snapshot the app writes into the
 // App Group, and their buttons leave actions in the shared inbox for the app to apply.
 
-struct NotebookEntry: TimelineEntry {
+struct TodEntry: TimelineEntry {
     let date: Date
     let snapshot: WidgetSnapshot?
     /// Completed from a widget, not yet applied by the app: hidden already.
@@ -19,11 +19,11 @@ struct NotebookEntry: TimelineEntry {
         return snapshot?.upcoming(after: day, through: WidgetSnapshot.dayString(last), hiding: hidden) ?? []
     }
 
-    static func load(at date: Date = .now) -> NotebookEntry {
-        NotebookEntry(date: date, snapshot: WidgetSnapshot.load(), hidden: SharedInbox.appGroup()?.pendingCompletions() ?? [])
+    static func load(at date: Date = .now) -> TodEntry {
+        TodEntry(date: date, snapshot: WidgetSnapshot.load(), hidden: SharedInbox.appGroup()?.pendingCompletions() ?? [])
     }
 
-    static let preview = NotebookEntry(
+    static let preview = TodEntry(
         date: .now,
         snapshot: WidgetSnapshot(
             todos: [
@@ -46,7 +46,7 @@ struct NotebookEntry: TimelineEntry {
 /// app does not run. The first entry is dated at the start of today rather than "now": after a tap on a
 /// widget button the system shows the entry current at the moment of the tap, and an entry dated a few
 /// milliseconds later would leave the old content on screen.
-func dailyTimeline(_ make: (Date) -> NotebookEntry) -> Timeline<NotebookEntry> {
+func dailyTimeline(_ make: (Date) -> TodEntry) -> Timeline<TodEntry> {
     let cal = Calendar.current
     var next = cal.startOfDay(for: .now)
     var dates = [next]
@@ -57,18 +57,18 @@ func dailyTimeline(_ make: (Date) -> NotebookEntry) -> Timeline<NotebookEntry> {
     return Timeline(entries: dates.map(make), policy: .atEnd)
 }
 
-struct NotebookProvider: TimelineProvider {
-    func placeholder(in context: Context) -> NotebookEntry { .preview }
+struct TodProvider: TimelineProvider {
+    func placeholder(in context: Context) -> TodEntry { .preview }
 
-    func getSnapshot(in context: Context, completion: @escaping (NotebookEntry) -> Void) {
-        let entry = NotebookEntry.load()
+    func getSnapshot(in context: Context, completion: @escaping (TodEntry) -> Void) {
+        let entry = TodEntry.load()
         completion(context.isPreview && entry.snapshot == nil ? .preview : entry)
     }
 
-    func getTimeline(in context: Context, completion: @escaping (Timeline<NotebookEntry>) -> Void) {
+    func getTimeline(in context: Context, completion: @escaping (Timeline<TodEntry>) -> Void) {
         let snapshot = WidgetSnapshot.load()
         let hidden = SharedInbox.appGroup()?.pendingCompletions() ?? []
-        completion(dailyTimeline { NotebookEntry(date: $0, snapshot: snapshot, hidden: hidden) })
+        completion(dailyTimeline { TodEntry(date: $0, snapshot: snapshot, hidden: hidden) })
     }
 }
 
@@ -107,7 +107,7 @@ struct CompleteTodoFromWidgetIntent: AppIntent {
 }
 
 /// Control Center and Lock Screen buttons: open the app at a link.
-struct OpenNotebookLinkIntent: AppIntent {
+struct OpenTodLinkIntent: AppIntent {
     static let title: LocalizedStringResource = "Open Tod"
     static let isDiscoverable = false
 
