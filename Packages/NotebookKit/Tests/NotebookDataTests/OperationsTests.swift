@@ -235,6 +235,40 @@ struct OperationsTests {
         try store.trashTodo(id: parent.id)
         try store.restoreTodo(id: parent.id)
         #expect(try store.subtaskIDs(of: parent.id) == [b.id])
+        // Unless it is the one that is restored.
+        try store.trashTodo(id: parent.id)
+        try store.restoreTodo(id: a.id)
+        #expect(try store.subtaskIDs(of: parent.id) == [a.id, b.id])
+    }
+
+    @Test func restoresSeveralRecordsAndDeletesThemAgain() throws {
+        let store = try makeStore()
+        let folder = Folder(name: "Work"), project = Project(title: "Move"), area = Area(name: "Home")
+        try store.save(folder); try store.save(project); try store.save(area)
+        let note = Note(title: "Plan", folder: folder.id), other = Note(title: "Stays deleted")
+        try store.save(note); try store.save(other)
+        let todo = Todo(title: "Boxes", project: project.id)
+        try store.save(todo)
+        let sub = try #require(try store.addSubtask(to: todo.id, title: "Tape"))
+
+        let deleted = Timestamp.truncated(Date.now.addingTimeInterval(-86_400))
+        try store.trash(Note.self, id: other.id, now: deleted)
+        try store.trash(Area.self, id: area.id, now: deleted)
+        try store.trashFolder(id: folder.id, now: deleted)
+        try store.trashProject(id: project.id, now: deleted)
+        let gone = Set(try store.trashedPaths())
+
+        // The folder, the project and the subtask come along; choosing one of them as well changes nothing.
+        let back = try store.restore([note.path, todo.path, sub.path, area.path])
+        #expect(Set(back.keys) == gone.subtracting([other.path]))
+        #expect(back.values.allSatisfy { $0 == deleted })
+        #expect(try store.trashedPaths() == [other.path])
+
+        try store.trashAgain(back)
+        #expect(Set(try store.trashedPaths()) == gone)
+        // Still removed 30 days after they were first deleted.
+        #expect(try store.record(Note.self, id: note.id)?.deleted == deleted)
+        #expect(try store.record(Todo.self, id: todo.id)?.deleted == deleted)
     }
 
     @Test func moveTodosRewritesOneOrder() throws {

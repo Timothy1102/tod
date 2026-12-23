@@ -9,6 +9,8 @@ public struct LibraryStats: Codable, Hashable, Sendable {
     public var notes = 0
     public var archived = 0
     public var templates = 0
+    /// Everything in Recently Deleted. Nil in counts saved by an older version.
+    public var deleted: Int?
     /// `notes` per folder ID.
     public var perFolder: [String: Int] = [:]
     /// Every tag on a live note or todo, by name.
@@ -35,6 +37,7 @@ public struct LibraryStats: Codable, Hashable, Sendable {
         for item in try context.fetch(FetchDescriptor<TodoItem>(predicate: #Predicate { $0.deletedAt == nil })) {
             for t in item.tags { usage[t.lowercased(), default: TagUsage(name: t, notes: 0, todos: 0)].todos += 1 }
         }
+        out.deleted = try context.fetchCount(FetchDescriptor<RecordEntry>(predicate: #Predicate { $0.deletedAt != nil }))
         out.tags = usage.values.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
         return out
     }

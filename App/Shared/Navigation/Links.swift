@@ -96,6 +96,7 @@ struct RouteDestinations: ViewModifier {
             case .list(let selection): ContentListView(selection: selection)
             case .item(.note(let id)): NoteEditorView(noteID: id)
             case .item(.todo(let id)): TodoDetailView(todoID: id)
+            case .deleted(let path): DeletedItemView(path: path)
             }
         }
     }

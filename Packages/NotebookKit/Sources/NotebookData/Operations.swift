@@ -71,6 +71,43 @@ extension IndexStore {
         try context.fetch(FetchDescriptor<RecordEntry>(predicate: #Predicate { $0.deletedAt != nil })).map(\.path)
     }
 
+    /// Restores several records, each with what it needs to be found again (a note's folders, a todo's project).
+    /// - Returns: everything that came back, with the time it had been deleted, for `trashAgain`.
+    @discardableResult
+    public func restore(_ paths: [RecordPath], now: Date = .now) throws -> [RecordPath: Date] {
+        let trashed = try context.fetch(FetchDescriptor<RecordEntry>(predicate: #Predicate { $0.deletedAt != nil }))
+        let before = Dictionary(trashed.compactMap { e in e.deletedAt.map { (e.path, $0) } }, uniquingKeysWith: { a, _ in a })
+        // One may have come back with another one before it.
+        for path in paths where try isTrashed(path) {
+            switch path.kind {
+            case .note: try restoreNote(id: path.id, now: now)
+            case .todo: try restoreTodo(id: path.id, now: now)
+            default: try setDeleted(nil, path, now: now)
+            }
+        }
+        return try before.filter { try !isTrashed($0.key) }
+    }
+
+    /// Undoes `restore`: the records are deleted again as of when they had been, so their 30 days don't start over.
+    public func trashAgain(_ records: [RecordPath: Date], now: Date = .now) throws {
+        for (path, date) in records { try setDeleted(date, path, now: now) }
+    }
+
+    private func setDeleted(_ date: Date?, _ path: RecordPath, now: Date) throws {
+        func set<R: NotebookRecord>(_ type: R.Type) throws { try update(type, id: path.id, now: now) { $0.deleted = date } }
+        switch path.kind {
+        case .note: try set(Note.self)
+        case .todo: try set(Todo.self)
+        case .project: try set(Project.self)
+        case .folder: try set(Folder.self)
+        case .area: try set(Area.self)
+        case .filter: try set(SavedFilter.self)
+        case .section: try set(BoardSection.self)
+        // Never deleted.
+        case .settings, .key: break
+        }
+    }
+
     // MARK: Folders
 
     /// The folder and every folder nested in it.
@@ -166,6 +203,8 @@ extension IndexStore {
         guard let todo = try record(Todo.self, id: id) else { return }
         if let parent = todo.parent, let p = try record(Todo.self, id: parent), p.isDeleted {
             try restoreTodo(id: parent, now: now)
+            // Not among those that came back with it, if it was deleted on its own before.
+            if try isTrashed(todo.path) { try restore(Todo.self, id: id, now: now) }
             return
         }
         if let p = todo.project, let project = try record(Project.self, id: p), project.isDeleted {

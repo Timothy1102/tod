@@ -58,6 +58,8 @@ struct MacShell: View {
                 if !shell.chosen.isEmpty {
                     ContentUnavailableView("\(shell.chosen.count) selected", systemImage: "checkmark.circle",
                                            description: Text("Use the bar under the list, or the menu of one of them."))
+                } else if isReadingDeleted {
+                    deletedDetail
                 } else if case .note(let id)? = shell.detail {
                     NoteEditorView(noteID: id).id(id)
                 } else {
@@ -99,7 +101,7 @@ struct MacShell: View {
         }
         .overlay(alignment: .bottom) {
             // The dialog has its own. Above the bar of a selection.
-            if shell.todoSheet == nil { ToastView().padding(.bottom, shell.chosen.isEmpty ? 0 : 36) }
+            if shell.todoSheet == nil { ToastView().padding(.bottom, shell.chosen.isEmpty && shell.deletedSelection.count < 2 ? 0 : 36) }
         }
         .overlay(alignment: .top) {
             if shell.isPaletteShown {
@@ -121,6 +123,22 @@ struct MacShell: View {
         // Outside `prompts`: its filter editor uses the shell too.
         .environment(shell)
         .focusedSceneValue(\.shell, shell)
+    }
+
+    /// Recently Deleted is shown, and no live note was opened beside it (from the command palette, or a link).
+    private var isReadingDeleted: Bool {
+        shell.selection == .trash && SearchQuery(shell.searchText).isEmpty && shell.detail == nil
+    }
+
+    @ViewBuilder private var deletedDetail: some View {
+        if shell.deletedSelection.count > 1 {
+            ContentUnavailableView("\(shell.deletedSelection.count) selected", systemImage: "checkmark.circle",
+                                   description: Text("Restore them or delete them now with the bar under the list."))
+        } else if let path = shell.deletedSelection.first {
+            DeletedItemView(path: path).id(path)
+        } else {
+            ContentUnavailableView("Nothing selected", systemImage: "trash", description: Text("Choose a deleted item to read it."))
+        }
     }
 
     /// Todos take the whole window until a note is opened. Lists with notes in them, search results included,

@@ -616,6 +616,35 @@ extension AppModel {
         markConflictsSeen(version.path)
     }
 
+    /// Brings records back from Recently Deleted, with what they need to be found again. Undone from the message or with ⌘Z.
+    func restoreDeleted(_ paths: [RecordPath], undoManager: UndoManager? = nil) {
+        perform {
+            let back = try store.restore(paths)
+            guard !back.isEmpty else { return }
+            pendingPurge.subtract(back.keys)
+            let text: String
+            if paths.count == 1, let file = try store.record(paths[0])?.content {
+                let title = (file["title"] ?? file["name"])?.scalarText ?? ""
+                text = String(localized: "Restored “\(title.orUntitled())”")
+            } else {
+                text = String(localized: "Restored \(paths.count) items")
+            }
+            show(Toast(symbol: "arrow.uturn.backward", text: text) { [weak self] _ in
+                self?.perform { try self?.store.trashAgain(back) }
+            })
+            undoManager?.registerUndo(withTarget: self) { model in
+                MainActor.assumeIsolated {
+                    model.perform { try model.store.trashAgain(back) }
+                    model.toast = nil
+                    undoManager?.registerUndo(withTarget: model) { model in
+                        MainActor.assumeIsolated { model.restoreDeleted(paths, undoManager: undoManager) }
+                    }
+                }
+            }
+            undoManager?.setActionName(paths.count == 1 ? String(localized: "Restore") : String(localized: "Restore \(paths.count) Items"))
+        }
+    }
+
     /// Removes trashed records for good, on every device, in the next sync pass (started now).
     func deleteForever(_ paths: [RecordPath]) {
         guard !paths.isEmpty else { return }

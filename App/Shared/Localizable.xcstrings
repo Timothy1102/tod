@@ -451,6 +451,50 @@
         }
       }
     },
+    "Restore %lld Items" : {
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Restore %lld Item"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Restore %lld Items"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "Restored %lld items" : {
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Restored %lld item"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Restored %lld items"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "Show %lld More Tags" : {
       "localizations" : {
         "en" : {

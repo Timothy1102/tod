@@ -25,6 +25,8 @@ Write the result next to each box (time it took, anything odd).
 - [ ] **Delete on A, goes to Recently Deleted on B.** Then **Restore** on B; it comes back on A.
 - [ ] **Delete Now** on A (Recently Deleted → swipe or right-click). Expected: gone from both
   devices' Recently Deleted; the file is gone from the folder (check in Finder).
+- [ ] **Several at once** on A (iPhone: Select; Mac: ⌘-click): Restore two, then Delete two others.
+  Expected: B shows the same after its next sync.
 
 ## 2. Offline, then online
 

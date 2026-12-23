@@ -2,7 +2,7 @@ import Foundation
 import NotebookData
 
 extension LibraryStats {
-    /// Whether a list of notes, a tag or the trash has a note to show beside it.
+    /// Whether a list of notes, a tag or the trash has something to show beside it.
     func hasNotes(in list: ListSelection) -> Bool {
         switch list {
         case .allNotes: notes > 0
@@ -10,7 +10,8 @@ extension LibraryStats {
         case .archive: archived > 0
         case .templates: templates > 0
         case .tag(let name): tags.contains { $0.notes > 0 && $0.name.lowercased() == name.lowercased() }
-        case .trash, .smart, .project, .area, .filter: false
+        case .trash: (deleted ?? 0) > 0
+        case .smart, .project, .area, .filter: false
         }
     }
 }

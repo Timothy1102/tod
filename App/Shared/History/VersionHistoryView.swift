@@ -245,40 +245,11 @@ private struct VersionDetail: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
         case .todo:
             let todo = Todo(file: version.content, fallbackID: version.path.id)
-            Text(todo.title.orUntitled()).font(.title2.bold())
-            Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 6) {
-                field("Status", Text(todo.status.label))
-                field("Priority", Text(todo.priority.label))
-                if let start = todo.start { field("When", Text(start.displayText)) }
-                if let deadline = todo.deadline { field("Deadline", Text(deadline.displayText)) }
-                if todo.someday { field("Someday", Text("Yes")) }
-                if !todo.tags.isEmpty { field("Tags", Text(todo.tags.map { "#\($0)" }.joined(separator: " "))) }
-                if !todo.reminders.isEmpty { field("Reminders", Text("\(todo.reminders.count)")) }
-            }
-            .font(.callout)
-            if !todo.body.isEmpty {
-                Text(todo.body).textSelection(.enabled)
-            }
-            if !todo.comments.isEmpty {
-                Text("Comments").font(.headline)
-                ForEach(todo.comments) { comment in
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(comment.text).textSelection(.enabled)
-                        Text(comment.created.formatted(date: .abbreviated, time: .shortened)).font(.caption).foregroundStyle(.secondary)
-                    }
-                }
-            }
+            TodoReadout(todo: todo)
         default:
             Text(RecordCodec.encodeString(version.content, kind: version.path.kind))
                 .font(.system(.callout, design: .monospaced))
                 .textSelection(.enabled)
-        }
-    }
-
-    private func field(_ label: LocalizedStringKey, _ value: Text) -> some View {
-        GridRow {
-            Text(label).foregroundStyle(.secondary)
-            value
         }
     }
 }

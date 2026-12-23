@@ -87,6 +87,7 @@ struct HardeningTests {
         #expect(stats.notes == 3)
         #expect(stats.archived == 1)
         #expect(stats.templates == 0)
+        #expect(stats.deleted == 1)
         #expect(stats.perFolder == ["F1": 2])
         #expect(stats.tags == (try store.tagUsage()))
         #expect(stats.tags.map(\.id) == ["home", "work"])

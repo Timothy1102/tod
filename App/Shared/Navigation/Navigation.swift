@@ -46,6 +46,8 @@ enum DetailItem: Hashable {
 enum Route: Hashable {
     case list(ListSelection)
     case item(DetailItem)
+    /// Something in Recently Deleted, to read.
+    case deleted(RecordPath)
 }
 
 enum PhoneTab: Hashable {
@@ -64,6 +66,7 @@ final class ShellState {
             guard selection != oldValue else { return }
             focusedTodo = nil
             chosen = []
+            deletedSelection = []
         }
     }
     var detail: DetailItem? {
@@ -72,11 +75,21 @@ final class ShellState {
             guard case .note = detail else { return }
             focusedTodo = nil
             todoSheet = nil
+            deletedSelection = []
+        }
+    }
+    /// The rows chosen in Recently Deleted. Apart from `detail` and `chosen`, so that no command for live notes and
+    /// todos acts on them. On the Mac a single one shows in the detail column.
+    var deletedSelection: Set<RecordPath> = [] {
+        didSet {
+            guard !deletedSelection.isEmpty else { return }
+            detail = nil
+            focusedTodo = nil
         }
     }
     /// The search field's text (Mac toolbar, iPhone Search tab).
     var searchText = "" {
-        didSet { if searchText != oldValue { chosen = [] } }
+        didSet { if searchText != oldValue { chosen = []; deletedSelection = [] } }
     }
 
     // iPhone
