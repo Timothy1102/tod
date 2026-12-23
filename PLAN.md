@@ -2,7 +2,7 @@
 
 > A personal notes + todo app for macOS and iOS, synced through a folder in iCloud Drive.
 > Status: planning draft, written 2026-12-21, revised the same day for the **zero-cost constraint**.
-> Phases 1–10 and 13 are built (state and open checks in [README.md](README.md)). What comes next is in **section 15**, added 2026-12-22.
+> Phases 1–10, 13 and 19 are built (state and open checks in [docs/status.md](docs/status.md)). What comes next is in **section 15**, added 2026-12-22.
 
 ## How to use this document
 
@@ -655,9 +655,9 @@ You can stop after any phase. After 11, only the "Needs" column is binding; the 
 
 #### Phase 11 — Settle in
 
-No new features. The README still lists real-device checks and leftovers, and Phase 10 is not committed yet.
+No new features. [docs/status.md](docs/status.md) still lists real-device checks and leftovers.
 
-1. **Commit Phase 10.** 49 changed files and 18 new files or folders are uncommitted on `main`.
+1. **Commit Phase 10.** Done.
 2. **Run [docs/sync-checklist.md](docs/sync-checklist.md) on the real devices** and record the delays. Its step 5 (large attachment) says "not testable yet"; attachments exist now, so update and run it. Include the checks that need a real iPhone: App Groups on the free team (widgets and share sheet depend on them), VoiceOver by ear, and speed.
 3. **Fix the `\|` bug** in table cells (15.1), with round-trip tests for tables.
 4. **Faster start.** Launch takes about 950 ms against a target of 500 ms. Also, with 7,000 files, each sync pass holds up the interface for about 140 ms, and a pass runs every 30 seconds: move that work off the main thread.

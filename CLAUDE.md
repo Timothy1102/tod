@@ -4,7 +4,8 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 **Tod** is a personal notes + todo app for macOS and iOS 27 (Swift 6, SwiftUI, strict concurrency), synced through plain Markdown files in an iCloud Drive folder. It had another name until December 2026. `FormerName.swift` is the one place that knows it, to take over data from then (`FormerAppData`, `SyncEngine.prepareFolder`, old links); don't use it for anything new. The text in `Todo.nextOccurrenceID` keeps it for good, as record IDs come from it.
 
-- `README.md`: state of every feature, what was tested and what was not, performance figures, folder layout. Commits that change behaviour update its status table.
+- `README.md`: the public overview: what the app does, how to build it. The full folder layout is in `docs/layout.md`.
+- `docs/status.md`: state of every feature, what was tested and what was not, performance figures. Commits that change behaviour update its table.
 - `PLAN.md`: product and technical plan. Code comments cite its sections ("PLAN.md 7.5"). Sections 6 (file formats) and 7 (sync) are the reference for the data; section 15 has the phases still to come. It is partly out of date: there is no `TodUI` module, and Markdown is parsed by hand-written code, not `swift-markdown`.
 
 Hard constraint (PLAN.md 0): no paid Apple Developer Program, services or products. So no CloudKit, iCloud containers or push notifications.

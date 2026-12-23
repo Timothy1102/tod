@@ -7,5 +7,5 @@
 DEVELOPMENT_TEAM = XXXXXXXXXX
 
 // Bundle IDs must be unique across all Apple accounts, even for free signing.
-// Change this if Xcode says the identifier is not available.
-BUNDLE_ID_PREFIX = com.timthang
+// Use a prefix of your own, e.g. your name or a domain you own.
+BUNDLE_ID_PREFIX = com.yourname
