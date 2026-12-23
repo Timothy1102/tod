@@ -40,6 +40,10 @@ settings:
       TOD_FORMER_URL_SCHEME: notebook
       APP_GROUP_ID: group.$(BUNDLE_ID_PREFIX).tod
       TOD_DISPLAY_NAME: Tod
+      # The scripts install what `build` makes, which is stripped of its symbols (more than half of the program) only
+      # with this. They stay in the .dSYM beside it, for reading crash reports.
+      DEPLOYMENT_POSTPROCESSING: YES
+      DEAD_CODE_STRIPPING: YES
 
 packages:
   TodKit:
