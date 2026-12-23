@@ -4,6 +4,8 @@ import Foundation
 /// The kinds of record stored in the sync folder, and where each lives.
 public enum RecordKind: String, Sendable, Hashable, CaseIterable, Codable {
     case note, todo, project, folder, area, filter
+    /// A horizontal band of the todo boards.
+    case section
     /// One record, `meta/settings.json`.
     case settings
     /// What the password for locked notes opens (`NoteKey`).
@@ -18,6 +20,7 @@ public enum RecordKind: String, Sendable, Hashable, CaseIterable, Codable {
         case .folder: "meta/folders"
         case .area: "meta/areas"
         case .filter: "meta/filters"
+        case .section: "meta/sections"
         case .settings: "meta"
         case .key: "meta/keys"
         }
@@ -26,7 +29,7 @@ public enum RecordKind: String, Sendable, Hashable, CaseIterable, Codable {
     public var fileExtension: String {
         switch self {
         case .note, .todo, .project: "md"
-        case .folder, .area, .filter, .settings, .key: "json"
+        case .folder, .area, .filter, .section, .settings, .key: "json"
         }
     }
 

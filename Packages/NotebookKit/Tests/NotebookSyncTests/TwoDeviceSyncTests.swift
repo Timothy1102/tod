@@ -202,6 +202,46 @@ struct TwoDeviceSyncTests {
         }
     }
 
+    @Test func boardSectionsTravelAndMergeWithOtherEdits() async throws {
+        let d = try TwoDevices()
+        let section = BoardSection(name: "Work")
+        let todo = Todo(title: "Call the bank")
+        await d.mac.save(section)
+        await d.mac.save(todo)
+        try await d.mac.sync()
+        try await d.phone.sync()
+        #expect(await d.phone.get(BoardSection.self, section.id)?.name == "Work")
+        #expect(try d.files(.section) == ["\(section.id).json"])
+        // A todo outside any section has no key for it.
+        #expect(try !d.fileText(todo.path).contains("section"))
+
+        var onMac = try #require(await d.mac.get(Todo.self, todo.id))
+        onMac.section = section.id
+        d.clock.advance(10)
+        await d.mac.save(onMac)
+        var onPhone = try #require(await d.phone.get(Todo.self, todo.id))
+        onPhone.priority = .high
+        d.clock.advance(10)
+        await d.phone.save(onPhone)
+
+        try await d.mac.sync()
+        try await d.phone.sync()
+        try await d.mac.sync()
+        for device in [d.mac, d.phone] {
+            let t = try #require(await device.get(Todo.self, todo.id))
+            #expect(t.section == section.id && t.priority == .high, "on \(device.name)")
+        }
+
+        // Taken out on one device, it is out on both.
+        var out = try #require(await d.phone.get(Todo.self, todo.id))
+        out.section = nil
+        d.clock.advance(10)
+        await d.phone.save(out)
+        try await d.phone.sync()
+        try await d.mac.sync()
+        #expect(await d.mac.get(Todo.self, todo.id)?.section == nil)
+    }
+
     @Test func commentsWrittenOfflineOnBothSurvive() async throws {
         let d = try TwoDevices()
         let todo = Todo(title: "Call the bank")

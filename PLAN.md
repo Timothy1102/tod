@@ -304,6 +304,7 @@ Notebook/
 │   ├── folders/<id>.json
 │   ├── areas/<id>.json
 │   ├── filters/<id>.json        # saved filters
+│   ├── sections/<id>.json       # board sections (name and order); a todo names its own with `section:`
 │   ├── keys/<id>.json           # the key of locked notes, encrypted with their password
 │   └── settings.json            # settings that should follow you (accent colour, note font, …)
 └── attachments/<id>.<ext>       # images and files; written once, never modified (<id>.<ext>.locked if encrypted)
@@ -374,6 +375,7 @@ comments:                    # only when there are any
   - id: 5D20…
     created: 2026-12-21T15:02:00Z
     text: "They call back on Tuesday."
+section: 3B9F…               # board section; only when it is in one
 ---
 Ask about the transfer limit.
 ```

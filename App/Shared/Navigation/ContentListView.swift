@@ -79,7 +79,7 @@ struct TagContent: View {
     }
 }
 
-/// Deleted notes, todos, projects, areas, filters and folders, with Restore and Delete Now.
+/// Deleted notes, todos, projects, areas, filters, board sections and folders, with Restore and Delete Now.
 /// Files are removed for good after 30 days, or right away when you delete them here.
 struct TrashContent: View {
     @Environment(AppModel.self) private var model
@@ -90,6 +90,7 @@ struct TrashContent: View {
     @Query(filter: #Predicate<FolderItem> { $0.deletedAt != nil }) private var allFolders: [FolderItem]
     @Query(filter: #Predicate<AreaItem> { $0.deletedAt != nil }) private var allAreas: [AreaItem]
     @Query(filter: #Predicate<FilterItem> { $0.deletedAt != nil }) private var allFilters: [FilterItem]
+    @Query(filter: #Predicate<BoardSectionItem> { $0.deletedAt != nil }) private var allSections: [BoardSectionItem]
 
     var body: some View {
         // Items being removed for good disappear at once, before the sync pass finishes.
@@ -100,7 +101,8 @@ struct TrashContent: View {
         let folders = allFolders.filter { !gone.contains(RecordPath(.folder, $0.recordID)) }
         let areas = allAreas.filter { !gone.contains(RecordPath(.area, $0.recordID)) }
         let filters = allFilters.filter { !gone.contains(RecordPath(.filter, $0.recordID)) }
-        let total = notes.count + todos.count + projects.count + folders.count + areas.count + filters.count
+        let sections = allSections.filter { !gone.contains(RecordPath(.section, $0.recordID)) }
+        let total = notes.count + todos.count + projects.count + folders.count + areas.count + filters.count + sections.count
         CardList {
             if !folders.isEmpty {
                 Section("Folders") {
@@ -138,6 +140,16 @@ struct TrashContent: View {
                         row(Label(f.name.orUntitled(String(localized: "Untitled Filter")), systemImage: "line.3.horizontal.decrease.circle"),
                             deleted: f.deletedAt, path: RecordPath(.filter, f.recordID)) {
                             model.perform { try model.store.restore(SavedFilter.self, id: f.recordID) }
+                        }
+                    }
+                }
+            }
+            if !sections.isEmpty {
+                Section("Board Sections") {
+                    ForEach(sections) { s in
+                        row(Label(s.name.orUntitled(String(localized: "Untitled Section")), systemImage: "rectangle.split.1x2"),
+                            deleted: s.deletedAt, path: RecordPath(.section, s.recordID)) {
+                            model.perform { try model.store.restore(BoardSection.self, id: s.recordID) }
                         }
                     }
                 }

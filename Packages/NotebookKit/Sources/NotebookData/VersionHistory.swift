@@ -164,6 +164,7 @@ extension IndexStore {
         case .folder: try save(Folder(file: file, fallbackID: path.id), now: now)
         case .area: try save(Area(file: file, fallbackID: path.id), now: now)
         case .filter: try save(SavedFilter(file: file, fallbackID: path.id), now: now)
+        case .section: try save(BoardSection(file: file, fallbackID: path.id), now: now)
         case .settings: try save(NotebookSettings(file: file, fallbackID: path.id), now: now)
         case .key: try save(NoteKey(file: file, fallbackID: path.id), now: now)
         }

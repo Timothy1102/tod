@@ -189,6 +189,35 @@ extension TodoArrangement {
     }
 }
 
+/// A section of a board: the part of every column that is in it.
+public struct BoardLane: Identifiable {
+    /// The section's ID; "" is "Other", for todos in no section.
+    public var id: String
+    /// Its cards, column by column, in the order of the board's columns.
+    public var columns: [BoardColumn]
+
+    public static let other = ""
+    public var count: Int { columns.reduce(0) { $0 + $1.todos.count } }
+}
+
+extension [BoardColumn] {
+    /// Splits the columns into the sections, then "Other". Sections without todos stay, to drop cards on.
+    ///
+    /// - Parameter sections: the IDs of the live sections, in order. A todo in any other one is in "Other".
+    public func lanes(in sections: [String]) -> [BoardLane] {
+        let known = Set(sections)
+        func lane(_ todo: TodoItem) -> String {
+            todo.sectionID.flatMap { known.contains($0) ? $0 : nil } ?? BoardLane.other
+        }
+        let split = map { (todos: Dictionary(grouping: $0.todos, by: lane), older: Dictionary(grouping: $0.older, by: lane)) }
+        return (sections + [BoardLane.other]).map { id in
+            BoardLane(id: id, columns: zip(self, split).map { column, parts in
+                BoardColumn(key: column.key, todos: parts.todos[id] ?? [], older: parts.older[id] ?? [])
+            })
+        }
+    }
+}
+
 extension IndexStore {
     /// Puts a todo at `index` among the others shown in a list or column, and changes it in the same save, so a
     /// move to another column writes one file.

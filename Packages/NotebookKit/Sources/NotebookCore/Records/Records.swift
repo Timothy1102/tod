@@ -160,7 +160,7 @@ public struct Todo: NotebookRecord {
     public static let knownKeys = [
         "id", "type", "title", "status", "priority", "start", "deadline", "someday", "project", "parent",
         "tags", "reminders", "recurrence", "order", "source", "created", "updated", "completed", "deleted",
-        "comments",
+        "comments", "section",
     ]
 
     public var id: String
@@ -188,6 +188,8 @@ public struct Todo: NotebookRecord {
     public var deleted: Date?
     /// Oldest first.
     public var comments: [TodoComment]
+    /// The board section it is in (`BoardSection`). Nil, or one that is gone, is "Other".
+    public var section: String?
     /// Markdown notes.
     public var body: String
     public var extra: FMMap
@@ -216,6 +218,7 @@ public struct Todo: NotebookRecord {
         self.completed = status.isOpen ? nil : t
         self.deleted = nil
         self.comments = []
+        self.section = nil
         self.body = body
         self.extra = FMMap()
     }
@@ -246,6 +249,7 @@ public struct Todo: NotebookRecord {
         completed = r.timestamp("completed")
         deleted = r.timestamp("deleted")
         comments = TodoComment.list(file.frontMatter["comments"])
+        section = r.nonEmptyString("section")
         body = file.body
         extra = Todo.unknownKeys(of: file.frontMatter)
     }
@@ -279,6 +283,7 @@ public struct Todo: NotebookRecord {
         if let deleted { w.set("deleted", timestamp: deleted) }
         // Only when there are any, so files without comments stay byte for byte the same.
         if !comments.isEmpty { w.set("comments", .array(comments.map(\.value))) }
+        w.setIfPresent("section", section)
         return RecordFile(frontMatter: w.finish(extra: extra), body: body)
     }
 
@@ -462,6 +467,57 @@ public struct Area: NotebookRecord {
         updated = r.timestamp("updated") ?? created
         deleted = r.timestamp("deleted")
         extra = Area.unknownKeys(of: file.frontMatter)
+    }
+
+    public var file: RecordFile {
+        var w = FieldWriter()
+        w.set("id", id)
+        w.set("name", name)
+        w.set("order", order)
+        w.set("created", timestamp: created)
+        w.set("updated", timestamp: updated)
+        if let deleted { w.set("deleted", timestamp: deleted) }
+        return RecordFile(frontMatter: w.finish(extra: extra))
+    }
+}
+
+// MARK: - Board section (meta/sections/<id>.json)
+
+/// A horizontal band across the todo boards, made by the user. The same sections are on every board, and a todo
+/// names the one it is in (`Todo.section`), so putting it there writes one file.
+public struct BoardSection: NotebookRecord {
+    public static let kind = RecordKind.section
+    public static let knownKeys = ["id", "name", "order", "created", "updated", "deleted"]
+
+    public var id: String
+    public var name: String
+    public var order: String
+    public var created: Date
+    public var updated: Date
+    public var deleted: Date?
+    public var extra: FMMap
+
+    public init(id: String = newRecordID(), name: String, order: String = FractionalIndex.first, now: Date = .now) {
+        let t = Timestamp.truncated(now)
+        self.id = id
+        self.name = name
+        self.order = order
+        self.created = t
+        self.updated = t
+        self.deleted = nil
+        self.extra = FMMap()
+    }
+
+    public init(file: RecordFile, fallbackID: String) {
+        let r = FieldReader(fm: file.frontMatter)
+        id = r.nonEmptyString("id") ?? fallbackID
+        name = r.string("name") ?? ""
+        order = r.nonEmptyString("order") ?? FractionalIndex.first
+        let created = r.timestamp("created") ?? Date(timeIntervalSince1970: 0)
+        self.created = created
+        updated = r.timestamp("updated") ?? created
+        deleted = r.timestamp("deleted")
+        extra = BoardSection.unknownKeys(of: file.frontMatter)
     }
 
     public var file: RecordFile {

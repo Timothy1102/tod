@@ -12,7 +12,7 @@ import SwiftData
 public final class IndexStore: LocalRecordStore {
     public static let schema = Schema([
         RecordEntry.self, RecordVersion.self, NoteItem.self, TodoItem.self,
-        ProjectItem.self, FolderItem.self, AreaItem.self, FilterItem.self,
+        ProjectItem.self, FolderItem.self, AreaItem.self, FilterItem.self, BoardSectionItem.self,
     ])
 
     public let container: ModelContainer
@@ -134,7 +134,7 @@ public final class IndexStore: LocalRecordStore {
 
     /// Bump when what the `*Item` projections derive changes (plain text, previews, …), so existing
     /// indexes recompute them once instead of keeping values made by older code.
-    public static let projectionVersion = 8
+    public static let projectionVersion = 9
 
     /// Recomputes every projection if they were made by an older `projectionVersion`. Returns whether it did.
     @discardableResult
@@ -159,6 +159,7 @@ public final class IndexStore: LocalRecordStore {
         try context.fetch(FetchDescriptor<FolderItem>()).forEach(context.delete)
         try context.fetch(FetchDescriptor<AreaItem>()).forEach(context.delete)
         try context.fetch(FetchDescriptor<FilterItem>()).forEach(context.delete)
+        try context.fetch(FetchDescriptor<BoardSectionItem>()).forEach(context.delete)
         try context.save()
     }
 
@@ -317,6 +318,9 @@ public final class IndexStore: LocalRecordStore {
         case .filter:
             let r = SavedFilter(file: file, fallbackID: id)
             if let item = try fetchOne(FilterItem.self, #Predicate { $0.recordID == id }) { item.update(r) } else { context.insert(FilterItem(r)) }
+        case .section:
+            let r = BoardSection(file: file, fallbackID: id)
+            if let item = try fetchOne(BoardSectionItem.self, #Predicate { $0.recordID == id }) { item.update(r) } else { context.insert(BoardSectionItem(r)) }
         case .settings, .key:
             break // Read as a record; nothing lists it.
         }
@@ -333,6 +337,7 @@ public final class IndexStore: LocalRecordStore {
         case .folder: try context.fetch(FetchDescriptor<FolderItem>(predicate: #Predicate { $0.recordID == id })).forEach(context.delete)
         case .area: try context.fetch(FetchDescriptor<AreaItem>(predicate: #Predicate { $0.recordID == id })).forEach(context.delete)
         case .filter: try context.fetch(FetchDescriptor<FilterItem>(predicate: #Predicate { $0.recordID == id })).forEach(context.delete)
+        case .section: try context.fetch(FetchDescriptor<BoardSectionItem>(predicate: #Predicate { $0.recordID == id })).forEach(context.delete)
         case .settings, .key: break
         }
     }

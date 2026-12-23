@@ -93,6 +93,7 @@ extension TodoItem: ManuallyOrdered {}
 extension ProjectItem: ManuallyOrdered {}
 extension FolderItem: ManuallyOrdered {}
 extension AreaItem: ManuallyOrdered {}
+extension BoardSectionItem: ManuallyOrdered {}
 extension FilterItem: ManuallyOrdered {}
 
 extension Sequence where Element: ManuallyOrdered {

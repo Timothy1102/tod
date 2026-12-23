@@ -153,6 +153,8 @@ public final class TodoItem {
     public var commentCount: Int = 0
     /// The comments' text, one after the other, for search.
     public var commentText: String = ""
+    /// The board section; may name one that is gone.
+    public var sectionID: String?
 
     init(_ t: Todo) {
         recordID = t.id
@@ -185,6 +187,7 @@ public final class TodoItem {
         repeats = t.repeats != nil
         commentCount = t.comments.count
         commentText = t.comments.map(\.text).joined(separator: "\n")
+        sectionID = t.section
     }
 
     public var status: TodoStatus { TodoStatus(rawValue: statusRaw) ?? .todo }
@@ -302,6 +305,26 @@ public final class FilterItem {
 
     public var saved: SavedFilter {
         (try? SavedFilter.decode(content, fallbackID: recordID)) ?? SavedFilter(id: recordID, name: name)
+    }
+}
+
+@Model
+public final class BoardSectionItem {
+    @Attribute(.unique) public var recordID: String
+    public var name: String
+    public var order: String
+    public var deletedAt: Date?
+
+    init(_ s: BoardSection) {
+        recordID = s.id
+        name = ""; order = ""
+        update(s)
+    }
+
+    func update(_ s: BoardSection) {
+        name = s.name
+        order = s.order
+        deletedAt = s.deleted
     }
 }
 

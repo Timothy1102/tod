@@ -489,7 +489,9 @@ extension AppModel {
     }
 
     /// - Parameter lingers: false when it was dropped on a Done column, where it shows at once.
-    func complete(_ ids: [String], lingers: Bool = true, undoManager: UndoManager? = nil) {
+    /// - Parameter alsoUndo: what else its Undo puts back.
+    func complete(_ ids: [String], lingers: Bool = true, undoManager: UndoManager? = nil,
+                  alsoUndo: @escaping @MainActor (AppModel) -> Void = { _ in }) {
         let todos = ids.compactMap { try? store.record(Todo.self, id: $0) }
         guard let first = todos.first else { return }
         let before = Dictionary(todos.map { ($0.id, $0.status.isOpen ? $0.status : .todo) }, uniquingKeysWith: { a, _ in a })
@@ -503,6 +505,7 @@ extension AppModel {
         }
         let undo: @MainActor (AppModel) -> Void = { model in
             for (id, status) in before { model.reopen(id, to: status) }
+            alsoUndo(model)
         }
         var message = Toast(symbol: "checkmark.circle.fill",
                             text: todos.count == 1 ? String(localized: "Completed “\(first.title.orUntitled())”") : String(localized: "Completed \(todos.count) todos"),

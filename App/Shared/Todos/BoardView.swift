@@ -1,18 +1,21 @@
 import NotebookCore
 import NotebookData
+import SwiftData
 import SwiftUI
 import UniformTypeIdentifiers
 
 /// The board layout: a column per status (or priority, or project) with a card per todo.
 /// Cards are dragged between columns and within one; every move is also in their menu.
+/// Once you make sections, they run across the columns as horizontal bands (BoardSectionsView.swift).
 struct BoardView: View {
     let data: TodoScreenData
     @Environment(AppModel.self) private var model
     @Environment(ShellState.self) private var shell
     @Environment(\.undoManager) private var undoManager
     @State private var drag = BoardDrag()
-    /// The column whose "Add Todo" field is open.
-    @State private var composing: TodoGroupKey?
+    @Query(filter: #Predicate<BoardSectionItem> { $0.deletedAt == nil }) private var sectionItems: [BoardSectionItem]
+    /// Where the "Add Todo" field is open.
+    @State private var composing: BoardSpot?
     /// iPhone: the column in the middle.
     @State private var current: TodoGroupKey?
     @State private var position = ScrollPosition(edge: .leading)
@@ -21,53 +24,44 @@ struct BoardView: View {
 
     var body: some View {
         let columns = data.boardColumns(statusBefore: model.statusBefore)
+        let sections = sectionItems.sortedByOrder()
+        // Without sections there is no "Other" either: the board is just its columns.
+        let lanes = sections.isEmpty ? [] : columns.lanes(in: sections.map(\.recordID))
+        // What the keyboard walks: each column's cards from the top down, without those folded away.
+        let visible = lanes.isEmpty ? columns : columns.indices.map { c in
+            BoardColumn(key: columns[c].key, todos: lanes.filter { !collapsed.contains($0.id) }.flatMap { $0.columns[c].todos })
+        }
         // One column at a time, with the next one peeking in.
         let isNarrow = width < 560
         VStack(spacing: 0) {
             if isNarrow {
                 BoardPills(columns: columns, current: current ?? columns.first?.key, titles: data.projectTitles, drag: drag, show: { show($0, columns) }) { key in
-                    drop(on: key, columns)
+                    drop(on: BoardSpot(column: key), columns.first { $0.key == key })
                 }
             }
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(alignment: .top, spacing: 12) {
-                    ForEach(columns) { column in
-                        BoardColumnView(
-                            column: column, data: data, drag: drag, selected: selected,
-                            // The pills above already name the column.
-                            showsHeader: !isNarrow,
-                            composing: $composing,
-                            open: { open($0) },
-                            drop: { drop(on: column.key, columns) },
-                            // Holding a card over the column that peeks in brings that one to the middle.
-                            hover: { if isNarrow { drag.after(.milliseconds(450)) { show(column.key, columns) } } },
-                            move: { move($0, by: $1, in: column) }
-                        )
-                        .containerRelativeFrame(.horizontal) { length, _ in Self.columnWidth(length, count: columns.count) }
-                    }
-                }
-                .scrollTargetLayout()
-                .padding(.horizontal, 16)
-                .padding(.top, isNarrow ? 4 : 12)
-                .padding(.bottom, 12)
+            if lanes.isEmpty {
+                columnBoard(columns, isNarrow: isNarrow)
+            } else {
+                BoardSectionsView(
+                    lanes: lanes, sections: sections, columns: columns, data: data, drag: drag, selected: selected,
+                    width: width, columnWidth: Self.columnWidth(width, count: columns.count), isNarrow: isNarrow,
+                    collapsed: collapsed, toggle: { toggle($0) },
+                    composing: $composing, position: $position, current: $current,
+                    open: { open($0) },
+                    drop: { drop(on: $0, $1) },
+                    hover: { key in if isNarrow { drag.after(.milliseconds(450)) { show(key, columns) } } },
+                    move: { move($0, by: $1, in: $2) }
+                )
             }
-            .contentMargins(.bottom, 0, for: .scrollContent)
-            .scrollTargetBehavior(.viewAligned(limitBehavior: isNarrow ? .always : .never))
-            // By offset, not by `scrollPosition(id:)`: with that, going to a column that was asked for before
-            // does nothing, though you have swiped away since.
-            .scrollPosition($position)
-            .onScrollGeometryChange(for: Int.self) { [count = columns.count] scroll in
-                Int((scroll.contentOffset.x / (Self.columnWidth(scroll.containerSize.width, count: count) + 12)).rounded())
-            } action: { _, index in
-                current = columns.indices.contains(index) ? columns[index].key : nil
-            }
+            BoardSectionAdder()
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
-        .animation(drag.isActive ? nil : .snappy(duration: 0.25), value: columns.map { $0.todos.map(\.recordID) })
+        .animation(drag.isActive ? nil : .snappy(duration: 0.25),
+                   value: lanes.isEmpty ? columns.map { $0.todos.map(\.recordID) } : lanes.flatMap { $0.columns.map { $0.todos.map(\.recordID) } })
         .overlay {
             if columns.isEmpty { emptyState }
         }
-        .onChange(of: shell.focusNewTodo) { composing = columns.first { $0.isOrdered }?.key }
+        .onChange(of: shell.focusNewTodo) { composeAtTop(columns, lanes) }
         .onChange(of: drag.isActive) { if !drag.isActive && isNarrow { settle(columns) } }
         .onDisappear { shell.focusedTodo = nil }
         #if os(macOS)
@@ -80,7 +74,7 @@ struct BoardView: View {
         .onAppear { isFocused = true }
         .onKeyPress(keys: [.upArrow, .downArrow, .leftArrow, .rightArrow]) { press in
             guard !NSApp.isTyping else { return .ignored }
-            return press.modifiers.contains(.option) ? moveSelected(press.key, columns) : select(press.key, columns)
+            return press.modifiers.contains(.option) ? moveSelected(press.key, columns, lanes) : select(press.key, visible)
         }
         .onKeyPress(.return) {
             guard !NSApp.isTyping, let id = shell.focusedTodo, shell.openItem != .todo(id) else { return .ignored }
@@ -94,7 +88,7 @@ struct BoardView: View {
         }
         .onDeleteCommand(perform: selected == nil ? nil : {
             guard let selected else { return }
-            let column = columns.first { $0.todos.contains { $0.recordID == selected } }?.todos ?? []
+            let column = visible.first { $0.todos.contains { $0.recordID == selected } }?.todos ?? []
             shell.close([.todo(selected)], in: column.map { .todo($0.recordID) })
             model.trashTodo(selected, undoManager: undoManager)
         })
@@ -109,6 +103,65 @@ struct BoardView: View {
             Task { if !NSApp.isTyping { isFocused = true } }
         }
         #endif
+    }
+
+    /// Without sections: each column has its own cards and scrolls by itself.
+    private func columnBoard(_ columns: [BoardColumn], isNarrow: Bool) -> some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(alignment: .top, spacing: 12) {
+                ForEach(columns) { column in
+                    BoardColumnView(
+                        column: column, data: data, drag: drag, selected: selected,
+                        // The pills above already name the column.
+                        showsHeader: !isNarrow,
+                        composing: $composing,
+                        open: { open($0) },
+                        drop: { drop(on: BoardSpot(column: column.key), column) },
+                        // Holding a card over the column that peeks in brings that one to the middle.
+                        hover: { if isNarrow { drag.after(.milliseconds(450)) { show(column.key, columns) } } },
+                        move: { move($0, by: $1, in: column) }
+                    )
+                    .containerRelativeFrame(.horizontal) { length, _ in Self.columnWidth(length, count: columns.count) }
+                }
+            }
+            .scrollTargetLayout()
+            .padding(.horizontal, 16)
+            .padding(.top, isNarrow ? 4 : 12)
+            .padding(.bottom, 12)
+        }
+        .contentMargins(.bottom, 0, for: .scrollContent)
+        .scrollTargetBehavior(.viewAligned(limitBehavior: isNarrow ? .always : .never))
+        // By offset, not by `scrollPosition(id:)`: with that, going to a column that was asked for before
+        // does nothing, though you have swiped away since.
+        .scrollPosition($position)
+        .onScrollGeometryChange(for: Int.self) { [count = columns.count] scroll in
+            Int((scroll.contentOffset.x / (Self.columnWidth(scroll.containerSize.width, count: count) + 12)).rounded())
+        } action: { _, index in
+            current = columns.indices.contains(index) ? columns[index].key : nil
+        }
+    }
+
+    // MARK: Sections
+
+    private var collapsed: Set<String> { Set(model.views[data.selection].collapsedSections) }
+
+    private func toggle(_ lane: String) {
+        var ids = collapsed
+        if ids.remove(lane) == nil { ids.insert(lane) }
+        withAnimation(.snappy(duration: 0.25)) { model.views[data.selection].collapsedSections = ids.sorted() }
+    }
+
+    /// Opens a new-todo field in the first column: in "Other" where there are sections, unless that is folded away.
+    private func composeAtTop(_ columns: [BoardColumn], _ lanes: [BoardLane]) {
+        guard let key = columns.first(where: { $0.isOrdered })?.key else { return }
+        if lanes.isEmpty {
+            composing = BoardSpot(column: key)
+            return
+        }
+        let other = BoardLane.other
+        let lane = !collapsed.contains(other) ? other : lanes.first { !collapsed.contains($0.id) }?.id ?? other
+        if collapsed.contains(lane) { toggle(lane) }
+        composing = BoardSpot(column: key, section: lane)
     }
 
     nonisolated private static func columnWidth(_ length: CGFloat, count: Int) -> CGFloat {
@@ -155,13 +208,19 @@ struct BoardView: View {
 
     // MARK: Moving
 
-    private func drop(on key: TodoGroupKey, _ columns: [BoardColumn]) {
-        guard let id = drag.id, let column = columns.first(where: { $0.key == key }) else { return drag.end() }
+    /// - Parameter cell: the column, or the part of it in one section; nil is a section's header, which keeps the column.
+    private func drop(on spot: BoardSpot, _ cell: BoardColumn?) {
+        guard let id = drag.id else { return drag.end() }
         let index = drag.index
         withAnimation(.snappy(duration: 0.25)) {
-            // Within one column there is nothing to do unless the order is yours to give.
-            if drag.source != key || (index != nil && column.isOrdered) {
-                model.moveCard(id, to: key, at: data.isManual && column.isOrdered ? index : nil, among: column.openIDs(model), undoManager: undoManager)
+            if let cell {
+                // Within one column there is nothing to do unless the order is yours to give.
+                if drag.source != spot || (index != nil && cell.isOrdered) {
+                    model.moveCard(id, to: cell.key, at: data.isManual && cell.isOrdered ? index : nil, among: cell.openIDs(model),
+                                   undoManager: undoManager, also: spot.place)
+                }
+            } else if let section = spot.section {
+                model.move([id], toSection: section == BoardLane.other ? nil : section, undoManager: undoManager)
             }
             drag.end()
         }
@@ -221,16 +280,18 @@ struct BoardView: View {
     }
 
     /// ⌥ with an arrow moves the card itself.
-    private func moveSelected(_ key: KeyEquivalent, _ columns: [BoardColumn]) -> KeyPress.Result {
+    private func moveSelected(_ key: KeyEquivalent, _ columns: [BoardColumn], _ lanes: [BoardLane]) -> KeyPress.Result {
         guard let at = position(columns) else { return .ignored }
         let id = columns[at.column].todos[at.row].recordID
+        // With sections a card moves within its own; its menu changes the section.
+        let own = lanes.first { $0.columns[at.column].todos.contains { $0.recordID == id } }?.columns ?? columns
         switch key {
-        case .upArrow: move(id, by: -1, in: columns[at.column])
-        case .downArrow: move(id, by: 1, in: columns[at.column])
+        case .upArrow: move(id, by: -1, in: own[at.column])
+        case .downArrow: move(id, by: 1, in: own[at.column])
         default:
             let c = at.column + (key == .leftArrow ? -1 : 1)
             guard columns.indices.contains(c) else { return .handled }
-            let target = columns[c]
+            let target = own[c]
             withAnimation(.snappy(duration: 0.25)) {
                 model.moveCard(id, to: target.key, at: data.isManual && target.isOrdered ? 0 : nil, among: target.openIDs(model), undoManager: undoManager)
             }
@@ -262,24 +323,37 @@ extension EnvironmentValues {
 
 // MARK: - Drag
 
+/// A place on a board: a column, a section, or a column within a section.
+struct BoardSpot: Hashable {
+    /// Nil for a section's header.
+    var column: TodoGroupKey?
+    /// Nil on a board without sections; `BoardLane.other` is "Other".
+    var section: String?
+
+    /// What being here says about a todo's section.
+    func place(_ todo: inout Todo) {
+        if let section { todo.section = section == BoardLane.other ? nil : section }
+    }
+}
+
 /// The card being dragged and where it would land.
 @MainActor
 @Observable
 final class BoardDrag {
     private(set) var id: String?
-    /// The column it came from.
-    private(set) var source: TodoGroupKey?
+    /// Where it came from.
+    private(set) var source: BoardSpot?
     /// The drag has begun. A long press only lifts the card (its menu may open instead).
     private(set) var isActive = false
-    /// The column under it.
-    private(set) var target: TodoGroupKey?
+    /// The place under it.
+    private(set) var target: BoardSpot?
     /// Its place there; nil when the column's order decides.
     private(set) var index: Int?
     private(set) var height: CGFloat = 60
     @ObservationIgnored var heights: [String: CGFloat] = [:]
     @ObservationIgnored private var delayed: Task<Void, Never>?
 
-    func lift(_ id: String, from source: TodoGroupKey) {
+    func lift(_ id: String, from source: BoardSpot) {
         end()
         self.id = id
         self.source = source
@@ -290,18 +364,18 @@ final class BoardDrag {
         if id != nil && !isActive { isActive = true }
     }
 
-    func hover(_ key: TodoGroupKey, at index: Int?) {
+    func hover(_ spot: BoardSpot, at index: Int?) {
         begin()
-        guard target != key || self.index != index else { return }
+        guard target != spot || self.index != index else { return }
         withAnimation(.snappy(duration: 0.18)) {
-            target = key
+            target = spot
             self.index = index
         }
     }
 
-    func leave(_ key: TodoGroupKey) {
+    func leave(_ spot: BoardSpot) {
         delayed?.cancel()
-        guard target == key else { return }
+        guard target == spot else { return }
         withAnimation(.snappy(duration: 0.18)) {
             target = nil
             index = nil
@@ -317,6 +391,25 @@ final class BoardDrag {
         index = nil
     }
 
+    /// The place the card would get among a column's cards.
+    ///
+    /// - Parameter y: the pointer, measured from where `top` is measured from.
+    /// - Parameter top: where the first card starts.
+    func index(at y: CGFloat, from top: CGFloat, in column: BoardColumn, shown: [TodoItem], spot: BoardSpot, isManual: Bool) -> Int? {
+        // The newest completed todo is first, so that is where it will be.
+        if !column.isOrdered { return source == spot ? nil : 0 }
+        guard isManual else { return nil }
+        var top = top, n = 0
+        // Completed cards (in columns by priority or project) stay below the open ones.
+        for todo in shown where todo.recordID != id && todo.isOpen {
+            let height = heights[todo.recordID] ?? 60
+            if y < top + height / 2 { break }
+            top += height + BoardStyle.gap
+            n += 1
+        }
+        return n
+    }
+
     /// Runs once the card has stayed where it is for a moment.
     func after(_ delay: Duration, _ action: @escaping @MainActor () -> Void) {
         delayed?.cancel()
@@ -330,7 +423,7 @@ final class BoardDrag {
 /// Lets a view be dragged as a todo card.
 private struct DragsCard: ViewModifier {
     let id: String
-    let source: TodoGroupKey
+    let source: BoardSpot
     let drag: BoardDrag
 
     func body(content: Content) -> some View {
@@ -385,7 +478,7 @@ private struct BoardColumnView: View {
     let drag: BoardDrag
     let selected: String?
     let showsHeader: Bool
-    @Binding var composing: TodoGroupKey?
+    @Binding var composing: BoardSpot?
     let open: (String) -> Void
     let drop: () -> Void
     let hover: () -> Void
@@ -394,22 +487,26 @@ private struct BoardColumnView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.roomBelow) private var roomBelow
     @State private var limit = 60
-    @State private var showsOlder = false
     @State private var geometry = ColumnGeometry()
     @State private var position = ScrollPosition()
 
-    private static let composerID = "composer"
-    private var isTarget: Bool { drag.target == column.key }
+    private var spot: BoardSpot { BoardSpot(column: column.key) }
+    private var isTarget: Bool { drag.target == spot }
 
     var body: some View {
         let space = "column"
         VStack(spacing: 0) {
-            if showsHeader { header }
+            if showsHeader {
+                BoardColumnHeader(column: column, data: data, add: BoardCell.canAdd(column, data) ? { compose() } : nil)
+                    .padding(.horizontal, 14)
+                    .padding(.top, 12)
+                    .padding(.bottom, 8)
+            }
             ScrollViewReader { proxy in
                 ScrollView {
                     VStack(spacing: 0) {
-                        cards
-                        footer
+                        BoardCell(column: column, spot: spot, data: data, drag: drag, selected: selected, limit: $limit,
+                                  composing: $composing, open: open, move: move)
                     }
                     .padding(.horizontal, 8)
                     .padding(.top, showsHeader ? 2 : 8)
@@ -423,7 +520,7 @@ private struct BoardColumnView: View {
                 .onScrollGeometryChange(for: [CGFloat].self) { [$0.contentOffset.y, $0.contentSize.height, $0.containerSize.height] } action: { old, new in
                     (geometry.offset, geometry.contentHeight, geometry.height) = (new[0], new[1], new[2])
                     // The new-todo field stays in view as it opens, grows, gets a card above it or a keyboard below.
-                    if composing == column.key, old[1...] != new[1...] { reveal(proxy) }
+                    if composing == spot, old[1...] != new[1...] { reveal(proxy) }
                 }
                 .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named(space)).minY } action: { geometry.top = $0 }
             }
@@ -434,7 +531,7 @@ private struct BoardColumnView: View {
         .clipShape(lane)
         .contentShape(lane)
         .onDrop(of: [.plainText], delegate: ColumnDrop(column: column, data: data, drag: drag, geometry: geometry, position: $position,
-                                                       shown: shown, drop: drop, hover: hover))
+                                                       shown: Array(column.todos.prefix(limit)), drop: drop, hover: hover))
         .onChange(of: selected) { _, id in
             guard let id, column.todos.contains(where: { $0.recordID == id }) else { return }
             withAnimation(.snappy(duration: 0.2)) { position.scrollTo(id: id) }
@@ -445,10 +542,32 @@ private struct BoardColumnView: View {
 
     private var lane: RoundedRectangle { RoundedRectangle(cornerRadius: 14) }
 
-    /// Long columns show their first cards, and more on request.
-    private var shown: [TodoItem] { Array(column.todos.prefix(limit)) }
+    /// Shows the whole new-todo field. The system scrolls too when the field gets the focus, but only as far
+    /// as its text, so this comes after it as well.
+    private func reveal(_ proxy: ScrollViewProxy) {
+        geometry.revealing?.cancel()
+        geometry.revealing = Task {
+            for delay in [60, 350] {
+                try? await Task.sleep(for: .milliseconds(delay))
+                guard !Task.isCancelled, composing == spot else { return }
+                withAnimation(.snappy(duration: 0.2)) { proxy.scrollTo(BoardCell.composerID, anchor: .bottom) }
+            }
+        }
+    }
 
-    private var header: some View {
+    private func compose() {
+        withAnimation(.snappy(duration: 0.2)) { composing = spot }
+    }
+}
+
+/// The name of a column and how many cards it has.
+struct BoardColumnHeader: View {
+    let column: BoardColumn
+    let data: TodoScreenData
+    /// Nil leaves out the + button.
+    var add: (() -> Void)?
+
+    var body: some View {
         HStack(spacing: 6) {
             HStack(spacing: 6) {
                 Image(systemName: column.key.symbol).foregroundStyle(column.key.color).imageScale(.medium).accessibilityHidden(true)
@@ -461,8 +580,8 @@ private struct BoardColumnView: View {
             .accessibilityElement(children: .combine)
             .accessibilityAddTraits(.isHeader)
             Spacer(minLength: 0)
-            if canAdd {
-                Button("Add Todo", systemImage: "plus") { compose() }
+            if let add {
+                Button("Add Todo", systemImage: "plus", action: add)
                     .labelStyle(.iconOnly)
                     .buttonStyle(.borderless)
                     .foregroundStyle(.secondary)
@@ -470,16 +589,46 @@ private struct BoardColumnView: View {
             }
         }
         .font(.callout)
-        .padding(.horizontal, 14)
-        .padding(.top, 12)
-        .padding(.bottom, 8)
+    }
+}
+
+/// The cards of one column, or of its part in one section, with what is below them. Goes into a `VStack`.
+struct BoardCell: View {
+    let column: BoardColumn
+    let spot: BoardSpot
+    let data: TodoScreenData
+    let drag: BoardDrag
+    let selected: String?
+    /// Long columns show their first cards, and more on request.
+    @Binding var limit: Int
+    @Binding var composing: BoardSpot?
+    let open: (String) -> Void
+    let move: (String, Int) -> Void
+    /// Sections are many and mostly short: an empty one says nothing.
+    var showsEmptyText = true
+
+    @Environment(AppModel.self) private var model
+    @State private var showsOlder = false
+
+    static let composerID = "composer"
+
+    static func canAdd(_ column: BoardColumn, _ data: TodoScreenData) -> Bool {
+        // An area without projects has nowhere to put a todo.
+        if case .area = data.selection, data.areaProjects.isEmpty { return false }
+        return column.key != .status(.done)
+    }
+
+    var body: some View {
+        cards
+        footer
     }
 
     // MARK: Cards
 
     @ViewBuilder private var cards: some View {
+        let shown = Array(column.todos.prefix(limit))
         let others = shown.filter { $0.recordID != drag.id }
-        let slotIndex = isTarget ? drag.index : nil
+        let slotIndex = drag.target == spot ? drag.index : nil
         ForEach(shown) { todo in
             if let slotIndex, slotIndex < others.count, others[slotIndex].recordID == todo.recordID { slot }
             card(todo)
@@ -491,7 +640,7 @@ private struct BoardColumnView: View {
                 .font(.callout)
                 .padding(.vertical, 6)
         }
-        if others.isEmpty && slotIndex == nil && composing != column.key {
+        if showsEmptyText && others.isEmpty && slotIndex == nil && composing != spot {
             Text(emptyText)
                 .font(.callout)
                 .foregroundStyle(.tertiary)
@@ -518,8 +667,8 @@ private struct BoardColumnView: View {
         let id = todo.recordID
         let isDragged = drag.isActive && drag.id == id
         // Once it is over a column the slot stands for it; until then it stays, faded.
-        let isAway = isDragged && drag.target != nil && (drag.target != column.key || drag.index != nil)
-        return BoardCardRow(todo: todo, column: column, data: data, drag: drag, isSelected: selected == id, open: open, move: move)
+        let isAway = isDragged && drag.target != nil && (drag.target != spot || drag.index != nil)
+        return row(todo)
             .opacity(isDragged ? (isAway ? 0 : 0.35) : 1)
             .padding(.bottom, BoardStyle.gap)
             .frame(height: isAway ? 0 : nil, alignment: .top)
@@ -528,17 +677,21 @@ private struct BoardColumnView: View {
             .transition(.opacity.combined(with: .scale(scale: 0.96)))
     }
 
+    private func row(_ todo: TodoItem) -> some View {
+        BoardCardRow(todo: todo, column: column, spot: spot, data: data, drag: drag, isSelected: selected == todo.recordID, open: open, move: move)
+    }
+
     // MARK: Below the cards
 
     @ViewBuilder private var footer: some View {
-        if canAdd {
-            if composing == column.key {
+        if Self.canAdd(column, data) {
+            if composing == spot {
                 InlineComposer(data: data, givesProject: { if case .project = column.key { true } else { false } }(),
-                               place: { column.key.apply(to: &$0) }) { composing = nil }
+                               place: { column.key.apply(to: &$0); spot.place(&$0) }) { if composing == spot { composing = nil } }
                     .id(Self.composerID)
                     .transition(.opacity)
             } else {
-                Button { compose() } label: {
+                Button { withAnimation(.snappy(duration: 0.2)) { composing = spot } } label: {
                     Label("Add Todo", systemImage: "plus")
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.horizontal, 10)
@@ -553,8 +706,7 @@ private struct BoardColumnView: View {
         if !column.older.isEmpty {
             if showsOlder {
                 ForEach(column.older.prefix(limit)) { todo in
-                    BoardCardRow(todo: todo, column: column, data: data, drag: drag, isSelected: selected == todo.recordID, open: open, move: move)
-                        .padding(.bottom, BoardStyle.gap)
+                    row(todo).padding(.bottom, BoardStyle.gap)
                 }
             }
             Button(showsOlder ? "Hide Older" : "Show \(column.older.count) Older") { withAnimation(.snappy(duration: 0.2)) { showsOlder.toggle() } }
@@ -562,29 +714,6 @@ private struct BoardColumnView: View {
                 .font(.callout)
                 .padding(.vertical, 6)
         }
-    }
-
-    private var canAdd: Bool {
-        // An area without projects has nowhere to put a todo.
-        if case .area = data.selection, data.areaProjects.isEmpty { return false }
-        return column.key != .status(.done)
-    }
-
-    /// Shows the whole new-todo field. The system scrolls too when the field gets the focus, but only as far
-    /// as its text, so this comes after it as well.
-    private func reveal(_ proxy: ScrollViewProxy) {
-        geometry.revealing?.cancel()
-        geometry.revealing = Task {
-            for delay in [60, 350] {
-                try? await Task.sleep(for: .milliseconds(delay))
-                guard !Task.isCancelled, composing == column.key else { return }
-                withAnimation(.snappy(duration: 0.2)) { proxy.scrollTo(Self.composerID, anchor: .bottom) }
-            }
-        }
-    }
-
-    private func compose() {
-        withAnimation(.snappy(duration: 0.2)) { composing = column.key }
     }
 
     private var emptyText: LocalizedStringKey {
@@ -600,6 +729,7 @@ private struct BoardColumnView: View {
 private struct BoardCardRow: View {
     let todo: TodoItem
     let column: BoardColumn
+    let spot: BoardSpot
     let data: TodoScreenData
     let drag: BoardDrag
     let isSelected: Bool
@@ -628,7 +758,7 @@ private struct BoardCardRow: View {
                 TodoMenuItems(todoID: id)
             }
             // Right after the menu: with anything between them a long press only ever opens the menu.
-            .modifier(DragsCard(id: id, source: column.key, drag: drag))
+            .modifier(DragsCard(id: id, source: spot, drag: drag))
             .accessibilityElement(children: .contain)
             .accessibilityAction { open(id) }
             .accessibilityActions {
@@ -667,7 +797,7 @@ private struct ColumnDrop: DropDelegate {
 
     func dropExited(info: DropInfo) {
         geometry.scrolling?.cancel()
-        drag.leave(column.key)
+        drag.leave(BoardSpot(column: column.key))
     }
 
     func performDrop(info: DropInfo) -> Bool {
@@ -678,23 +808,8 @@ private struct ColumnDrop: DropDelegate {
     }
 
     private func update(_ y: CGFloat) {
-        drag.hover(column.key, at: index(y))
-    }
-
-    private func index(_ y: CGFloat) -> Int? {
-        // The newest completed todo is first, so that is where it will be.
-        if !column.isOrdered { return drag.source == column.key ? nil : 0 }
-        guard data.isManual else { return nil }
-        var top: CGFloat = 2, n = 0
-        let y = y - geometry.top + geometry.offset
-        // Completed cards (in columns by priority or project) stay below the open ones.
-        for todo in shown where todo.recordID != drag.id && todo.isOpen {
-            let height = drag.heights[todo.recordID] ?? 60
-            if y < top + height / 2 { break }
-            top += height + BoardStyle.gap
-            n += 1
-        }
-        return n
+        let spot = BoardSpot(column: column.key)
+        drag.hover(spot, at: drag.index(at: y - geometry.top + geometry.offset, from: 2, in: column, shown: shown, spot: spot, isManual: data.isManual))
     }
 
     private func scrollIfNeeded(_ y: CGFloat) {
@@ -744,7 +859,7 @@ private struct BoardPills: View {
 
     private func pill(_ column: BoardColumn) -> some View {
         let accent = model.appearance.accentColor
-        let isCurrent = column.key == current, isTarget = drag.target == column.key && drag.isActive
+        let isCurrent = column.key == current, isTarget = drag.target == BoardSpot(column: column.key) && drag.isActive
         return Button { show(column.key) } label: {
             HStack(spacing: 5) {
                 Image(systemName: column.key.symbol).foregroundStyle(column.key.color).imageScale(.small).accessibilityHidden(true)
@@ -774,11 +889,11 @@ private struct PillDrop: DropDelegate {
 
     func validateDrop(info: DropInfo) -> Bool { drag.id != nil }
     func dropEntered(info: DropInfo) {
-        drag.hover(key, at: 0)
+        drag.hover(BoardSpot(column: key), at: 0)
         drag.after(.milliseconds(350)) { show(key) }
     }
     func dropUpdated(info: DropInfo) -> DropProposal? { DropProposal(operation: .move) }
-    func dropExited(info: DropInfo) { drag.leave(key) }
+    func dropExited(info: DropInfo) { drag.leave(BoardSpot(column: key)) }
     func performDrop(info: DropInfo) -> Bool {
         guard drag.id != nil else { return false }
         drop(key)

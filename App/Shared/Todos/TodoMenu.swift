@@ -61,6 +61,7 @@ struct TodoActions: View {
         Menu("Priority", systemImage: "exclamationmark") { PriorityMenuItems(items: items) }
         Menu("Move to Project", systemImage: "folder") { ProjectMenuItems(items: items) }
         Menu("Tags", systemImage: "tag") { TagMenuItems(items: items) }
+        SectionMenu(items: items)
         if let single {
             Divider()
             Button("Duplicate", systemImage: "plus.square.on.square") { model.duplicateTodo(single.recordID, shell: shell, undoManager: undoManager) }
@@ -109,6 +110,32 @@ struct ProjectMenuItems: View {
     private func item(_ id: String?, _ title: String) -> some View {
         Toggle(title, isOn: Binding(get: { !items.isEmpty && items.allSatisfy { $0.projectID == id } }, set: { _ in
             model.edit(items.map(\.recordID), String(localized: "Move to Project"), undoManager) { $0.project = id }
+        }))
+    }
+}
+
+/// "Move to Section": the board's sections and "Other". Not there until a section exists.
+struct SectionMenu: View {
+    let items: [TodoItem]
+    @Environment(AppModel.self) private var model
+    @Environment(\.undoManager) private var undoManager
+    @Query(filter: #Predicate<BoardSectionItem> { $0.deletedAt == nil }) private var sections: [BoardSectionItem]
+
+    var body: some View {
+        if !sections.isEmpty {
+            Menu("Move to Section", systemImage: "rectangle.split.1x2") {
+                let known = Set(sections.map(\.recordID))
+                ForEach(sections.sortedByOrder()) { s in
+                    toggle(s.name.orUntitled(String(localized: "Untitled Section")), isOn: { $0.sectionID == s.recordID }, to: s.recordID)
+                }
+                toggle(String(localized: "Other"), isOn: { $0.sectionID.map { !known.contains($0) } ?? true }, to: nil)
+            }
+        }
+    }
+
+    private func toggle(_ title: String, isOn: @escaping (TodoItem) -> Bool, to section: String?) -> some View {
+        Toggle(title, isOn: Binding(get: { !items.isEmpty && items.allSatisfy(isOn) }, set: { _ in
+            model.move(items.map(\.recordID), toSection: section, undoManager: undoManager)
         }))
     }
 }

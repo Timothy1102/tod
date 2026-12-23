@@ -34,6 +34,31 @@ extension IndexStore {
         return r
     }
 
+    // MARK: Board sections
+
+    /// Adds a section below the others, above "Other".
+    @discardableResult
+    public func addSection(named name: String, now: Date = .now) throws -> BoardSection? {
+        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else { return nil }
+        let section = BoardSection(name: name, order: try orderAfterLast(BoardSectionItem.self, key: \.order), now: now)
+        try save(section, now: now)
+        return section
+    }
+
+    /// Moves a section one place up (-1) or down (1), rewriting as few `order` keys as possible.
+    public func moveSection(id: String, by step: Int, now: Date = .now) throws {
+        let ids = try context.fetch(FetchDescriptor<BoardSectionItem>(predicate: #Predicate { $0.deletedAt == nil }))
+            .sortedByOrder().map(\.recordID)
+        guard let from = ids.firstIndex(of: id), ids.indices.contains(from + step) else { return }
+        let (new, moved) = FractionalIndex.move(ids, fromOffsets: [from], toOffset: step > 0 ? from + step + 1 : from + step)
+        var keys: [String] = []
+        for i in new { keys.append(try record(BoardSection.self, id: i)?.order ?? FractionalIndex.first) }
+        for (i, key) in FractionalIndex.rekey(keys, moved: moved) {
+            try update(BoardSection.self, id: new[i], now: now) { $0.order = key }
+        }
+    }
+
     // MARK: Trash
 
     /// The record is in Recently Deleted.
@@ -187,6 +212,7 @@ extension IndexStore {
             c.tags = t.tags
             c.reminders = t.reminders
             c.recurrence = t.recurrence
+            c.section = t.section
             return c
         }
         let new = copy(original, parent: original.parent, order: FractionalIndex.between(original.order, next))

@@ -25,6 +25,7 @@ struct ViewOptionsTests {
         o.tags = ["home"]
         o.span = .week
         o.showsUndated = false
+        o.collapsedSections = ["", "work"]
         #expect(try JSONDecoder().decode(TodoViewOptions.self, from: JSONEncoder().encode(o)) == o)
     }
 
@@ -48,8 +49,11 @@ struct ViewOptionsTests {
         o.sort = .title
         o.tags = ["a"]
         #expect(o.isCustomized && o.isFiltering)
+        o.collapsedSections = ["work"]
         o.reset()
         #expect(o.layout == .calendar && o.span == .week && !o.isCustomized)
+        // Folded sections are not a filter or a sort.
+        #expect(o.collapsedSections == ["work"])
     }
 
     // MARK: Groups

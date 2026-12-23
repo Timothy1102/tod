@@ -34,6 +34,8 @@ public struct TodoViewOptions: Codable, Hashable, Sendable {
     public var span: CalendarSpan
     /// Calendar: the tray with todos that have no date. Nil shows it where there is room for it.
     public var showsUndated: Bool?
+    /// Board: the sections folded away, by ID; "" is "Other".
+    public var collapsedSections: [String]
 
     public init(layout: Layout = .list) {
         self.layout = layout
@@ -42,6 +44,7 @@ public struct TodoViewOptions: Codable, Hashable, Sendable {
         priorities = []
         tags = []
         span = .month
+        collapsedSections = []
     }
 
     // MARK: Quick filters
@@ -69,13 +72,14 @@ public struct TodoViewOptions: Codable, Hashable, Sendable {
         var new = TodoViewOptions(layout: layout)
         new.span = span
         new.showsUndated = showsUndated
+        new.collapsedSections = collapsedSections
         self = new
     }
 
     // MARK: Stored form
 
     private enum CodingKeys: String, CodingKey {
-        case layout, listGrouping, boardGrouping, sort, reversed, showsCompleted, dates, priorities, tags, span, showsUndated
+        case layout, listGrouping, boardGrouping, sort, reversed, showsCompleted, dates, priorities, tags, span, showsUndated, collapsedSections
     }
 
     /// Tolerant: a value this version doesn't know falls back to the usual one.
@@ -97,6 +101,7 @@ public struct TodoViewOptions: Codable, Hashable, Sendable {
         tags = (try? c.decodeIfPresent([String].self, forKey: .tags)) ?? []
         span = value(.span, CalendarSpan.self) ?? span
         showsUndated = bool(.showsUndated)
+        collapsedSections = (try? c.decodeIfPresent([String].self, forKey: .collapsedSections)) ?? []
     }
 
     public func encode(to encoder: any Encoder) throws {
@@ -112,6 +117,7 @@ public struct TodoViewOptions: Codable, Hashable, Sendable {
         try c.encode(tags, forKey: .tags)
         try c.encode(span.rawValue, forKey: .span)
         try c.encodeIfPresent(showsUndated, forKey: .showsUndated)
+        try c.encode(collapsedSections, forKey: .collapsedSections)
     }
 }
 

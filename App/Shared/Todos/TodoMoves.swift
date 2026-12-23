@@ -26,6 +26,7 @@ extension AppModel {
                         t.deadline = before.deadline
                         t.order = before.order
                         t.tags = before.tags
+                        t.section = before.section
                     }
                 }
             }
@@ -101,16 +102,51 @@ extension AppModel {
     /// Puts a card into a column of a board.
     ///
     /// - Parameter index: its place among `others`, the column's other open cards; nil leaves the order alone.
-    func moveCard(_ id: String, to group: TodoGroupKey, at index: Int?, among others: [String], undoManager: UndoManager?) {
+    /// - Parameter also: what else the place asks for (the board's section).
+    func moveCard(_ id: String, to group: TodoGroupKey, at index: Int?, among others: [String], undoManager: UndoManager?,
+                  also: (inout Todo) -> Void = { _ in }) {
         guard let todo = try? store.record(Todo.self, id: id) else { return }
         if group == .status(.done) {
-            if todo.status.isOpen { complete([id], lingers: false, undoManager: undoManager) }
+            guard todo.status.isOpen else { return edit([id], String(localized: "Move Todo"), undoManager, also) }
+            // One Undo, from the message or ⌘Z, both reopens it and takes it back to its section.
+            let section = todo.section
+            update(Todo.self, id: id, also)
+            complete([id], lingers: false, undoManager: undoManager) { model in
+                model.update(Todo.self, id: id) { $0.section = section }
+            }
             return
         }
         undoable(id, String(localized: "Move Todo"), undoManager) {
-            try store.place(id, at: index, among: others) { group.apply(to: &$0) }
+            try store.place(id, at: index, among: others) {
+                group.apply(to: &$0)
+                also(&$0)
+            }
         }
         if case .status = group { stopLingering(id) }
+    }
+
+    /// Puts todos into a board section; nil is "Other".
+    func move(_ ids: [String], toSection section: String?, undoManager: UndoManager?) {
+        edit(ids, String(localized: "Move to Section"), undoManager) { $0.section = section }
+    }
+
+    /// Moves a section to Recently Deleted. Its todos show under "Other", and go back if it is restored.
+    func deleteSection(_ id: String, undoManager: UndoManager?) {
+        guard let section = try? store.record(BoardSection.self, id: id) else { return }
+        perform { try store.trash(BoardSection.self, id: id) }
+        let restore: @MainActor (AppModel) -> Void = { model in
+            model.perform { try model.store.restore(BoardSection.self, id: id) }
+        }
+        show(Toast(symbol: "trash", text: String(localized: "Deleted section “\(section.name)”")) { [weak self] _ in
+            if let self { restore(self) }
+        })
+        undoManager?.registerUndo(withTarget: self) { model in
+            MainActor.assumeIsolated {
+                model.toast = nil
+                restore(model)
+            }
+        }
+        undoManager?.setActionName(String(localized: "Delete Section"))
     }
 
     /// Moves the start date to a day, keeping the time of day; nil clears it.
