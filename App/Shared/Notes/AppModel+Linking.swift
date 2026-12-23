@@ -19,14 +19,23 @@ extension AppModel {
     /// Copies a picked, pasted or dropped image or file into `attachments/` (off the main thread) and
     /// returns the block that shows it. For a locked note it is encrypted.
     func storeAttachment(_ input: AttachmentInput, inNote noteID: String) async -> Block.Kind? {
+        do {
+            let key = try store.key(ofNote: noteID)
+            if key == nil, try store.isLocked(note: noteID) { throw NoteLockError.locked }
+            return await storeAttachment(input, in: try store.attachmentDirectory(ofNote: noteID), sealedWith: key)
+        } catch {
+            report(error)
+            return nil
+        }
+    }
+
+    /// - Parameter subdirectory: where in `attachments/`.
+    func storeAttachment(_ input: AttachmentInput, in subdirectory: String, sealedWith key: NoteKeyMaterial? = nil) async -> Block.Kind? {
         guard let root = folderURL else {
             errorMessage = String(localized: "Choose a sync folder first: attachments are kept in it.")
             return nil
         }
         do {
-            let key = try store.key(ofNote: noteID)
-            if key == nil, try store.isLocked(note: noteID) { throw NoteLockError.locked }
-            let subdirectory = try store.attachmentDirectory(ofNote: noteID)
             let stored = try await Task.detached(priority: .userInitiated) {
                 switch input {
                 case .data(let data, let ext, let name): try AttachmentFiles.store(data: data, fileExtension: ext, name: name, in: root, subdirectory: subdirectory, sealedWith: key)

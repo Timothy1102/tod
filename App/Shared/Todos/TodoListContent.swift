@@ -535,6 +535,7 @@ struct TodoFacts {
         if let subtasks, subtasks.total > 0 { parts.append(String(localized: "\(subtasks.done) of \(subtasks.total) subtasks done")) }
         if todo.hasReminders && todo.isOpen { parts.append(String(localized: "Has reminders")) }
         if !todo.notes.isEmpty { parts.append(String(localized: "Has notes")) }
+        if !todo.pictureSources.isEmpty { parts.append(String(localized: "Has images")) }
         if todo.commentCount > 0 { parts.append(String(localized: "Comments: \(todo.commentCount)")) }
         if !todo.tagNames.isEmpty { parts.append(String(localized: "Tags: \(todo.tagNames.joined(separator: ", "))")) }
         if model.hasUnseenConflict(RecordPath(.todo, todo.recordID)) { parts.append(String(localized: "Edited on two devices")) }
@@ -569,6 +570,9 @@ struct TodoFacts {
         }
         if let subtasks, subtasks.total > 0 {
             out.append(AnyView(Label("\(subtasks.done)/\(subtasks.total)", systemImage: "checklist")))
+        }
+        if !todo.pictureSources.isEmpty {
+            out.append(AnyView(Image(systemName: "photo")))
         }
         if todo.commentCount > 0 {
             out.append(AnyView(Label("\(todo.commentCount)", systemImage: "text.bubble")))

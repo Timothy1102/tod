@@ -8,6 +8,8 @@ import Foundation
 /// from the day the file was added. Renaming or moving the note leaves the file where it is, as a move would have to
 /// rewrite the note's text too, and could then clash with an edit on another device.
 ///
+/// The pictures of todos are in `Todos/<Project>/<Todo title>/` (see `PicturedText`).
+///
 /// "File name" here means the path inside `attachments/`. Files from before this layout lie directly in it.
 public enum AttachmentPath {
     public static let directory = "attachments"
@@ -101,6 +103,13 @@ public enum AttachmentPath {
             if let name = fileName(fromSource: String(m.output.1)) { out.insert(name) }
         }
         return out
+    }
+
+    /// The attachment files a record links to: in its body, and in the comments of a todo.
+    public static func referenced(in file: RecordFile) -> Set<String> {
+        TodoComment.list(file.frontMatter["comments"]).reduce(into: referenced(inMarkdown: file.body)) {
+            $0.formUnion(referenced(inMarkdown: $1.text))
+        }
     }
 
     /// Those of the files a text mentions in any way. For deciding what may be deleted, so it accepts more than

@@ -145,7 +145,7 @@ final class EditorTextView: NSTextView, EditorHost {
 
     override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
         guard isEditable else { return false }
-        if (sender.draggingSource as AnyObject?) !== self, let inputs = attachmentInputs(from: sender.draggingPasteboard), !inputs.isEmpty,
+        if (sender.draggingSource as AnyObject?) !== self, let inputs = AttachmentInput.read(from: sender.draggingPasteboard), !inputs.isEmpty,
            let controller, controller.storeAttachment != nil {
             let index = characterIndexForInsertion(at: convert(sender.draggingLocation, from: nil))
             setSelectedRange(engine?.clamped(NSRange(location: index, length: 0)) ?? NSRange(location: index, length: 0))
@@ -153,20 +153,6 @@ final class EditorTextView: NSTextView, EditorHost {
             return true
         }
         return super.performDragOperation(sender)
-    }
-
-    /// Files (from Finder) or a picture (copied from another app) on a pasteboard.
-    func attachmentInputs(from pb: NSPasteboard) -> [AttachmentInput]? {
-        if let urls = pb.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL], !urls.isEmpty {
-            return urls.map { AttachmentInput.file($0) }
-        }
-        if pb.string(forType: .string) == nil {
-            if let png = pb.data(forType: .png) { return [.data(png, fileExtension: "png", name: nil)] }
-            if let tiff = pb.data(forType: .tiff), let rep = NSBitmapImageRep(data: tiff), let png = rep.representation(using: .png, properties: [:]) {
-                return [.data(png, fileExtension: "png", name: nil)]
-            }
-        }
-        return nil
     }
 
     // MARK: Copy and paste (Markdown on the pasteboard, so formatting survives)
@@ -193,7 +179,7 @@ final class EditorTextView: NSTextView, EditorHost {
         let pb = NSPasteboard.general
         if let md = pb.string(forType: Self.markdownType) {
             engine.insert(markdown: md, replacing: selectedRange())
-        } else if let controller, controller.storeAttachment != nil, let inputs = attachmentInputs(from: pb), !inputs.isEmpty {
+        } else if let controller, controller.storeAttachment != nil, let inputs = AttachmentInput.read(from: pb), !inputs.isEmpty {
             controller.insertAttachments(inputs)
         } else if let s = pb.string(forType: .string) {
             engine.insert(plainText: s, replacing: selectedRange())

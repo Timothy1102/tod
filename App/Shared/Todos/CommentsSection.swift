@@ -1,5 +1,6 @@
 import NotebookCore
 import NotebookData
+import NotebookEditor
 import SwiftData
 import SwiftUI
 
@@ -10,8 +11,10 @@ struct CommentsSection: View {
     let reveal: (CommentField) -> Void
     @Environment(AppModel.self) private var model
     @Query private var items: [TodoItem]
-    @State private var draft = ""
-    @State private var editing: TodoComment?
+    @State private var draft = PicturedText()
+    /// The comment being changed, and what it says by now.
+    @State private var editing: String?
+    @State private var edited = PicturedText()
     @State private var deleting: String?
     @FocusState private var writing: Bool
     @FocusState private var editFocused: Bool
@@ -23,12 +26,13 @@ struct CommentsSection: View {
     }
 
     var body: some View {
-        // The query projection only has the text, for search. Reading it here makes the view follow it.
+        // The query projection only has the text, for search, and the pictures. Reading them here makes the view follow them.
         let count = items.first?.commentCount ?? 0
-        let comments = items.first?.commentText.isEmpty == false ? (try? model.store.record(Todo.self, id: todoID))?.comments ?? [] : []
+        let _ = (items.first?.commentText, items.first?.commentPictureSources)
+        let comments = count > 0 ? (try? model.store.record(Todo.self, id: todoID))?.comments ?? [] : []
         Section {
             ForEach(comments) { comment in
-                if editing?.id == comment.id {
+                if editing == comment.id {
                     editor
                 } else {
                     row(comment)
@@ -41,19 +45,25 @@ struct CommentsSection: View {
     }
 
     private func row(_ comment: TodoComment) -> some View {
-        HStack(alignment: .top) {
-            VStack(alignment: .leading, spacing: 3) {
-                Text(comment.text)
-                    .textSelection(.enabled)
-                    .fixedSize(horizontal: false, vertical: true)
-                Group {
-                    let date = comment.created.formatted(date: .abbreviated, time: .shortened)
-                    if comment.edited == nil { Text(date) } else { Text("\(date) · Edited") }
+        let content = comment.content
+        return HStack(alignment: .top) {
+            VStack(alignment: .leading, spacing: 6) {
+                VStack(alignment: .leading, spacing: 3) {
+                    if !content.text.isEmpty {
+                        Text(content.text)
+                            .textSelection(.enabled)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Group {
+                        let date = comment.created.formatted(date: .abbreviated, time: .shortened)
+                        if comment.edited == nil { Text(date) } else { Text("\(date) · Edited") }
+                    }
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
                 }
-                .font(.caption)
-                .foregroundStyle(.secondary)
+                .accessibilityElement(children: .combine)
+                PictureThumbnails(sources: content.sources)
             }
-            .accessibilityElement(children: .combine)
             Spacer(minLength: 8)
             Menu {
                 actions(comment)
@@ -73,7 +83,7 @@ struct CommentsSection: View {
         .confirmationDialog("Delete this comment?", isPresented: Binding(get: { deleting == comment.id }, set: { if !$0 { deleting = nil } }),
                             titleVisibility: .visible) {
             Button("Delete Comment", role: .destructive) {
-                model.update(Todo.self, id: todoID) { $0.removeComment(comment.id) }
+                model.removeComment(comment, ofTodo: todoID)
             }
             Button("Cancel", role: .cancel) {}
         } message: {
@@ -84,7 +94,8 @@ struct CommentsSection: View {
     @ViewBuilder
     private func actions(_ comment: TodoComment) -> some View {
         Button("Edit", systemImage: "pencil") {
-            editing = comment
+            edited = comment.content
+            editing = comment.id
             editFocused = true
         }
         Button("Delete…", systemImage: "trash", role: .destructive) { deleting = comment.id }
@@ -92,68 +103,91 @@ struct CommentsSection: View {
 
     private var editor: some View {
         VStack(alignment: .leading, spacing: 8) {
-            TextField("Comment", text: Binding(get: { editing?.text ?? "" }, set: { editing?.text = $0 }), axis: .vertical)
+            TextField("Comment", text: $edited.text, axis: .vertical)
                 .labelsHidden()
                 .focused($editFocused)
                 #if os(macOS)
                 .onSubmit(saveEdit)
                 #endif
+            // The files stay until the change is saved, in case it is cancelled.
+            PictureThumbnails(sources: edited.sources) { source in edited.pictures.removeAll { $0.source == source } }
             HStack {
+                AddPictureButton(add: addToEdit)
                 Spacer()
                 Button("Cancel") { editing = nil }
                 Button("Save", action: saveEdit)
                     .fontWeight(.semibold)
-                    .disabled(isBlank(editing?.text ?? ""))
+                    .disabled(edited.isBlank)
             }
             .buttonStyle(.borderless)
         }
+        .takesPictures(isWriting: editFocused, add: addToEdit)
         .onAppear { editFocused = true }
         .modifier(KeepsInView(isActive: editFocused) { reveal(.editor) })
         .id(CommentField.editor)
     }
 
     private var composer: some View {
-        HStack(alignment: .bottom) {
-            // Return starts a new line on iPhone; on the Mac it adds the comment (Option-Return: new line).
-            TextField("Add comment", text: $draft, prompt: Text("Add comment"), axis: .vertical)
-                .labelsHidden()
-                .lineLimit(1...8)
-                .focused($writing)
-                #if os(macOS)
-                .onSubmit(add)
-                #endif
-            if !isBlank(draft) {
-                Button(action: add) {
-                    Image(systemName: "arrow.up.circle.fill").font(.title2)
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .bottom) {
+                // Return starts a new line on iPhone; on the Mac it adds the comment (Option-Return: new line).
+                TextField("Add comment", text: $draft.text, prompt: Text("Add comment"), axis: .vertical)
+                    .labelsHidden()
+                    .lineLimit(1...8)
+                    .focused($writing)
+                    #if os(macOS)
+                    .onSubmit(add)
+                    #endif
+                AddPictureButton(add: addToDraft)
+                if !draft.isBlank {
+                    Button(action: add) {
+                        Image(systemName: "arrow.up.circle.fill").font(.title2)
+                    }
+                    .buttonStyle(.borderless)
+                    .accessibilityLabel(Text("Add comment"))
                 }
-                .buttonStyle(.borderless)
-                .accessibilityLabel(Text("Add comment"))
             }
+            PictureThumbnails(sources: draft.sources) { source in draft.pictures.removeAll { $0.source == source } }
         }
+        .takesPictures(isWriting: writing, add: addToDraft)
         .modifier(KeepsInView(isActive: writing) { reveal(.composer) })
         // An unfinished comment is still there after closing and reopening the todo.
-        .onAppear { if draft.isEmpty { draft = model.commentDrafts[todoID] ?? "" } }
-        .onChange(of: draft) { _, new in model.commentDrafts[todoID] = new.isEmpty ? nil : new }
+        .onAppear { if draft == PicturedText() { draft = model.commentDrafts[todoID] ?? PicturedText() } }
+        .onChange(of: draft) { _, new in model.commentDrafts[todoID] = new == PicturedText() ? nil : new }
         .id(CommentField.composer)
     }
 
+    private func addToDraft(_ inputs: [AttachmentInput]) {
+        Task {
+            draft.pictures += await model.storePictures(inputs, forTodo: todoID)
+            // The todo may have been closed by now.
+            model.commentDrafts[todoID] = draft == PicturedText() ? nil : draft
+        }
+    }
+
+    private func addToEdit(_ inputs: [AttachmentInput]) {
+        Task {
+            let id = editing
+            let pictures = await model.storePictures(inputs, forTodo: todoID)
+            if editing == id { edited.pictures += pictures }
+        }
+    }
+
     private func add() {
-        guard !isBlank(draft) else { return }
-        model.update(Todo.self, id: todoID) { $0.addComment(draft) }
-        draft = ""
+        guard !draft.isBlank else { return }
+        model.update(Todo.self, id: todoID) { $0.addComment(draft.markdown) }
+        draft = PicturedText()
         #if os(iOS)
         writing = false
         #endif
     }
 
     private func saveEdit() {
-        guard let comment = editing, !isBlank(comment.text) else { return }
-        model.update(Todo.self, id: todoID) { $0.editComment(comment.id, text: comment.text) }
+        guard let id = editing, !edited.isBlank else { return }
+        let before = (try? model.store.record(Todo.self, id: todoID))?.comments.first { $0.id == id }?.content.sources ?? []
+        model.update(Todo.self, id: todoID) { $0.editComment(id, text: edited.markdown) }
+        model.checkLater(before.filter { !edited.sources.contains($0) })
         editing = nil
-    }
-
-    private func isBlank(_ text: String) -> Bool {
-        text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 }
 

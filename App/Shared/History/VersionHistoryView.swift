@@ -129,7 +129,7 @@ struct VersionHistoryView: View {
         switch path.kind {
         case .note where LockedText.isLocked(file.body): text = String(localized: "Locked")
         case .note: text = PlainText.preview(markdown: file.body, title: title, maxLength: 120)
-        default: text = file.body.split(separator: "\n").first.map(String.init) ?? ""
+        default: text = PicturedText(markdown: file.body).text.split(separator: "\n").first.map(String.init) ?? ""
         }
         return text.isEmpty ? title : "\(title) — \(text)"
     }

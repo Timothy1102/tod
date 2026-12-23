@@ -102,7 +102,7 @@ public enum TidyExport {
         if !loose.isEmpty {
             var text = "# Todos\n"
             text += todoSections(loose, depth: 0)
-            out.append(ExportedFile(path: todosFile, data: Data(text.utf8)))
+            out.append(ExportedFile(path: todosFile, data: Data(rewriteAttachmentLinks(text, depth: 0).utf8)))
         }
         return out
     }

@@ -67,7 +67,7 @@ SwiftUI views ──@Query──▶ *Item projections ◀─┐
 
 - Each type in `Records.swift` is a `NotebookRecord` that maps to a `RecordFile` (front matter + body). Decoding is tolerant, and unknown front-matter keys are kept in `extra`: files are also edited by hand, by other tools and by other versions of the app.
 - File names are stable IDs. Deleting sets a `deleted` tombstone (this is Recently Deleted); files are removed 30 days later.
-- Attachments are the exception to stable IDs as names: `attachments/<Notebook>/<Note title>/<name>-<random>.<ext>` (`AttachmentPath`). The path is a hint from the day the file was added and never follows the note. In a locked note the file name must say nothing.
+- Attachments are the exception to stable IDs as names: `attachments/<Notebook>/<Note title>/<name>-<random>.<ext>` (`AttachmentPath`). Pictures of todos are in `attachments/Todos/<Project>/<Todo title>/`. The path is a hint from the day the file was added and never follows the note. In a locked note the file name must say nothing.
 - Dates without a time are `LocalDate`/`PlanDate`, not `Date`, so they don't shift between time zones. Manual order is a `FractionalIndex` string, so a move rewrites one file.
 - Some IDs are derived so that two devices making the same record agree: daily notes and the next occurrence of a repeating todo.
 - `NotebookManifest.format` (`SyncEngine.swift`) goes up only when older versions would damage the data; they then refuse to sync.
@@ -77,6 +77,7 @@ SwiftUI views ──@Query──▶ *Item projections ◀─┐
 - Change an existing record with `IndexStore.update(_:id:)`, or `AppModel.update`, which also shows errors. It re-reads the record and changes only what the closure touches. Saving a copy held by a view can overwrite a field another device has just changed.
 - `IndexStore.save` is the one entry point for local edits and has consequences: it stamps `updated`, marks the record dirty, takes a history snapshot if one is due, rewrites the projection, keeps linked checklist lines and todos in step (`Linking.swift`), makes the next occurrence of a repeating todo (`Repeating.swift`), and calls `onLocalChange`, from which `AppModel` schedules sync, reminders, widgets and Spotlight. Changes arriving by sync skip the linking and repeating steps, because the other device already did them.
 - Read and write note text with `readableText(of:)` and `setText(_:ofNote:)`, never through `body`: in a locked note that is ciphertext. Nothing derived from a locked note's text may reach the index, search, Spotlight, widgets, Shortcuts or the tidy export.
+- A todo's `body` and a comment's `text` may end in picture lines. Read and write them through `PicturedText` (`Todo.notes`, `TodoComment.content`), so that text shown or edited is without them.
 - Edits of several records go in `Operations.swift`. User actions with Undo and a toast are in `AppModel` and `TodoMoves.swift`; menus, drag and drop, the board and shortcuts all call the same ones.
 
 ### Index models (`Models.swift`)

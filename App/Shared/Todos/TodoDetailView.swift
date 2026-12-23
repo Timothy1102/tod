@@ -44,6 +44,7 @@ struct TodoDetailView: View {
     @Query private var items: [TodoItem]
     @Query(filter: #Predicate<ProjectItem> { $0.deletedAt == nil }) private var projects: [ProjectItem]
     @FocusState private var titleFocused: Bool
+    @FocusState private var notesFocused: Bool
     @State private var ownHistory = false
     /// The dialog's bar opens it too.
     private let history: Binding<Bool>?
@@ -137,10 +138,15 @@ struct TodoDetailView: View {
                     }
                     .font(Self.titleFont)
                 }
-                DraftText(value: todo.notes, prompt: "Notes", style: .multiline) { new in
-                    model.update(Todo.self, id: todoID) { $0.body = new }
+                HStack(alignment: .firstTextBaseline) {
+                    DraftText(value: todo.notes, prompt: "Notes", style: .multiline, focus: $notesFocused) { new in
+                        model.update(Todo.self, id: todoID) { $0.notes.text = new }
+                    }
+                    .lineLimit((isCompact ? 1 : 3)...)
+                    AddPictureButton { model.addPictures($0, toNotesOf: todoID) }
                 }
-                .lineLimit((isCompact ? 1 : 3)...)
+                .takesPictures(isWriting: notesFocused) { model.addPictures($0, toNotesOf: todoID) }
+                PictureThumbnails(sources: todo.pictureSources) { model.removePicture($0, fromNotesOf: todoID) }
                 LinksInText(text: todo.notes)
                 if let noteID = todo.sourceNoteID {
                     SourceNoteButton(noteID: noteID) { openSourceNote(noteID) }

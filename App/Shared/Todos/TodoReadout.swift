@@ -22,11 +22,12 @@ struct TodoReadout: View {
             if !todo.reminders.isEmpty { field("Reminders", Text(todo.reminders.map(\.label).joined(separator: "\n"))) }
         }
         .font(.callout)
-        let notes = todo.body.trimmingCharacters(in: .whitespacesAndNewlines)
+        let notes = todo.notes.text.trimmingCharacters(in: .whitespacesAndNewlines)
         if !notes.isEmpty {
             Text(notes).textSelection(.enabled)
-            LinksInText(text: todo.body)
+            LinksInText(text: notes)
         }
+        PictureThumbnails(sources: todo.notes.sources)
         if !subtasks.isEmpty {
             Text("Subtasks").font(.headline)
             ForEach(subtasks) { sub in
@@ -43,7 +44,9 @@ struct TodoReadout: View {
             Text("Comments").font(.headline)
             ForEach(todo.comments) { comment in
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(comment.text).textSelection(.enabled)
+                    let content = comment.content
+                    if !content.text.isEmpty { Text(content.text).textSelection(.enabled) }
+                    PictureThumbnails(sources: content.sources)
                     Text(comment.created.formatted(date: .abbreviated, time: .shortened)).font(.caption).foregroundStyle(.secondary)
                 }
             }

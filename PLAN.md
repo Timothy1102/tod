@@ -109,6 +109,7 @@ Legend: **MVP** = needed before you can use it daily. **v1** = soon after. **Lat
 | Projects (a list of todos with its own notes, deadline, progress ring) | MVP |
 | Subtasks (simple checklist inside a todo) | MVP |
 | Comments: dated remarks on a todo or subtask, with edit and delete | Built |
+| Images in the notes and comments of a todo | Built |
 | Manual drag-to-reorder; overdue highlighting; swipe actions (complete, schedule, delete) | MVP |
 | **Natural-language quick add**: `Call the bank tomorrow 5pm !high #finance` → parsed into fields, with live preview chips | MVP |
 | Recurring todos (daily / weekly on chosen days / monthly / yearly / "N days after completion") | v1 |
@@ -308,6 +309,7 @@ Notebook/
 │   ├── keys/<id>.json           # the key of locked notes, encrypted with their password
 │   └── settings.json            # settings that should follow you (accent colour, note font, …)
 └── attachments/<Notebook>/<Note title>/<name>-<random>.<ext>   # images and files; written once, never modified
+                                 # (pictures of todos: Todos/<Project>/<Todo title>/)
                                  # (<id>.<ext>.locked if encrypted; before December 2026 all were attachments/<id>.<ext>)
 ```
 
@@ -379,6 +381,8 @@ comments:                    # only when there are any
 section: 3B9F…               # board section; only when it is in one
 ---
 Ask about the transfer limit.
+
+![](../attachments/Todos/Bank/Call-the-bank/2026-12-23-143d138a.png)
 ```
 
 Details that matter:
@@ -386,6 +390,7 @@ Details that matter:
 - **IDs are UUIDs generated on the device**, stable forever, used in deep links and references.
 - **Date-only values are stored as `2026-12-21`, not as an instant.** A deadline of "21 December" must not shift when you travel.
 - **Comments merge one by one** (by `id`), so comments written on two offline devices are all kept. An edited one also has `edited`. The next occurrence of a repeating todo starts without comments.
+- **Pictures** in the notes and in the `text` of a comment are Markdown image lines below the text, as in a note (`PicturedText`). The text is edited as plain text, so the app shows the pictures apart from it, and leaves them out of search, Spotlight and Apple Reminders. Files that were added or taken out are checked at the next launch, and deleted if nothing uses them.
 - **`order` is a fractional index**, so reordering one item rewrites one file.
 
 ### 6.4 In-memory document model

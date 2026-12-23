@@ -153,6 +153,9 @@ public final class TodoItem {
     public var commentCount: Int = 0
     /// The comments' text, one after the other, for search.
     public var commentText: String = ""
+    /// The links to the pictures in the notes and in the comments, one per line. `notes` and `commentText` are without them.
+    var pictures: String = ""
+    var commentPictures: String = ""
     /// The board section; may name one that is gone.
     public var sectionID: String?
 
@@ -181,14 +184,20 @@ public final class TodoItem {
         deletedAt = t.deleted
         created = t.created
         updated = t.updated
-        notes = t.body
+        let content = t.notes, comments = t.comments.map(\.content)
+        notes = content.text
+        pictures = content.sources.joined(separator: "\n")
         sourceNoteID = t.source?.note
         sourceAnchor = t.source?.block
         repeats = t.repeats != nil
         commentCount = t.comments.count
-        commentText = t.comments.map(\.text).joined(separator: "\n")
+        commentText = comments.map(\.text).filter { !$0.isEmpty }.joined(separator: "\n")
+        commentPictures = comments.flatMap(\.sources).joined(separator: "\n")
         sectionID = t.section
     }
+
+    public var pictureSources: [String] { pictures.split(separator: "\n").map(String.init) }
+    public var commentPictureSources: [String] { commentPictures.split(separator: "\n").map(String.init) }
 
     public var status: TodoStatus { TodoStatus(rawValue: statusRaw) ?? .todo }
     public var priority: Priority { Priority(rawValue: priorityRaw) ?? .none }

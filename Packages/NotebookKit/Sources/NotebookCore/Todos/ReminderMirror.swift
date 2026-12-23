@@ -49,7 +49,7 @@ extension Todo {
     /// What its mirrored reminder shows.
     public func mirrored(calendar: Calendar = .current, defaultTime: LocalTime = LocalTime(hour: 9, minute: 0)) -> MirrorTodo {
         let alarms = Array(Set(reminderDates(calendar: calendar, defaultTime: defaultTime).compactMap { $0 })).sorted()
-        let firstLines = body.split(separator: "\n", omittingEmptySubsequences: false).prefix(20).joined(separator: "\n")
+        let firstLines = notes.text.split(separator: "\n", omittingEmptySubsequences: false).prefix(20).joined(separator: "\n")
         return MirrorTodo(id: id, title: title, notes: firstLines.trimmingCharacters(in: .whitespacesAndNewlines),
                           isOpen: status.isOpen, due: deadline ?? start, alarms: alarms)
     }

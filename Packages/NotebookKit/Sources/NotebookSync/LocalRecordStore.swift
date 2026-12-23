@@ -194,20 +194,22 @@ public actor InMemoryRecordStore: LocalRecordStore {
     }
 
     public func attachments(of path: RecordPath) -> Set<String> {
-        texts(of: path).reduce(into: []) { $0.formUnion(AttachmentPath.referenced(inMarkdown: $1)) }
+        contents(of: path).reduce(into: []) { $0.formUnion(AttachmentPath.referenced(in: $1)) }
     }
 
     public func unusedAttachments(among names: Set<String>) -> Set<String>? {
         var left = names
-        for text in records.keys.flatMap(texts) {
-            if LockedText.isLocked(text) { return nil }
-            left.subtract(AttachmentPath.mentioned(left, in: text))
+        for path in records.keys {
+            for file in contents(of: path) {
+                if LockedText.isLocked(file.body) { return nil }
+                left.subtract(AttachmentPath.mentioned(left, in: RecordCodec.encodeString(file, kind: path.kind)))
+            }
         }
         return left
     }
 
-    private func texts(of path: RecordPath) -> [String] {
-        (records[path].map { [$0.content.body] } ?? []) + versions.filter { $0.path == path }.map(\.content.body)
+    private func contents(of path: RecordPath) -> [RecordFile] {
+        (records[path].map { [$0.content] } ?? []) + versions.filter { $0.path == path }.map(\.content)
     }
 
     public func saveVersion(_ path: RecordPath, content: RecordFile, reason: VersionReason, date: Date) {

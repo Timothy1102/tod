@@ -33,6 +33,8 @@
 	</array>
 	<key>CFBundleVersion</key>
 	<string>$(CURRENT_PROJECT_VERSION)</string>
+	<key>NSCameraUsageDescription</key>
+	<string>Tod takes photos to put into your notes and todos.</string>
 	<key>NSFaceIDUsageDescription</key>
 	<string>Tod checks that it’s you before it lets you replace a forgotten password for your locked notes.</string>
 	<key>NSRemindersFullAccessUsageDescription</key>

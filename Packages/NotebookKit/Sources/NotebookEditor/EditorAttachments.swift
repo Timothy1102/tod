@@ -8,14 +8,6 @@ import UIKit
 import AppKit
 #endif
 
-/// What the app hands the editor to add as an attachment.
-public enum AttachmentInput: Sendable {
-    /// Bytes (a pasted or photographed image). `name` is shown for files.
-    case data(Data, fileExtension: String, name: String?)
-    /// A file to copy in (dropped, picked, pasted from Finder).
-    case file(URL)
-}
-
 /// Something the user clicked or tapped in a note.
 public enum EditorLink: Equatable, Sendable {
     /// A link to another note (`../notes/<id>.md`).
@@ -124,6 +116,8 @@ final class AttachmentImages: @unchecked Sendable {
         }
     }
 
+    /// Pictures are decoded at no more than this many pixels on the long side.
+    private let maxPixels: Int
     private let lock = NSLock()
     private var images: [String: PlatformImage] = [:]
     private var states: [String: State] = [:]
@@ -136,6 +130,9 @@ final class AttachmentImages: @unchecked Sendable {
     nonisolated(unsafe) var accent: PlatformColor = .systemBlue
     /// Called on the main thread with a source whose picture (or state) changed.
     var onChange: (@MainActor (String) -> Void)?
+
+    /// The default is plenty for any screen.
+    init(maxPixels: Int = 2400) { self.maxPixels = maxPixels }
 
     func setResolver(_ r: @escaping @Sendable (String) -> URL?) {
         lock.withLock {
@@ -205,7 +202,7 @@ final class AttachmentImages: @unchecked Sendable {
             data = try? Data(contentsOf: u)
         }
         let open = lock.withLock { self.open }
-        guard let data = data.flatMap(open), let image = Self.decode(data) else {
+        guard let data = data.flatMap(open), let image = Self.decode(data, maxPixels: maxPixels) else {
             finish(source, image: nil, state: .missing)
             return
         }
@@ -222,13 +219,13 @@ final class AttachmentImages: @unchecked Sendable {
         }
     }
 
-    /// Decoded at no more than 2400 pixels on the long side (plenty for any screen), oriented, at 2× scale.
-    static func decode(_ data: Data) -> PlatformImage? {
+    /// Oriented, at 2× scale.
+    static func decode(_ data: Data, maxPixels: Int) -> PlatformImage? {
         guard let src = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
         let options: [CFString: Any] = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
             kCGImageSourceCreateThumbnailWithTransform: true,
-            kCGImageSourceThumbnailMaxPixelSize: 2400,
+            kCGImageSourceThumbnailMaxPixelSize: maxPixels,
         ]
         guard let cg = CGImageSourceCreateThumbnailAtIndex(src, 0, options as CFDictionary) else { return nil }
         #if canImport(UIKit)

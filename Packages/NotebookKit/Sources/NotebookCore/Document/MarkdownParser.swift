@@ -24,6 +24,9 @@ public enum MarkdownParser {
         var parser = InlineParser(source)
         return parser.run()
     }
+
+    /// The image or file on a line that holds nothing else.
+    static func attachment(onLine line: String) -> Block.Kind? { BlockParser.attachment(line) }
 }
 
 // MARK: - Blocks

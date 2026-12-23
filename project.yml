@@ -68,6 +68,7 @@ targets:
         NotebookAppGroup: $(NOTEBOOK_APP_GROUP)
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSCameraUsageDescription: Tod takes photos to put into your notes and todos.
         NSFaceIDUsageDescription: Tod checks that it’s you before it lets you replace a forgotten password for your locked notes.
         NSRemindersFullAccessUsageDescription: Tod copies todos that have reminders into a list in Reminders, so their alerts reach all your devices, and completes a todo when you complete its reminder.
         # iOS: opportunistic background refresh (sync, widgets).

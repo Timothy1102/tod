@@ -126,6 +126,21 @@ final class AppModel {
         get { Set(UserDefaults.standard.stringArray(forKey: "uncheckedAttachments") ?? []) }
         set { UserDefaults.standard.set(newValue.sorted(), forKey: "uncheckedAttachments") }
     }
+    /// Pictures added to todos or taken out of them. They may be in a comment that is never sent, or come back with Undo,
+    /// so whether something uses them is checked when the app starts the next time.
+    private static let looseAttachmentsKey = "looseAttachments"
+
+    /// - Parameter sources: links as they are in the text.
+    func checkLater(_ sources: [String]) {
+        guard !sources.isEmpty else { return }
+        let known = UserDefaults.standard.stringArray(forKey: Self.looseAttachmentsKey) ?? []
+        UserDefaults.standard.set(Set(known + sources.compactMap(AttachmentPath.fileName)).sorted(), forKey: Self.looseAttachmentsKey)
+    }
+
+    private func checkLooseAttachments() {
+        uncheckedAttachments.formUnion(UserDefaults.standard.stringArray(forKey: Self.looseAttachmentsKey) ?? [])
+        UserDefaults.standard.removeObject(forKey: Self.looseAttachmentsKey)
+    }
     /// A sync pass stopped because this many records vanished from the folder at once; waits for the user.
     var massDeletion: Int?
     /// The user chose to keep records that vanished from the folder: automatic passes stop until
@@ -170,7 +185,7 @@ final class AppModel {
     /// Folder and tag counts for the sidebar and the tag fields.
     var stats = AppModel.savedStats()
     /// Comments being written, by todo, so closing the todo doesn't lose them.
-    @ObservationIgnored var commentDrafts: [String: String] = [:]
+    @ObservationIgnored var commentDrafts: [String: PicturedText] = [:]
     @ObservationIgnored var statsTask: Task<Void, Never>?
     /// Keeps the keys of locked notes, for a forgotten password (Locking/AppModel+Locking.swift).
     @ObservationIgnored let noteKeychain = NoteKeychain(service: (Bundle.main.bundleIdentifier ?? AppConfig.indexName) + ".locked-notes")
@@ -204,6 +219,7 @@ final class AppModel {
             await self?.handleNotification(action, todoID: todoID, rule: rule)
         }
         refreshAppearance()
+        checkLooseAttachments()
         openSavedFolder()
         openBackupFolder()
         startIntegrations()
@@ -456,7 +472,7 @@ extension AppModel {
         if let p = todo.project, let project = try? store.record(Project.self, id: p), !project.title.isEmpty {
             parts.append(project.title)
         }
-        if parts.isEmpty, let line = todo.body.split(separator: "\n").first {
+        if parts.isEmpty, let line = todo.notes.text.split(separator: "\n").first {
             parts.append(String(line.prefix(120)))
         }
         return .init(title: todo.title.orUntitled(), body: parts.joined(separator: " · "))

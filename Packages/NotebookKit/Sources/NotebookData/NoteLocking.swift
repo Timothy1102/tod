@@ -209,13 +209,21 @@ extension IndexStore {
         return AttachmentPath.directory(notebooks: notebooks, title: note.title, created: LocalDate(note.created))
     }
 
+    /// The same for the pictures of a todo, in its notes and comments. A subtask's are with those of its todo.
+    public func attachmentDirectory(ofTodo id: String) throws -> String {
+        guard var todo = try record(Todo.self, id: id) else { return "" }
+        if let parent = try todo.parent.flatMap({ try record(Todo.self, id: $0) }) { todo = parent }
+        let project = try todo.project.flatMap { try record(Project.self, id: $0)?.title }
+        return AttachmentPath.directory(notebooks: ["Todos"] + (project.map { [$0] } ?? []), title: todo.title, created: LocalDate(todo.created))
+    }
+
     /// The attachments a record links to, now or in an earlier version, as far as they can be read.
     public func attachments(of path: RecordPath) throws -> Set<String> {
         guard let current = try record(path)?.content else { return [] }
         let key = RecordEntry.key(path)
         let versions = try context.fetch(FetchDescriptor<RecordVersion>(predicate: #Predicate { $0.key == key }))
             .compactMap { try? RecordCodec.decode($0.content, kind: path.kind) }
-        return ([current] + versions).reduce(into: []) { $0.formUnion(AttachmentPath.referenced(inMarkdown: readable($1).body)) }
+        return ([current] + versions).reduce(into: []) { $0.formUnion(AttachmentPath.referenced(in: readable($1))) }
     }
 
     /// Those of the files that no record mentions any more, now or in an earlier version, so they can go.

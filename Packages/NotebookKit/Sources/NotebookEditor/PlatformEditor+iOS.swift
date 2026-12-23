@@ -177,19 +177,8 @@ final class EditorTextView: UITextView, EditorHost {
         if let data = pb.data(forPasteboardType: Self.markdownType), let md = String(data: data, encoding: .utf8) {
             engine.insert(markdown: md, replacing: selectedRange)
         } else if pb.hasImages, !pb.hasStrings, controller?.storeAttachment != nil {
-            // A copied picture becomes an image in the note (stored in attachments/), in its own format.
-            let types: [(UTType, String)] = [(.heic, "heic"), (.jpeg, "jpg"), (.png, "png"), (.gif, "gif")]
-            let images: [AttachmentInput] = pb.items.compactMap { item in
-                for (type, ext) in types {
-                    if let data = item[type.identifier] as? Data { return .data(data, fileExtension: ext, name: nil) }
-                }
-                if let image = item[UTType.image.identifier] as? UIImage ?? item.values.compactMap({ $0 as? UIImage }).first,
-                   let data = image.jpegData(compressionQuality: 0.9) {
-                    return .data(data, fileExtension: "jpg", name: nil)
-                }
-                return nil
-            }
-            controller?.insertAttachments(images)
+            // A copied picture becomes an image in the note (stored in attachments/).
+            controller?.insertAttachments(AttachmentInput.images(from: pb))
         } else if let s = pb.string {
             engine.insert(plainText: s, replacing: selectedRange)
         }
@@ -581,20 +570,9 @@ final class EditorCoordinator: NSObject, UITextViewDelegate, NSTextStorageDelega
         Task { @MainActor [weak self] in
             var inputs: [AttachmentInput] = []
             for provider in providers {
-                if let input = await Self.load(provider) { inputs.append(input) }
+                if let input = await AttachmentInput.image(from: provider) { inputs.append(input) }
             }
             self?.controller.insertAttachments(inputs)
-        }
-    }
-
-    /// An image from the photo library, in its own format (HEIC, JPEG, PNG, …).
-    private static func load(_ provider: NSItemProvider) async -> AttachmentInput? {
-        let type = provider.registeredContentTypes.first { $0.conforms(to: .image) } ?? .jpeg
-        let ext = type.preferredFilenameExtension ?? "jpg"
-        return await withCheckedContinuation { continuation in
-            _ = provider.loadDataRepresentation(for: type) { data, _ in
-                continuation.resume(returning: data.map { AttachmentInput.data($0, fileExtension: ext, name: nil) })
-            }
         }
     }
 

@@ -66,6 +66,42 @@ struct AttachmentCleanupTests {
         #expect(files.isEmpty)
     }
 
+    @Test func picturesOfATodoGoWithIt() async throws {
+        for name in ["notes.png", "comment.png"] { try addFile(name) }
+        var todo = Todo(title: "Gone")
+        try store.save(todo)
+        try store.update(Todo.self, id: todo.id) { $0.notes = PicturedText(pictures: [.init(source: "../attachments/notes.png")]) }
+        try store.update(Todo.self, id: todo.id) { $0.addComment("![](../attachments/comment.png)") }
+        todo = try #require(try store.record(Todo.self, id: todo.id))
+        // Used by a comment, so a note that also had it doesn't take it along.
+        let copy = try note("Copy", "comment.png")
+        try store.trash(Note.self, id: copy.id)
+        try await engine.sync(purging: [copy.path])
+        #expect(files == ["comment.png", "notes.png"])
+
+        try store.trashTodo(id: todo.id)
+        try await engine.sync(purging: [todo.path])
+        #expect(files.isEmpty)
+    }
+
+    @Test func aPictureTakenOutIsDeletedOnceNothingUsesIt() async throws {
+        for name in ["kept.png", "gone.png"] { try addFile(name) }
+        try store.save(Todo(title: "T", body: "![](../attachments/kept.png)\n"))
+        let report = try await engine.sync(checking: ["kept.png", "gone.png"])
+        #expect(report.removedAttachments == ["gone.png"])
+        #expect(files == ["kept.png"])
+    }
+
+    @Test func picturesOfATodoAreFiledUnderItsProject() throws {
+        let project = Project(title: "House: roof")
+        try store.save(project)
+        let todo = Todo(title: "Call Huế", project: project.id), sub = Todo(title: "Ask", parent: todo.id)
+        try store.save(todo)
+        try store.save(sub)
+        #expect(try store.attachmentDirectory(ofTodo: todo.id) == "Todos/House-roof/Call-Huế")
+        #expect(try store.attachmentDirectory(ofTodo: sub.id) == "Todos/House-roof/Call-Huế")
+    }
+
     @Test func filesUsedElsewhereStay() async throws {
         let gone = try note("Gone", "note.png", "trash.png", "todo.png", "old.png", "titled.png", "own.png")
         _ = try note("Live", "note.png")

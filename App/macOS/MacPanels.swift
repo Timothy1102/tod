@@ -20,6 +20,17 @@ enum MacPanels {
         return panel.runModal() == .OK ? panel.url : nil
     }
 
+    static func chooseImages() -> [URL] {
+        let panel = NSOpenPanel()
+        panel.title = String(localized: "Add Image")
+        panel.message = String(localized: "Choose images to add to the todo.")
+        panel.prompt = String(localized: "Add")
+        panel.allowsMultipleSelection = true
+        panel.allowedContentTypes = [.image]
+        NSApp.activate()
+        return panel.runModal() == .OK ? panel.urls : []
+    }
+
     static func chooseImportSources() -> [URL] {
         let panel = NSOpenPanel()
         panel.title = String(localized: "Import Markdown Files")
