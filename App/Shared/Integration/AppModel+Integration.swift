@@ -55,6 +55,7 @@ extension AppModel {
     /// The index was emptied (rebuild, another folder): forget what was handed to the system.
     func indexWasErased() {
         closeLockedNotes()
+        spotlightDay = nil
         Task { try? await spotlight.reset() }
     }
 
@@ -111,8 +112,12 @@ extension AppModel {
 
     // MARK: - Spotlight
 
+    /// Reads every note and todo, so only if something changed since the last time.
     func updateSpotlight() async {
-        guard hasFolder else { return }
+        let today = LocalDate.today()
+        guard hasFolder, spotlightDay != today else { return }
+        // Before reading: what changes from here on is for the next time.
+        spotlightDay = today
         let notes = (try? store.context.fetch(FetchDescriptor<NoteItem>(predicate: #Predicate { $0.deletedAt == nil }))) ?? []
         let todos = (try? store.context.fetch(FetchDescriptor<TodoItem>(predicate: #Predicate { $0.deletedAt == nil }))) ?? []
         var records = notes.map {
@@ -124,7 +129,11 @@ extension AppModel {
             if !t.isOpen { text = String(localized: "Completed") + (text.isEmpty ? "" : "\n" + text) }
             return SpotlightRecord(key: "todo/\(t.recordID)", title: t.title.orUntitled(), text: text, keywords: t.tagNames, updated: t.updated)
         }
-        try? await spotlight.update(records)
+        do {
+            try await spotlight.update(records)
+        } catch {
+            spotlightDay = nil
+        }
     }
 
     // MARK: - Widgets

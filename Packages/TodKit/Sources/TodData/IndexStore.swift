@@ -71,6 +71,14 @@ public final class IndexStore: LocalRecordStore {
         for part in parts { try? files.removeItem(at: part) }
     }
 
+    /// Forgets the older part of SwiftData's log of changes. It is there for apps that read it. This one doesn't, and
+    /// nothing else ever shortens it: it had grown to a quarter of the database in two days.
+    ///
+    /// Call it off the main actor.
+    public nonisolated static func trimChangeLog(of container: ModelContainer, before date: Date) throws {
+        try ModelContext(container).deleteHistory(HistoryDescriptor<DefaultHistoryTransaction>(predicate: #Predicate { $0.timestamp < date }))
+    }
+
     // MARK: - UI-facing API
 
     /// Saves a record edited in the UI: stamps `updated`, marks it dirty, refreshes projections.

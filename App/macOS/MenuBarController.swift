@@ -72,6 +72,7 @@ final class MenuBarController: NSObject, NSWindowDelegate {
         panel.makeKeyAndOrderFront(nil)
         statusItem.button?.highlight(true)
         startMonitors()
+        model.keepSyncing()
     }
 
     func hide() {
@@ -83,7 +84,7 @@ final class MenuBarController: NSObject, NSWindowDelegate {
         // Text fields save 0.4 s after the last key.
         Task {
             try? await Task.sleep(for: .milliseconds(500))
-            await model.syncNow(automatic: true)
+            await model.writePendingChanges()
         }
     }
 

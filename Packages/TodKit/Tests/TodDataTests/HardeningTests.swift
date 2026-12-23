@@ -267,6 +267,33 @@ struct HardeningTests {
 }
 
 extension HardeningTests {
+    @Test func oldPartOfTheChangeLogIsForgotten() async throws {
+        let (root, _) = try tempFolder()
+        defer { try? FileManager.default.removeItem(at: root) }
+        // SwiftData keeps the log for databases on disk only.
+        let store = IndexStore(container: try IndexStore.makeContainer(name: "log", folder: root))
+        let note = Note(title: "First")
+        try store.save(note)
+        try await Task.sleep(for: .milliseconds(20))
+        let between = Date.now
+        try await Task.sleep(for: .milliseconds(20))
+        try store.update(Note.self, id: note.id) { $0.title = "Second" }
+
+        func log() throws -> [DefaultHistoryTransaction] {
+            try ModelContext(store.container).fetchHistory(HistoryDescriptor<DefaultHistoryTransaction>())
+        }
+        #expect(try log().contains { $0.timestamp < between })
+        let recent = try log().filter { $0.timestamp >= between }.count
+        #expect(recent > 0)
+
+        try IndexStore.trimChangeLog(of: store.container, before: between)
+        #expect(try log().count == recent)
+        #expect(try store.record(Note.self, id: note.id)?.title == "Second")
+        // Saving goes on as before.
+        try store.update(Note.self, id: note.id) { $0.title = "Third" }
+        #expect(try store.record(Note.self, id: note.id)?.title == "Third")
+    }
+
     @Test func staleProjectionsAreRecomputedOnce() throws {
         let store = try makeStore()
         let note = Note(title: "N", body: "call \\*\\*the\\*\\* bank\n")

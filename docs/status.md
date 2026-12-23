@@ -37,6 +37,37 @@ Measured in December 2026 on the development Mac, optimised build, 5,000 notes. 
 A search reads the newest 100 matches (title matches first) and says so when there are more. The first sync of
 7,000 files takes about 15 s. iPhone hardware has not been measured.
 
+### Work done in the background (December 2026)
+
+Measured with a scripted copy of the Mac app, optimised build, 5,000 notes and 2,000 todos, once before and once after
+the changes below. CPU time; single runs vary by about 10 %.
+
+| | Before | After |
+|---|---|---|
+| The first 8 s after launch | 6.4–6.7 s | 4.0 s |
+| Switching lists 12 times | 5.7 s | 3.1 s |
+| Editing 8 todos | 29 s | 22 s |
+| Saving a note 10 times | 7.2 s | 5.1 s |
+| Opening and closing the popup 5 times | 6.4 s | 1.9 s |
+| A minute in the background | 2.4 s | 0.1 s |
+| Popup, first opening | 311 ms | 134 ms |
+
+With 20 notes and 39 todos most of these were small before, too: the whole script takes 6.4 s instead of 7.0 s, with 11 sync
+passes instead of 24. **Not better:** the time to the first list (~0.7 s with the small library, of which the app's
+own setup is a small part, and ~1.2 s with the large one), and memory (75 MB after launch with the small library, was 81 MB;
+no clear difference in use). The popup, which is kept ready, takes about 12 MB of it.
+
+What changed: the app's own writes no longer start another sync pass; on the Mac a pass runs every 5 minutes while another
+app is in front (every 30 s in front, or after a failed pass; changes in the folder are still noticed at once); closing the
+popup or leaving the app syncs only if there is something to write; the sync symbol shows a pass only if it takes longer than 2 s or
+you asked for it; reminders and Spotlight are updated once at launch, and Spotlight only after a change; the storage
+figures are added up a minute after the last change; SwiftData's log of changes is kept for a week; sorting reads each
+value once; only rows that show something else are drawn again. The release build is stripped of its symbols (the Mac
+program is 8 MB, was 20 MB).
+
+Tested with unit tests (one with the real folder watcher), the scripted Mac app, and on the iPhone 13 simulator
+(completing, renaming and moving a todo in a list). **Not tried:** by hand on the Mac, an iCloud Drive folder, two real devices, an iPhone.
+
 ## Phase 0 checks still to do on real devices
 
 The full list, with expected results, is in [docs/sync-checklist.md](sync-checklist.md). The device setup:

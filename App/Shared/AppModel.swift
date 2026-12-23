@@ -6,6 +6,9 @@ import TodServices
 import TodShared
 import TodSync
 import Observation
+#if os(macOS)
+import AppKit
+#endif
 
 /// Build-specific settings. Debug builds use their own index and their own folder so
 /// experiments never touch real notes (PLAN.md 7.5).
@@ -55,8 +58,20 @@ enum AppConfig {
 
     /// Idle time after the last edit before files are written.
     static let writeDebounce: Duration = .milliseconds(1500)
-    /// Rescan interval while the app is in the foreground.
+    /// Rescan interval while the app is in front.
     static let periodicSync: Duration = .seconds(30)
+    /// On the Mac, while another app is in front. The folder watcher reports changes at once; this is for those it misses.
+    static let periodicSyncBehind: Duration = .seconds(300)
+    /// Coming to the front doesn't start another pass this soon after the last one.
+    static let recentSync: Duration = .seconds(5)
+    /// A pass that takes longer than this is shown. (One that finds nothing among 7,000 files takes a second.)
+    static let quietSync: Duration = .seconds(2)
+    /// Reminders and Spotlight are updated after the first pass, but no later than this after the start.
+    static let launchDelay: Duration = .seconds(5)
+    /// Wait after the last change before the room everything takes is added up again: that looks at every file.
+    static let storageDelay: Duration = .seconds(60)
+    /// How much of SwiftData's log of changes is kept.
+    static let changeLogAge: TimeInterval = 7 * 24 * 3600
     /// When reminders on date-only todos fire.
     static let defaultReminderTime = LocalTime(hour: 9, minute: 0)
     /// How long a just-completed todo stays in its list before it leaves.
@@ -177,13 +192,19 @@ final class AppModel {
     @ObservationIgnored private var watcher: FolderWatcher?
     @ObservationIgnored private var debounce: Task<Void, Never>?
     @ObservationIgnored private var periodic: Task<Void, Never>?
+    /// A pass is under way. `status` says so only if it takes a while, or was asked for.
+    @ObservationIgnored private var isSyncing = false
+    @ObservationIgnored private var lastSyncStart: ContinuousClock.Instant?
     @ObservationIgnored private var syncRequestedWhileRunning = false
+    @ObservationIgnored private var changeLogTrimmed: Date?
     @ObservationIgnored private var reminderUpdate: Task<Void, Never>?
     @ObservationIgnored let backupBookmark = FolderBookmark(defaultsKey: AppConfig.backupBookmarkKey)
     @ObservationIgnored var backupAccess: FolderBookmark.Access?
     @ObservationIgnored var backupTask: Task<Void, Never>?
     @ObservationIgnored lazy var spotlight = SpotlightIndexer(
         name: AppConfig.indexName, stateURL: AppConfig.supportDirectory.appending(path: "Spotlight-\(AppConfig.indexName).json"))
+    /// The day Spotlight was last brought up to date, as some of its texts say "Tomorrow". Nil once something changed.
+    @ObservationIgnored var spotlightDay: LocalDate?
     @ObservationIgnored lazy var remindersMirror = makeRemindersMirror()
     @ObservationIgnored var drainingInbox = false
     /// Folder and tag counts for the sidebar and the tag fields.
@@ -214,7 +235,8 @@ final class AppModel {
         _ = try? store.reprojectIfNeeded(key: "projectionVersion.\(AppConfig.indexName)")
         store.onLocalChange = { [weak self] in
             guard let self else { return }
-            pendingChanges = store.dirtyCount
+            countPendingChanges()
+            spotlightDay = nil
             scheduleSync(after: AppConfig.writeDebounce)
             scheduleReminderUpdate()
             refreshStats()
@@ -228,7 +250,8 @@ final class AppModel {
         openBackupFolder()
         startIntegrations()
         watchForDeviceLock()
-        scheduleReminderUpdate(after: .zero)
+        // The first pass does it sooner, if there is one and it succeeds.
+        scheduleReminderUpdate(after: engine == nil ? .zero : AppConfig.launchDelay)
         refreshConflicts()
         refreshStats(after: .seconds(1))
     }
@@ -320,30 +343,43 @@ final class AppModel {
         guard let engine else { return }
         if automatic && syncPaused { return }
         if !automatic { syncPaused = false }
-        if status == .syncing {
+        if isSyncing {
             syncRequestedWhileRunning = true
+            if !automatic { status = .syncing }
             return
         }
         // Waiting for the user to decide about records that vanished; don't ask again every 30 s.
         if massDeletion != nil && !allowMassDeletion { return }
-        status = .syncing
+        isSyncing = true
+        lastSyncStart = .now
+        // Most passes find nothing and are over in a moment. Showing them would redraw every window, also the hidden ones.
+        if !automatic { status = .syncing }
+        let showing = Task { [weak self] in
+            try? await Task.sleep(for: AppConfig.quietSync)
+            if !Task.isCancelled { self?.status = .syncing }
+        }
         let firstPass = lastReport == nil
+        var finished: SyncReport?
         // A picture just pasted from a note that is about to go is still in use.
         if !pendingPurge.isEmpty { for editor in openEditors.allObjects { editor.flush() } }
         do {
             let checking = uncheckedAttachments
+            defer {
+                isSyncing = false
+                showing.cancel()
+            }
             let report = try await engine.sync(allowMassDeletion: allowMassDeletion, purging: pendingPurge, checking: checking)
+            finished = report
             // Others may have been added during the pass.
             let unchecked = uncheckedAttachments.subtracting(checking).union(report.uncheckedAttachments)
             if unchecked != uncheckedAttachments { uncheckedAttachments = unchecked }
-            lastReport = report
-            massDeletion = nil
+            if report != lastReport { lastReport = report }
+            if massDeletion != nil { massDeletion = nil }
             for path in report.purged {
                 try? store.deleteHistory(of: path)
             }
-            pendingPurge.subtract(report.purged)
             // Anything no longer in the trash (restored, or removed elsewhere) is not to be purged.
-            pendingPurge = pendingPurge.filter { (try? store.isTrashed($0)) == true }
+            if !pendingPurge.isEmpty { pendingPurge = pendingPurge.subtracting(report.purged).filter { (try? store.isTrashed($0)) == true } }
             status = report.failures.isEmpty
                 ? .idle(lastSync: .now)
                 : .failed(String(localized: "\(report.failures.count) files could not be synced. They are retried on every pass."))
@@ -353,28 +389,56 @@ final class AppModel {
         } catch {
             status = .failed(Self.describe(error))
         }
-        pendingChanges = store.dirtyCount
+        countPendingChanges()
         refreshConflicts()
+        let changedIndex = finished?.changedLocalIndex == true
+        if changedIndex { spotlightDay = nil }
         // Another device may have chosen a different accent colour or font.
-        if lastReport?.changedLocalIndex == true || firstPass {
+        if changedIndex || firstPass {
             refreshAppearance()
             refreshStats()
         }
         // Remote changes may have added, moved or completed reminders. The first pass also runs it:
         // the Apple Reminders mirror waits for the folder to be read, and a launch that changes
         // nothing would otherwise leave completions made in Reminders unapplied until the next edit.
-        if lastReport?.changedLocalIndex == true || (firstPass && lastReport != nil) {
+        if changedIndex || (firstPass && finished != nil) {
             scheduleReminderUpdate()
         }
-        if firstPass || lastReport.map({ $0.changedLocalIndex || !$0.written.isEmpty || !$0.removedAttachments.isEmpty }) == true {
-            refreshStorage(after: .seconds(1))
+        let changedFolder = finished.map { !$0.written.isEmpty || !$0.removedAttachments.isEmpty } == true
+        if firstPass || changedIndex || changedFolder {
+            refreshStorage(after: firstPass ? .seconds(1) : AppConfig.storageDelay)
         }
-        if let r = lastReport, r.changedLocalIndex || !r.written.isEmpty || !r.removedAttachments.isEmpty || backupIsDue {
+        if changedIndex || changedFolder || (lastReport != nil && backupIsDue) {
             scheduleBackup()
         }
+        trimChangeLog()
+        // Tried again soon, also while another app is in front.
+        if case .failed = status, !Self.isInFront { restartTimer() }
         if syncRequestedWhileRunning {
             syncRequestedWhileRunning = false
             scheduleSync(after: .milliseconds(200))
+        }
+    }
+
+    /// Writes edits now, not after the usual pause. Does nothing if there are none.
+    func writePendingChanges() async {
+        guard store.dirtyCount > 0 || !pendingPurge.isEmpty else { return }
+        debounce?.cancel()
+        await syncNow(automatic: true)
+    }
+
+    private func countPendingChanges() {
+        let count = store.dirtyCount
+        if count != pendingChanges { pendingChanges = count }
+    }
+
+    /// Once a day: the app can run for weeks.
+    private func trimChangeLog() {
+        guard changeLogTrimmed.map({ Date.now.timeIntervalSince($0) > 24 * 3600 }) ?? true else { return }
+        changeLogTrimmed = .now
+        let container = store.container
+        Task.detached(priority: .utility) {
+            try? IndexStore.trimChangeLog(of: container, before: .now.addingTimeInterval(-AppConfig.changeLogAge))
         }
     }
 
@@ -403,15 +467,41 @@ final class AppModel {
         #endif
         watcher?.start()
         applySharedInbox()
-        scheduleReminderUpdate(after: .zero)
-        scheduleSync(after: .zero)
+        // At launch the first pass comes before it.
+        scheduleReminderUpdate(after: lastReport == nil && hasFolder ? AppConfig.launchDelay : .zero)
+        keepSyncing()
+    }
+
+    /// Rescans now and then again and again. The app or its popup came to the front.
+    func keepSyncing() {
+        // The app becomes active more than once as it starts.
+        if lastSyncStart.map({ .now - $0 > AppConfig.recentSync }) ?? true { scheduleSync(after: .zero) }
+        restartTimer()
+    }
+
+    private func restartTimer() {
         periodic?.cancel()
         periodic = Task { [weak self] in
-            while !Task.isCancelled {
-                try? await Task.sleep(for: AppConfig.periodicSync)
+            while let interval = self?.rescanInterval {
+                try? await Task.sleep(for: interval, tolerance: interval / 10)
+                if Task.isCancelled { return }
                 await self?.syncNow(automatic: true)
             }
         }
+    }
+
+    private var rescanInterval: Duration {
+        if case .failed = status { return AppConfig.periodicSync }
+        return Self.isInFront ? AppConfig.periodicSync : AppConfig.periodicSyncBehind
+    }
+
+    private static var isInFront: Bool {
+        #if os(macOS)
+        // The popup takes the keyboard without making the app active.
+        NSApp.isActive || MacIntegration.shared.menuBar?.isVisible == true
+        #else
+        true
+        #endif
     }
 
     /// App is going to the background: write pending edits immediately.
@@ -422,12 +512,11 @@ final class AppModel {
         periodic?.cancel()
         waitForDeviceLock()
         Task { await Self.scheduleBackgroundRefresh() }
-        #endif
-        // Widgets and Spotlight see the latest state as soon as the app leaves the screen.
+        // Widgets and Spotlight see the latest state as soon as the app leaves the screen. (A Mac app has time for it.)
         reminderUpdate?.cancel()
         Task { await updateReminders(); await updateIntegrations() }
-        debounce?.cancel()
-        Task { await syncNow(automatic: true) }
+        #endif
+        Task { await writePendingChanges() }
     }
 }
 
