@@ -9,10 +9,13 @@ import TodCore
 public struct LocalFolder: FolderAccess {
     public let root: URL
     public let coordinated: Bool
+    /// The app's own watcher of this folder, to tell it which changes are the app's.
+    private let watcher: FolderWatcher?
 
-    public init(root: URL, coordinated: Bool = true) {
+    public init(root: URL, coordinated: Bool = true, watcher: FolderWatcher? = nil) {
         self.root = root
         self.coordinated = coordinated
+        self.watcher = watcher
     }
 
     private var fm: FileManager { .default }
@@ -42,7 +45,10 @@ public struct LocalFolder: FolderAccess {
 
     public func writeRootFile(_ name: String, data: Data) throws {
         let u = root.appending(path: name, directoryHint: .notDirectory)
-        try coordinatedWrite(u, options: .forReplacing) { try data.write(to: $0, options: .atomic) }
+        try coordinatedWrite(u, options: .forReplacing) { u in
+            try data.write(to: u, options: .atomic)
+            watcher?.ignore(u, as: try stamp(u))
+        }
     }
 
     public func removeRootFile(_ name: String) throws {
@@ -118,7 +124,9 @@ public struct LocalFolder: FolderAccess {
         try fm.createDirectory(at: u.deletingLastPathComponent(), withIntermediateDirectories: true)
         return try coordinatedWrite(u, options: .forReplacing) { u in
             try data.write(to: u, options: .atomic)
-            return try stamp(u)
+            let stamp = try stamp(u)
+            watcher?.ignore(u, as: stamp)
+            return stamp
         }
     }
 
@@ -127,6 +135,7 @@ public struct LocalFolder: FolderAccess {
         try coordinatedWrite(u, options: .forDeleting) { u in
             if fm.fileExists(atPath: u.path(percentEncoded: false)) {
                 try fm.removeItem(at: u)
+                watcher?.ignore(u, as: nil)
             }
         }
     }

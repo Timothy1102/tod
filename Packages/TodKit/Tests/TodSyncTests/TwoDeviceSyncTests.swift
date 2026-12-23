@@ -70,10 +70,61 @@ struct TwoDevices {
     }
 }
 
+/// Counts what a folder watcher reports.
+final class Reports: Sendable {
+    private let value = Mutex(0)
+    var count: Int { value.withLock { $0 } }
+    func add() { value.withLock { $0 += 1 } }
+    func reset() { value.withLock { $0 = 0 } }
+
+    /// Waits until something was reported. They arrive a moment after the change.
+    func arrive(within limit: Duration = .seconds(10)) async throws -> Bool {
+        let end = ContinuousClock.now + limit
+        while count == 0, ContinuousClock.now < end { try await Task.sleep(for: .milliseconds(50)) }
+        return count > 0
+    }
+}
+
 // MARK: - Scenarios
 
 @Suite("Two devices sharing one folder")
 struct TwoDeviceSyncTests {
+    /// Each of the app's own writes would otherwise start another pass that finds nothing.
+    @Test func watcherReportsOthersButNotTheAppItself() async throws {
+        let d = try TwoDevices()
+        try d.folder.ensureDirectories()
+        let reports = Reports()
+        let watcher = FolderWatcher(url: d.root) { reports.add() }
+        watcher.start()
+        defer { watcher.stop() }
+        let mac = Device("mac", folder: LocalFolder(root: d.root, watcher: watcher), clock: d.clock)
+        // Making the folder may still be reported.
+        try await Task.sleep(for: .seconds(1.5))
+        reports.reset()
+
+        var note = Note(title: "Mine", body: "One\n")
+        await mac.save(note)
+        #expect(try await mac.sync().written == [note.path])
+        note.body = "Two\n"
+        await mac.save(note)
+        #expect(try await mac.sync().written == [note.path])
+        var gone = Note(title: "Gone")
+        gone.deleted = d.clock.now
+        await mac.save(gone)
+        try await mac.sync()
+        #expect(try await mac.engine.sync(purging: [gone.path]).purged == [gone.path])
+        try await Task.sleep(for: .seconds(2))
+        #expect(reports.count == 0)
+
+        // The same file, changed by someone else.
+        try await d.phone.sync()
+        note.body = "Three\n"
+        await d.phone.save(note)
+        try await d.phone.sync()
+        #expect(try await reports.arrive())
+        #expect(try await mac.sync().applied == [note.path])
+    }
+
     @Test func createOnOneAppearsOnOther() async throws {
         let d = try TwoDevices()
         let note = Note(title: "Hello", body: "From the Mac\n")

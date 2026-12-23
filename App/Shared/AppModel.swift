@@ -287,11 +287,11 @@ final class AppModel {
             let access = try bookmark.open()
             self.access = access
             folderName = access.url.lastPathComponent
-            engine = SyncEngine(folder: LocalFolder(root: access.url), store: store)
             watcher?.stop()
             let watcher = FolderWatcher(url: access.url) { [weak self] in
                 Task { @MainActor in self?.scheduleSync(after: .milliseconds(500)) }
             }
+            engine = SyncEngine(folder: LocalFolder(root: access.url, watcher: watcher), store: store)
             watcher.start()
             self.watcher = watcher
             status = .idle(lastSync: nil)
