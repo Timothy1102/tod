@@ -107,9 +107,9 @@ struct NoteListContent: View {
 
     private func sorted(_ notes: [NoteItem]) -> [NoteItem] {
         switch sort {
-        case .edited: notes.sorted { $0.updated > $1.updated }
-        case .created: notes.sorted { $0.created > $1.created }
-        case .title: notes.sorted { $0.title.orUntitled().localizedStandardCompare($1.title.orUntitled()) == .orderedAscending }
+        case .edited: notes.sorted(reading: \.updated, by: >)
+        case .created: notes.sorted(reading: \.created, by: >)
+        case .title: notes.sorted(reading: { $0.title.orUntitled() }) { $0.localizedStandardCompare($1) == .orderedAscending }
         }
     }
 

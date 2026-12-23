@@ -72,8 +72,7 @@ extension SavedFilter {
             $0.deletedAt == nil && $0.parentID == nil && filter.matches($0, areaOfProject: areas, today: today, lingering: lingering)
         }
         let open = mine.filter { $0.isOpen || lingering.contains($0.recordID) }.sortedByOrder()
-        let done = mine.filter { !$0.isOpen && !lingering.contains($0.recordID) }
-            .sorted { ($0.completedAt ?? $0.updated) > ($1.completedAt ?? $1.updated) }
+        let done = mine.filter { !$0.isOpen && !lingering.contains($0.recordID) }.sortedByCompletion()
         return open.sorted(by: sort) + done
     }
 }

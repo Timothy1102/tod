@@ -39,18 +39,12 @@ public enum SmartList: String, CaseIterable, Identifiable, Hashable, Sendable, C
         let members = todos.filter { includes($0, today: today, lingering: lingering) }
         switch self {
         case .logbook:
-            return members.sorted { ($0.completedAt ?? $0.updated) > ($1.completedAt ?? $1.updated) }
+            return members.sortedByCompletion()
         case .upcoming:
-            return members.sorted {
-                let a = $0.nextDate(after: today), b = $1.nextDate(after: today)
-                return a != b ? a < b : ($0.order, $0.recordID) < ($1.order, $1.recordID)
-            }
+            return members.sorted(reading: { ($0.nextDate(after: today), $0.order, $0.recordID) }, by: <)
         case .today:
             // Overdue first, then manual order.
-            return members.sorted {
-                let a = $0.isOverdue(today: today, lingering: lingering), b = $1.isOverdue(today: today, lingering: lingering)
-                return a != b ? a : ($0.order, $0.recordID) < ($1.order, $1.recordID)
-            }
+            return members.sorted(reading: { ($0.isOverdue(today: today, lingering: lingering) ? 0 : 1, $0.order, $0.recordID) }, by: <)
         default:
             return members.sortedByOrder()
         }
@@ -98,6 +92,21 @@ extension FilterItem: ManuallyOrdered {}
 
 extension Sequence where Element: ManuallyOrdered {
     public func sortedByOrder() -> [Element] {
-        sorted { $0.order != $1.order ? $0.order < $1.order : $0.recordID < $1.recordID }
+        sorted(reading: { ($0.order, $0.recordID) }, by: <)
+    }
+}
+
+extension Sequence where Element == TodoItem {
+    /// Completed (or cancelled) last comes first.
+    func sortedByCompletion() -> [TodoItem] { sorted(reading: { $0.completedAt ?? $0.updated }, by: >) }
+}
+
+extension Sequence {
+    /// Sorts index items by a key that is read once for each of them.
+    ///
+    /// Use it instead of `sorted(by:)`: reading a stored value from SwiftData is slow, and comparing the items
+    /// themselves reads it again for every comparison. That was a third of the work after each edit.
+    public func sorted<Key>(reading key: (Element) -> Key, by comesFirst: (Key, Key) -> Bool) -> [Element] {
+        map { (key: key($0), item: $0) }.sorted { comesFirst($0.key, $1.key) }.map(\.item)
     }
 }

@@ -87,6 +87,7 @@ SwiftUI views ──@Query──▶ *Item projections ◀─┐
 - Raise `IndexStore.projectionVersion` when what a projection derives changes, or existing indexes keep the old values.
 - Reading a stored array of a record that was just removed crashes the app. So stored arrays stay internal to the module, and views read safe accessors such as `tagNames`.
 - Delete object by object. `@Query` doesn't notice batch deletes.
+- Sort items with `sorted(reading:by:)` or `sortedByOrder()`, not `sorted(by:)`: reading a stored value is slow, and a plain sort reads it again for every comparison.
 
 ### Sync
 

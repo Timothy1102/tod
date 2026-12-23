@@ -190,6 +190,38 @@ struct OperationsTests {
         #expect(try store.tagUsage().isEmpty)
     }
 
+    /// Sorting reads each key once. The order is the one that comparing the todos themselves gives.
+    @Test func smartListOrder() throws {
+        let store = try makeStore()
+        let today = LocalDate(year: 2026, month: 12, day: 23)
+        var random = SystemRandomNumberGenerator()
+        for i in 0..<80 {
+            let days = { Int.random(in: -3...6, using: &random) }
+            var todo = Todo(title: "\(i)", start: i % 3 == 0 ? PlanDate(today.adding(days: days())) : nil,
+                            deadline: i % 2 == 0 ? PlanDate(today.adding(days: days())) : nil,
+                            order: ["a0", "a1", "aV", "ak", "b0"].randomElement(using: &random)!)
+            if i % 4 == 0 { todo.setStatus(.done, now: Date(timeIntervalSince1970: 1_800_000_000 + Double(days() * 100))) }
+            try store.save(todo)
+        }
+        let todos = try store.context.fetch(FetchDescriptor<TodoItem>())
+        let manual = { (a: TodoItem, b: TodoItem) in a.order != b.order ? a.order < b.order : a.recordID < b.recordID }
+        func check(_ list: SmartList, _ comesFirst: (TodoItem, TodoItem) -> Bool) {
+            let shown = list.filter(todos, today: today)
+            #expect(shown.count > 1)
+            #expect(shown.map(\.recordID) == todos.filter { list.includes($0, today: today) }.sorted(by: comesFirst).map(\.recordID))
+        }
+        check(.inbox, manual)
+        check(.today) { a, b in
+            let x = a.isOverdue(today: today), y = b.isOverdue(today: today)
+            return x != y ? x : manual(a, b)
+        }
+        check(.upcoming) { a, b in
+            let x = a.nextDate(after: today), y = b.nextDate(after: today)
+            return x != y ? x < y : manual(a, b)
+        }
+        check(.logbook) { ($0.completedAt ?? $0.updated) > ($1.completedAt ?? $1.updated) }
+    }
+
     @Test func smartListMembership() throws {
         let store = try makeStore()
         let today = LocalDate(year: 2026, month: 12, day: 21)

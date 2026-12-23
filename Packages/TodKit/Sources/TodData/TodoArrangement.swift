@@ -70,7 +70,7 @@ public struct TodoArrangement {
             completed = completed.filter(fits)
         }
         open = open.sorted(by: options.sort ?? usual, reversed: options.reversed)
-        completed.sort { ($0.completedAt ?? $0.updated) > ($1.completedAt ?? $1.updated) }
+        completed = completed.sortedByCompletion()
     }
 
     // MARK: Groups of a list

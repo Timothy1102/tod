@@ -94,6 +94,12 @@ struct PerformanceTests {
         try measure("complete a todo", limit: .milliseconds(500)) {
             try store.update(Todo.self, id: todo.recordID) { $0.setStatus(.done) }
         }
+        let todos = try store.context.fetch(FetchDescriptor<TodoItem>())
+        for (name, scope) in [("everything", TodoScope.all), ("Today", .smart(.today)), ("Anytime", .smart(.anytime))] {
+            measure("arrange the list of \(name)", limit: .milliseconds(500)) {
+                _ = TodoArrangement(todos, scope: scope, options: TodoViewOptions(), today: .today())
+            }
+        }
         _ = try measure("order for a new todo", limit: .milliseconds(1500)) { try store.orderAfterLast(TodoItem.self, key: \.order) }
         _ = try measure("tag usage", limit: .seconds(3)) { try store.tagUsage() }
     }
