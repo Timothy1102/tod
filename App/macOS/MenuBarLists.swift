@@ -31,6 +31,7 @@ struct MenuBarTodoList: View {
         let row = { (todo: TodoItem, section: TodoSection?) in
             TodoLinkRow(todo: todo, projectTitle: state.project == nil && grouping != .project ? todo.projectID.flatMap { titles[$0] } : nil,
                         today: today, subtasks: progress[todo.recordID], implied: section?.implied ?? .init())
+                .equatable()
         }
         let sections = sections(arrangement, titles: titles, today: today)
         ItemList(order: (sections.flatMap(\.todos) + (showsCompleted ? arrangement.completed : [])).map { .todo($0.recordID) }) {

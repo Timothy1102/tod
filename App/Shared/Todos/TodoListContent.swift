@@ -86,6 +86,7 @@ struct TodoListContent: View {
     private func row(_ todo: TodoItem, in group: TodoGroupKey? = nil) -> some View {
         TodoLinkRow(todo: todo, projectTitle: data.grouping == .project && todo.isOpen ? nil : data.projectTitle(todo), today: data.today,
                     subtasks: data.subtasks[todo.recordID], implied: implied(by: group))
+            .equatable()
     }
 
     /// What the list or the section's header already says about its todos.
@@ -348,6 +349,15 @@ struct TodoLinkRow: View {
     }
 }
 
+/// Its list is made again after every edit. Compared like this, only the rows that show something else are drawn again
+/// (a row follows changes of its own todo by itself).
+extension TodoLinkRow: @MainActor Equatable {
+    static func == (a: TodoLinkRow, b: TodoLinkRow) -> Bool {
+        a.todo === b.todo && a.projectTitle == b.projectTitle && a.today == b.today && a.highlight == b.highlight && a.implied == b.implied
+            && a.subtasks?.done == b.subtasks?.done && a.subtasks?.total == b.subtasks?.total
+    }
+}
+
 /// One todo: checkbox, title, and a line of details (project, dates, priority, subtasks, tags).
 struct TodoRow: View {
     let todo: TodoItem
@@ -490,7 +500,7 @@ struct TodoFacts {
     var implied = Implied()
 
     /// What the place it is shown in already says: then it is not said again.
-    struct Implied {
+    struct Implied: Equatable {
         /// The day of the section, or today in Today.
         var day: LocalDate?
         var someday = false
