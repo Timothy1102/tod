@@ -124,6 +124,17 @@ public struct LocalFolder: FolderAccess {
         }
     }
 
+    public func removeAttachment(_ name: String) throws {
+        // Names come from links in notes: never anything outside the directory.
+        guard !name.isEmpty, !name.contains("/"), name != ".", name != ".." else { return }
+        let u = root.appending(path: AttachmentPath.directory, directoryHint: .isDirectory).appending(path: name, directoryHint: .notDirectory)
+        try coordinatedWrite(u, options: .forDeleting) { u in
+            if fm.fileExists(atPath: u.path(percentEncoded: false)) {
+                try fm.removeItem(at: u)
+            }
+        }
+    }
+
     public func requestDownload(_ path: RecordPath) {
         try? fm.startDownloadingUbiquitousItem(at: url(path))
     }

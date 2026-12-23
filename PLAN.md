@@ -315,7 +315,7 @@ Design rules, each one there to keep sync boring:
 - **One record per file.** Two devices only touch the same file if you edit the same note or todo on both before they sync.
 - **File names are stable IDs, not titles.** Renaming a note changes one line inside the file, never the file name, so there are no rename/move races. (The "tidy export" in 3.5 produces title-based names when you want them.)
 - **No shared index file.** Nothing that every edit must also update.
-- **Deletes are tombstones**: a `deleted:` timestamp in the file. That is also the Trash. Files are physically removed 30 days later.
+- **Deletes are tombstones**: a `deleted:` timestamp in the file. That is also the Trash. Files are physically removed 30 days later, and with them the attachments nothing else uses.
 - **Attachments are write-once**, so they can never conflict.
 - **Tags are just names** in each record's front matter; there is no tag file to keep in sync.
 
@@ -655,7 +655,7 @@ No new features. The README still lists real-device checks and leftovers, and Ph
 2. **Run [docs/sync-checklist.md](docs/sync-checklist.md) on the real devices** and record the delays. Its step 5 (large attachment) says "not testable yet"; attachments exist now, so update and run it. Include the checks that need a real iPhone: App Groups on the free team (widgets and share sheet depend on them), VoiceOver by ear, and speed.
 3. **Fix the `\|` bug** in table cells (15.1), with round-trip tests for tables.
 4. **Faster start.** Launch takes about 950 ms against a target of 500 ms. Also, with 7,000 files, each sync pass holds up the interface for about 140 ms, and a pass runs every 30 seconds: move that work off the main thread.
-5. **Clean up unused attachments.** `AttachmentFiles.unreferenced` finds them, but the app never calls it. An attachment can reach a device before the note that uses it, so delete only when all of these hold: the file is older than 30 days; no note, todo, project, template, trashed item or kept version refers to it; and no download is pending. Mac only, with a count and a confirmation the first time.
+5. **Clean up unused attachments.** `AttachmentFiles.unreferenced` finds them, but the app never calls it. (Removing a note for good does delete its own attachments since December 2026; what is left are those of notes removed before that, or removed while locked, and files never linked.) An attachment can reach a device before the note that uses it, so delete only when all of these hold: the file is older than 30 days; no note, todo, project, template, trashed item or kept version refers to it; and no download is pending. Mac only, with a count and a confirmation the first time.
 6. **Small leftovers:** drag and drop into the iPhone editor; tag colours (stored in `meta/settings.json`).
 7. **Use it for two weeks** (the rule from section 13) and write down what annoys you. That list outranks everything below.
 

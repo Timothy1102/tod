@@ -193,7 +193,8 @@ public enum AttachmentFiles {
         try? FileManager.default.removeItem(at: openedDirectory)
     }
 
-    /// Attachment files no live note links to (for tidying up later; nothing deletes them automatically).
+    /// Attachment files no live note links to (for tidying up later; nothing calls it yet). Those of a note that is
+    /// removed for good are deleted by the sync pass that removes it.
     public static func unreferenced(in root: URL, bodies: [String]) -> [String] {
         let referenced = bodies.reduce(into: Set<String>()) { $0.formUnion(AttachmentPath.referenced(inMarkdown: $1)) }
         let names = (try? FileManager.default.contentsOfDirectory(atPath: directory(in: root).path(percentEncoded: false))) ?? []

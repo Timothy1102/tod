@@ -74,6 +74,13 @@ public protocol LocalRecordStore: Sendable {
     /// Clean records whose `deleted` tombstone is older than `date`.
     func tombstones(olderThan date: Date) async throws -> [RecordPath]
 
+    /// The files in `attachments/` a record links to, now or in an earlier version, as far as they can be read.
+    func attachments(of path: RecordPath) async throws -> Set<String>
+
+    /// Those of the files that no record mentions, now or in an earlier version, so they can go.
+    /// Nil if that can't be told: a locked note can't be read to check.
+    func unusedAttachments(among names: Set<String>) async throws -> Set<String>?
+
     /// Version history (local only, not synced).
     func saveVersion(_ path: RecordPath, content: RecordFile, reason: VersionReason, date: Date) async throws
 }
@@ -184,6 +191,23 @@ public actor InMemoryRecordStore: LocalRecordStore {
             guard !r.isDirty, let d = r.content.deleted else { return false }
             return d < date
         }.map(\.path).sorted()
+    }
+
+    public func attachments(of path: RecordPath) -> Set<String> {
+        texts(of: path).reduce(into: []) { $0.formUnion(AttachmentPath.referenced(inMarkdown: $1)) }
+    }
+
+    public func unusedAttachments(among names: Set<String>) -> Set<String>? {
+        var left = names
+        for text in records.keys.flatMap(texts) {
+            if LockedText.isLocked(text) { return nil }
+            left.subtract(AttachmentPath.mentioned(left, in: text))
+        }
+        return left
+    }
+
+    private func texts(of path: RecordPath) -> [String] {
+        (records[path].map { [$0.content.body] } ?? []) + versions.filter { $0.path == path }.map(\.content.body)
     }
 
     public func saveVersion(_ path: RecordPath, content: RecordFile, reason: VersionReason, date: Date) {

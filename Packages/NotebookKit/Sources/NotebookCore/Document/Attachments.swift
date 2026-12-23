@@ -54,6 +54,16 @@ public enum AttachmentPath {
         return out
     }
 
+    /// Those of the files a text mentions in any way. For deciding what may be deleted, so it accepts more than
+    /// `referenced`: links with a title, HTML and other forms written by hand count too.
+    public static func mentioned(_ names: Set<String>, in text: String) -> Set<String> {
+        guard !names.isEmpty, text.contains(directory + "/") else { return [] }
+        return names.filter { name in
+            let encoded = name.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? name
+            return Set([name, encoded]).contains { text.range(of: $0, options: .caseInsensitive) != nil }
+        }
+    }
+
     /// Points the links to some attachments at other files (old name → new name).
     public static func renaming(_ names: [String: String], inMarkdown markdown: String) -> String {
         guard !names.isEmpty, markdown.contains(directory + "/") else { return markdown }

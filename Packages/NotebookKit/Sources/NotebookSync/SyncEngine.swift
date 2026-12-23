@@ -39,6 +39,10 @@ public struct SyncReport: Sendable, Equatable {
     public var conflicts: [RecordPath] = []
     public var pendingDownloads: [RecordPath] = []
     public var failures: [RecordPath: String] = [:]
+    /// Files in `attachments/` deleted along with the records that used them.
+    public var removedAttachments: [String] = []
+    /// Files of records removed for good that could not be checked or deleted yet: to pass to the next `sync`.
+    public var uncheckedAttachments: Set<String> = []
 
     public init() {}
 
@@ -53,7 +57,8 @@ public struct SyncReport: Sendable, Equatable {
 /// 3. reads files that changed on disk,
 /// 4. drops records whose files are gone,
 /// 5. physically removes tombstones older than the retention period, and any the caller asks to
-///    remove now (emptying the trash).
+///    remove now (emptying the trash),
+/// 6. deletes the attachments of those records, unless something else uses them.
 ///
 /// Passes are serialized by the actor. Call it after local edits (debounced), when the
 /// app becomes active, and when the folder reports changes.
@@ -78,7 +83,8 @@ public actor SyncEngine {
     ///   - allowMassDeletion: the user confirmed that many records really were deleted elsewhere.
     ///   - purging: trashed records to remove for good in this pass, without waiting for the retention
     ///     period. Records that are not in the trash are left alone.
-    public func sync(allowMassDeletion: Bool = false, purging: Set<RecordPath> = []) async throws -> SyncReport {
+    ///   - checking: attachments an earlier pass left to be checked (`SyncReport.uncheckedAttachments`).
+    public func sync(allowMassDeletion: Bool = false, purging: Set<RecordPath> = [], checking: Set<String> = []) async throws -> SyncReport {
         var report = SyncReport()
         var states = try await store.syncStates()
         try await prepareFolder(hasSyncedRecords: states.values.contains { $0.hash != nil })
@@ -152,19 +158,43 @@ public actor SyncEngine {
             // Everything in the trash is a tombstone; written in step 3, so clean by now.
             toPurge.formUnion(try await store.tombstones(olderThan: .distantFuture).filter(purging.contains))
         }
+        report.uncheckedAttachments = checking
         for path in toPurge.sorted() {
             do {
+                let files = try await store.attachments(of: path)
                 try folder.remove(path)
-                if try await store.removeIfClean(path) { report.purged.append(path) }
+                if try await store.removeIfClean(path) {
+                    report.purged.append(path)
+                    report.uncheckedAttachments.formUnion(files)
+                }
             } catch {
                 report.failures[path] = "purge: \(error)"
             }
         }
 
+        // 7. Their attachments
+        await removeUnusedAttachments(&report)
+
         return report
     }
 
     // MARK: - Steps
+
+    /// Another record may use the same file (a copied picture, a repeated todo), so nothing is deleted
+    /// unless every record in the folder was read. Otherwise the files wait for a later pass.
+    private func removeUnusedAttachments(_ report: inout SyncReport) async {
+        guard !report.uncheckedAttachments.isEmpty, report.pendingDownloads.isEmpty, report.failures.isEmpty,
+              let unused = try? await store.unusedAttachments(among: report.uncheckedAttachments) else { return }
+        report.uncheckedAttachments = []
+        for name in unused.sorted() {
+            do {
+                try folder.removeAttachment(name)
+                report.removedAttachments.append(name)
+            } catch {
+                report.uncheckedAttachments.insert(name)
+            }
+        }
+    }
 
     private func prepareFolder(hasSyncedRecords: Bool) async throws {
         if let data = try folder.readRootFile(NotebookManifest.fileName) {

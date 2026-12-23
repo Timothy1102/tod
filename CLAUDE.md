@@ -87,7 +87,7 @@ SwiftUI views ──@Query──▶ *Item projections ◀─┐
 
 ### Sync
 
-`SyncEngine.sync()` is one pass: resolve iCloud conflict copies, write dirty records, read changed files, drop records whose files are gone, purge old tombstones. If both sides changed, `RecordMerge` does a three-way merge against the last synced snapshot: per front-matter key, comments one by one, the body as a whole, with the losing side kept in version history. Store methods are compare-and-set, so an edit made during a pass is never lost. Files not downloaded yet count as pending, never as deleted, and a pass that would remove many records stops and asks. Two simulated devices sharing a folder (`TwoDeviceSyncTests`) are the place to test any change here.
+`SyncEngine.sync()` is one pass: resolve iCloud conflict copies, write dirty records, read changed files, drop records whose files are gone, purge old tombstones along with the attachments nothing else uses. If both sides changed, `RecordMerge` does a three-way merge against the last synced snapshot: per front-matter key, comments one by one, the body as a whole, with the losing side kept in version history. Store methods are compare-and-set, so an edit made during a pass is never lost. Files not downloaded yet count as pending, never as deleted, and a pass that would remove many records stops and asks. Two simulated devices sharing a folder (`TwoDeviceSyncTests`) are the place to test any change here.
 
 ### Editor (`NotebookEditor`)
 

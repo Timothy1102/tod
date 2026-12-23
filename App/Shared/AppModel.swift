@@ -120,6 +120,12 @@ final class AppModel {
     private(set) var unseenConflicts: Set<String> = []
     /// Trashed records to remove for good in the next sync pass ("Delete Now", "Empty").
     private(set) var pendingPurge: Set<RecordPath> = []
+    /// Files of notes that are gone for good, which wait until it is certain that nothing else uses them: a locked note
+    /// can only be checked once the password was entered. Kept, as that can take longer than the app runs.
+    private var uncheckedAttachments: Set<String> {
+        get { Set(UserDefaults.standard.stringArray(forKey: "uncheckedAttachments") ?? []) }
+        set { UserDefaults.standard.set(newValue.sorted(), forKey: "uncheckedAttachments") }
+    }
     /// A sync pass stopped because this many records vanished from the folder at once; waits for the user.
     var massDeletion: Int?
     /// The user chose to keep records that vanished from the folder: automatic passes stop until
@@ -302,8 +308,11 @@ final class AppModel {
         if massDeletion != nil && !allowMassDeletion { return }
         status = .syncing
         let firstPass = lastReport == nil
+        // A picture just pasted from a note that is about to go is still in use.
+        if !pendingPurge.isEmpty { for editor in openEditors.allObjects { editor.flush() } }
         do {
-            let report = try await engine.sync(allowMassDeletion: allowMassDeletion, purging: pendingPurge)
+            let report = try await engine.sync(allowMassDeletion: allowMassDeletion, purging: pendingPurge, checking: uncheckedAttachments)
+            if report.uncheckedAttachments != uncheckedAttachments { uncheckedAttachments = report.uncheckedAttachments }
             lastReport = report
             massDeletion = nil
             for path in report.purged {
@@ -334,10 +343,10 @@ final class AppModel {
         if lastReport?.changedLocalIndex == true || (firstPass && lastReport != nil) {
             scheduleReminderUpdate()
         }
-        if firstPass || lastReport.map({ $0.changedLocalIndex || !$0.written.isEmpty }) == true {
+        if firstPass || lastReport.map({ $0.changedLocalIndex || !$0.written.isEmpty || !$0.removedAttachments.isEmpty }) == true {
             refreshStorage(after: .seconds(1))
         }
-        if let r = lastReport, r.changedLocalIndex || !r.written.isEmpty || backupIsDue {
+        if let r = lastReport, r.changedLocalIndex || !r.written.isEmpty || !r.removedAttachments.isEmpty || backupIsDue {
             scheduleBackup()
         }
         if syncRequestedWhileRunning {

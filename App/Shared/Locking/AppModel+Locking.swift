@@ -190,7 +190,7 @@ extension AppModel {
     /// Copies the note's files, encrypted or decrypted; points the note at the copies; then deletes the ones it had.
     private func convertAttachments(of id: String, _ copy: @escaping @Sendable (Set<String>, URL) throws -> [String: String],
                                     save: ([String: String]) throws -> Void) async throws {
-        let names = try store.attachments(ofNote: id)
+        let names = try store.attachments(of: RecordPath(.note, id))
         guard let root = folderURL, !names.isEmpty else { return try save([:]) }
         busyMessage = String(localized: "Working on the note’s files…")
         defer { busyMessage = nil }
@@ -201,7 +201,7 @@ extension AppModel {
             await Task.detached { AttachmentFiles.remove(Set(copies.values), in: root) }.value
             throw error
         }
-        let unused = try store.unusedAttachments(among: Set(copies.keys))
+        let unused = try store.unusedAttachments(among: Set(copies.keys)) ?? []
         // The note's own file goes first, so that the folder never has a note whose files are gone.
         await syncNow(automatic: true)
         await Task.detached { AttachmentFiles.remove(unused, in: root) }.value

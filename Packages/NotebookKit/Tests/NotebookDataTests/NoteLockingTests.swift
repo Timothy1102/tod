@@ -237,14 +237,14 @@ struct NoteLockingTests {
     @Test func attachmentsStillInUseAreKept() async throws {
         let (store, id) = try await locked("![](../attachments/A.png)\n![](../attachments/B.png)\n")
         try store.save(Note(title: "Also", body: "![](../attachments/B.png)\n"))
-        #expect(try store.attachments(ofNote: id) == ["A.png", "B.png"])
+        #expect(try store.attachments(of: RecordPath(.note, id)) == ["A.png", "B.png"])
         try store.removeLock(id: id, attachments: ["A.png": "C.png"])
         #expect(try item(store, id).body == "![](../attachments/C.png)\n![](../attachments/B.png)\n")
         #expect(try store.unusedAttachments(among: ["A.png", "B.png"]) == ["A.png"])
         // Not while there is a note that can't be checked.
         try store.lockNote(id: id)
         store.vault.close()
-        #expect(try store.unusedAttachments(among: ["A.png", "B.png"]) == [])
+        #expect(try store.unusedAttachments(among: ["A.png", "B.png"]) == nil)
     }
 
     /// The files of the database, not what it answers: SQLite keeps replaced values for a while.

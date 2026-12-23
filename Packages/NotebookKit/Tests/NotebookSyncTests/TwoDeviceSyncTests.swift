@@ -497,6 +497,7 @@ final class SimulatedICloudFolder: FolderAccess {
 
     func write(_ path: RecordPath, data: Data) throws -> FileStamp { try base.write(path, data: data) }
     func remove(_ path: RecordPath) throws { try base.remove(path) }
+    func removeAttachment(_ name: String) throws { try base.removeAttachment(name) }
     func requestDownload(_ path: RecordPath) { state.withLock { $0.downloadRequests.append(path) } }
     func conflictVersions(_ path: RecordPath) throws -> [Data] { state.withLock { $0.conflicts[path] ?? [] } }
     func resolveConflicts(_ path: RecordPath) throws { state.withLock { $0.conflicts[path] = nil } }
@@ -522,6 +523,38 @@ struct ICloudBehaviourTests {
         #expect(r.pendingDownloads == [note.path])
         #expect(sim.downloadRequests.contains(note.path))
         #expect(await d.phone.get(Note.self, note.id) != nil)
+    }
+
+    @Test func attachmentsWaitUntilEveryRecordIsHere() async throws {
+        var sim: SimulatedICloudFolder!
+        let d = try TwoDevices(folder: { base in
+            if sim == nil { sim = SimulatedICloudFolder(base) }
+            return sim
+        })
+        let file = d.root.appending(path: "attachments/A.png")
+        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data([1]).write(to: file)
+        func exists() -> Bool { FileManager.default.fileExists(atPath: file.path(percentEncoded: false)) }
+        var gone = Note(title: "Gone", body: "![](../attachments/A.png)\n")
+        await d.mac.save(gone)
+        try await d.mac.sync()
+
+        // The phone put the picture in another note, which the Mac sees only as a placeholder.
+        let copy = Note(title: "Copy", body: gone.body)
+        await d.phone.save(copy)
+        try await d.phone.sync()
+        sim.evict(copy.path)
+        gone.deleted = d.clock.now
+        await d.mac.save(gone)
+        let r = try await d.mac.engine.sync(purging: [gone.path])
+        #expect(r.purged == [gone.path])
+        #expect(r.uncheckedAttachments == ["A.png"])
+        #expect(exists())
+
+        sim.download(copy.path)
+        let again = try await d.mac.engine.sync(checking: r.uncheckedAttachments)
+        #expect(again.uncheckedAttachments.isEmpty && again.removedAttachments.isEmpty)
+        #expect(exists())
     }
 
     @Test func dirtyRecordWaitsForPlaceholderDownload() async throws {

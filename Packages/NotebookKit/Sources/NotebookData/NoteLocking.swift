@@ -197,27 +197,40 @@ extension IndexStore {
         vault.forget(id)
     }
 
-    /// The attachments a note links to, now or in an earlier version, as far as they can be read.
-    public func attachments(ofNote id: String) throws -> Set<String> {
-        guard let note = try record(Note.self, id: id) else { return [] }
-        var out = AttachmentPath.referenced(inMarkdown: readableText(of: note) ?? "")
-        for version in try versionRecords(of: id) {
-            guard let file = try? RecordCodec.decode(version.content, kind: .note) else { continue }
-            out.formUnion(AttachmentPath.referenced(inMarkdown: readable(file).body))
-        }
-        return out
+    /// The attachments a record links to, now or in an earlier version, as far as they can be read.
+    public func attachments(of path: RecordPath) throws -> Set<String> {
+        guard let current = try record(path)?.content else { return [] }
+        let key = RecordEntry.key(path)
+        let versions = try context.fetch(FetchDescriptor<RecordVersion>(predicate: #Predicate { $0.key == key }))
+            .compactMap { try? RecordCodec.decode($0.content, kind: path.kind) }
+        return ([current] + versions).reduce(into: []) { $0.formUnion(AttachmentPath.referenced(inMarkdown: readable($1).body)) }
     }
 
-    /// Those of the files that no note, todo or project links to any more, so they can go.
-    /// Nothing, if there is a locked note that can't be read to check.
-    public func unusedAttachments(among names: Set<String>) throws -> Set<String> {
+    /// Those of the files that no record mentions any more, now or in an earlier version, so they can go.
+    /// Nil if there is a locked note that can't be read to check.
+    public func unusedAttachments(among names: Set<String>) throws -> Set<String>? {
         var left = names
-        for note in try context.fetch(FetchDescriptor<NoteItem>()) where !left.isEmpty {
-            guard let text = readableText(of: note) else { return [] }
-            left.subtract(AttachmentPath.referenced(inMarkdown: text))
+        guard !left.isEmpty else { return left }
+        for note in try context.fetch(FetchDescriptor<NoteItem>(predicate: #Predicate { $0.isLocked })) {
+            guard let text = readableText(of: note) else { return nil }
+            left.subtract(AttachmentPath.mentioned(left, in: text))
         }
-        for todo in try context.fetch(FetchDescriptor<TodoItem>()) where !left.isEmpty { left.subtract(AttachmentPath.referenced(inMarkdown: todo.notes)) }
-        for project in try context.fetch(FetchDescriptor<ProjectItem>()) where !left.isEmpty { left.subtract(AttachmentPath.referenced(inMarkdown: project.notes)) }
+        var live = Set<String>()
+        var entries = FetchDescriptor<RecordEntry>()
+        entries.propertiesToFetch = [\.key, \.content]
+        for entry in try context.fetch(entries) {
+            live.insert(entry.key)
+            left.subtract(AttachmentPath.mentioned(left, in: String(decoding: entry.content, as: UTF8.self)))
+        }
+        // Versions of a record that is gone can't be restored, so they don't count.
+        for version in try context.fetch(FetchDescriptor<RecordVersion>()) where live.contains(version.key) && !left.isEmpty {
+            var text = String(decoding: version.content, as: UTF8.self)
+            if let path = Self.path(forKey: version.key), path.kind == .note, let file = try? RecordCodec.decode(version.content, kind: .note), LockedText.isLocked(file.body) {
+                text = readable(file).body
+                guard !LockedText.isLocked(text) else { return nil }
+            }
+            left.subtract(AttachmentPath.mentioned(left, in: text))
+        }
         return left
     }
 
