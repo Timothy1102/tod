@@ -53,6 +53,15 @@ struct AttachmentMarkdownTests {
         #expect(AttachmentPath.directory(folders: ["../.."], title: "../x", created: day) == "Untitled/x")
         #expect(AttachmentPath.component(String(repeating: "ế", count: 300)).utf8.count <= 80)
 
+        // Pictures of todos are told from the files of notes by their directory.
+        let todo = AttachmentPath.directory(ofTodoIn: "Bank", title: "Call", created: day)
+        #expect(todo == "Todos/Bank/Call" && AttachmentPath.isOfTodo(todo + "/a.png"))
+        #expect(AttachmentPath.directory(ofTodoIn: nil, title: "", created: day) == "Todos/Untitled-2026-12-23")
+        for (folders, title) in [(["Todos"], "Call"), (["todos"], "Call"), ([], "Todos"), (["Work", "Todos"], "Call")] {
+            #expect(!AttachmentPath.isOfTodo(AttachmentPath.directory(folders: folders, title: title, created: day) + "/a.png"))
+        }
+        #expect(AttachmentPath.directory(folders: ["todos"], title: "Call", created: day) == "todos-Notes/Call", "Todos/ to a disk that ignores case")
+
         let name = AttachmentPath.newFileName("Report (final)", extension: "PDF")
         #expect(name.wholeMatch(of: /Report-final-[0-9a-f]{8}\.pdf/) != nil)
         #expect(name != AttachmentPath.newFileName("Report (final)", extension: "PDF"))

@@ -1,5 +1,6 @@
 import Foundation
 import TodCore
+import TodSync
 import Observation
 import SwiftData
 
@@ -214,7 +215,7 @@ extension IndexStore {
         guard var todo = try record(Todo.self, id: id) else { return "" }
         if let parent = try todo.parent.flatMap({ try record(Todo.self, id: $0) }) { todo = parent }
         let project = try todo.project.flatMap { try record(Project.self, id: $0)?.title }
-        return AttachmentPath.directory(folders: ["Todos"] + (project.map { [$0] } ?? []), title: todo.title, created: LocalDate(todo.created))
+        return AttachmentPath.directory(ofTodoIn: project, title: todo.title, created: LocalDate(todo.created))
     }
 
     /// The attachments a record links to, now or in an earlier version, as far as they can be read.
@@ -226,13 +227,15 @@ extension IndexStore {
         return ([current] + versions).reduce(into: []) { $0.formUnion(AttachmentPath.referenced(in: readable($1))) }
     }
 
-    /// Those of the files that no record mentions any more, now or in an earlier version, so they can go.
-    /// Nil if there is a locked note that can't be read to check.
-    public func unusedAttachments(among names: Set<String>) throws -> Set<String>? {
-        var left = names
-        guard !left.isEmpty else { return left }
+    /// Which of the files no record mentions any more, now or in an earlier version.
+    public func unusedAttachments(among names: Set<String>) throws -> UnusedAttachments {
+        var left = names, allRead = true
+        guard !left.isEmpty else { return UnusedAttachments(unmentioned: [], allRead: true) }
         for note in try context.fetch(FetchDescriptor<NoteItem>(predicate: #Predicate { $0.isLocked })) {
-            guard let text = readableText(of: note) else { return nil }
+            guard let text = readableText(of: note) else {
+                allRead = false
+                continue
+            }
             left.subtract(AttachmentPath.mentioned(left, in: text))
         }
         var live = Set<String>()
@@ -247,11 +250,11 @@ extension IndexStore {
             var text = String(decoding: version.content, as: UTF8.self)
             if let path = Self.path(forKey: version.key), path.kind == .note, let file = try? RecordCodec.decode(version.content, kind: .note), LockedText.isLocked(file.body) {
                 text = readable(file).body
-                guard !LockedText.isLocked(text) else { return nil }
+                if LockedText.isLocked(text) { allRead = false }
             }
             left.subtract(AttachmentPath.mentioned(left, in: text))
         }
-        return left
+        return UnusedAttachments(unmentioned: left, allRead: allRead)
     }
 
     /// What had to wait for the password: earlier versions of notes that were locked on another device, and

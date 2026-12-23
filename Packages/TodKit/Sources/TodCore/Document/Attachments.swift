@@ -39,8 +39,27 @@ public enum AttachmentPath {
     ///
     /// - Parameter folders: the names of the folder the note is in and those around it, outermost first.
     public static func directory(folders: [String], title: String, created: LocalDate) -> String {
-        let note = component(title)
-        return (folders.map { component($0) }.map { $0.isEmpty ? "Untitled" : $0 } + [note.isEmpty ? "Untitled-\(created)" : note]).joined(separator: "/")
+        var path = parts(folders, title, created)
+        // That name is for the pictures of todos (`isOfTodo`), on a disk that ignores case too.
+        if path[0].lowercased() == todos.lowercased() { path[0] += "-Notes" }
+        return path.joined(separator: "/")
+    }
+
+    /// The directory in `attachments/` for the pictures of a todo.
+    public static func directory(ofTodoIn project: String?, title: String, created: LocalDate) -> String {
+        ([todos] + parts(project.map { [$0] } ?? [], title, created)).joined(separator: "/")
+    }
+
+    private static let todos = "Todos"
+
+    /// Whether the file was added to a todo, rather than to a note.
+    public static func isOfTodo(_ fileName: String) -> Bool {
+        fileName.hasPrefix(todos + "/") && !isLocked(fileName: fileName)
+    }
+
+    private static func parts(_ parents: [String], _ title: String, _ created: LocalDate) -> [String] {
+        let last = component(title)
+        return parents.map { component($0) }.map { $0.isEmpty ? "Untitled" : $0 } + [last.isEmpty ? "Untitled-\(created)" : last]
     }
 
     /// A new, unique file name that keeps the original name and extension (`Report-3f2a91bc.pdf`).

@@ -117,8 +117,9 @@ final class AppModel {
     private(set) var unseenConflicts: Set<String> = []
     /// Trashed records to remove for good in the next sync pass ("Delete Now", "Empty").
     private(set) var pendingPurge: Set<RecordPath> = []
-    /// Files of notes that are gone for good, which wait until it is certain that nothing else uses them: a locked note
-    /// can only be checked once the password was entered. Kept, as that can take longer than the app runs.
+    /// Files of notes, todos and comments that are gone for good, which wait until it is certain that nothing else uses
+    /// them. For the files of notes, that can take until the password for locked notes is entered. Kept, as that can
+    /// be longer than the app runs.
     private var uncheckedAttachments: Set<String> {
         get { Set(UserDefaults.standard.stringArray(forKey: "uncheckedAttachments") ?? []) }
         set { UserDefaults.standard.set(newValue.sorted(), forKey: "uncheckedAttachments") }
@@ -132,6 +133,12 @@ final class AppModel {
         guard !sources.isEmpty else { return }
         let known = UserDefaults.standard.stringArray(forKey: Self.looseAttachmentsKey) ?? []
         UserDefaults.standard.set(Set(known + sources.compactMap(AttachmentPath.fileName)).sorted(), forKey: Self.looseAttachmentsKey)
+    }
+
+    /// The same for pictures that can't come back: checked by the next sync pass.
+    func checkSoon(_ sources: [String]) {
+        guard !sources.isEmpty else { return }
+        uncheckedAttachments.formUnion(sources.compactMap(AttachmentPath.fileName))
     }
 
     private func checkLooseAttachments() {
@@ -324,8 +331,11 @@ final class AppModel {
         // A picture just pasted from a note that is about to go is still in use.
         if !pendingPurge.isEmpty { for editor in openEditors.allObjects { editor.flush() } }
         do {
-            let report = try await engine.sync(allowMassDeletion: allowMassDeletion, purging: pendingPurge, checking: uncheckedAttachments)
-            if report.uncheckedAttachments != uncheckedAttachments { uncheckedAttachments = report.uncheckedAttachments }
+            let checking = uncheckedAttachments
+            let report = try await engine.sync(allowMassDeletion: allowMassDeletion, purging: pendingPurge, checking: checking)
+            // Others may have been added during the pass.
+            let unchecked = uncheckedAttachments.subtracting(checking).union(report.uncheckedAttachments)
+            if unchecked != uncheckedAttachments { uncheckedAttachments = unchecked }
             lastReport = report
             massDeletion = nil
             for path in report.purged {

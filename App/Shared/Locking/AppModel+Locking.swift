@@ -204,7 +204,7 @@ extension AppModel {
             await Task.detached { AttachmentFiles.remove(Set(copies.values), in: root) }.value
             throw error
         }
-        let unused = try store.unusedAttachments(among: Set(copies.keys)) ?? []
+        let unused = try store.unusedAttachments(among: Set(copies.keys)).unused
         // The note's own file goes first, so that the folder never has a note whose files are gone.
         await syncNow(automatic: true)
         await Task.detached { AttachmentFiles.remove(unused, in: root) }.value

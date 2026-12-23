@@ -77,12 +77,29 @@ public protocol LocalRecordStore: Sendable {
     /// The files in `attachments/` a record links to, now or in an earlier version, as far as they can be read.
     func attachments(of path: RecordPath) async throws -> Set<String>
 
-    /// Those of the files that no record mentions, now or in an earlier version, so they can go.
-    /// Nil if that can't be told: a locked note can't be read to check.
-    func unusedAttachments(among names: Set<String>) async throws -> Set<String>?
+    /// Which of the files no record mentions, now or in an earlier version.
+    func unusedAttachments(among names: Set<String>) async throws -> UnusedAttachments
 
     /// Version history (local only, not synced).
     func saveVersion(_ path: RecordPath, content: RecordFile, reason: VersionReason, date: Date) async throws
+}
+
+/// The answer to whether attachments are still used. Those in neither set are.
+public struct UnusedAttachments: Sendable, Equatable {
+    /// Nothing mentions them, so they can go.
+    public var unused: Set<String>
+    /// Nothing that can be read mentions them, but there is a locked note that can't be.
+    public var undecided: Set<String>
+
+    /// - Parameters:
+    ///   - unmentioned: the files that nothing readable mentions.
+    ///   - allRead: whether every locked note could be read. If not, the files of notes have to wait. The pictures of
+    ///     todos don't: a locked note has encrypted files of its own, so it could only mention one of these if someone
+    ///     typed the link, and they would otherwise stay until the password is entered, which may be never.
+    public init(unmentioned: Set<String>, allRead: Bool) {
+        unused = allRead ? unmentioned : unmentioned.filter(AttachmentPath.isOfTodo)
+        undecided = unmentioned.subtracting(unused)
+    }
 }
 
 /// A record read from the folder, to put into the index.
@@ -197,15 +214,15 @@ public actor InMemoryRecordStore: LocalRecordStore {
         contents(of: path).reduce(into: []) { $0.formUnion(AttachmentPath.referenced(in: $1)) }
     }
 
-    public func unusedAttachments(among names: Set<String>) -> Set<String>? {
-        var left = names
+    public func unusedAttachments(among names: Set<String>) -> UnusedAttachments {
+        var left = names, allRead = true
         for path in records.keys {
             for file in contents(of: path) {
-                if LockedText.isLocked(file.body) { return nil }
+                if LockedText.isLocked(file.body) { allRead = false }
                 left.subtract(AttachmentPath.mentioned(left, in: RecordCodec.encodeString(file, kind: path.kind)))
             }
         }
-        return left
+        return UnusedAttachments(unmentioned: left, allRead: allRead)
     }
 
     private func contents(of path: RecordPath) -> [RecordFile] {

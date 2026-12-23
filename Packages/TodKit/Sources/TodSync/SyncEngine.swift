@@ -181,12 +181,13 @@ public actor SyncEngine {
     // MARK: - Steps
 
     /// Another record may use the same file (a copied picture, a repeated todo), so nothing is deleted
-    /// unless every record in the folder was read. Otherwise the files wait for a later pass.
+    /// unless every record in the folder was read. Otherwise the files wait for a later pass. Those of notes also
+    /// wait while a locked note can't be read.
     private func removeUnusedAttachments(_ report: inout SyncReport) async {
         guard !report.uncheckedAttachments.isEmpty, report.pendingDownloads.isEmpty, report.failures.isEmpty,
-              let unused = try? await store.unusedAttachments(among: report.uncheckedAttachments) else { return }
-        report.uncheckedAttachments = []
-        for name in unused.sorted() {
+              let checked = try? await store.unusedAttachments(among: report.uncheckedAttachments) else { return }
+        report.uncheckedAttachments = checked.undecided
+        for name in checked.unused.sorted() {
             do {
                 try folder.removeAttachment(name)
                 report.removedAttachments.append(name)

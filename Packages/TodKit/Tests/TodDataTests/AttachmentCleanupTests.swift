@@ -141,6 +141,40 @@ struct AttachmentCleanupTests {
         #expect(report.uncheckedAttachments.isEmpty)
     }
 
+    /// A locked note has files of its own, so todos don't have to wait for the password.
+    @Test func picturesOfTodosDontWaitForLockedNotes() async throws {
+        var todo = Todo(title: "Gone")
+        let directory = try { try store.save(todo); return try store.attachmentDirectory(ofTodo: todo.id) }()
+        try FileManager.default.createDirectory(at: root.appending(path: "attachments/\(directory)"), withIntermediateDirectories: true)
+        let names = ["notes.png", "comment.png", "linked.png"].map { "\(directory)/\($0)" }
+        for name in names { try addFile(name) }
+        func exist() -> [Bool] { names.map { FileManager.default.fileExists(atPath: root.appending(path: "attachments/\($0)").path(percentEncoded: false)) } }
+        try store.update(Todo.self, id: todo.id) {
+            $0.notes = PicturedText(pictures: [names[0], names[2]].map { .init(source: AttachmentPath.source(fileName: $0)) })
+            $0.addComment("![](../attachments/\(names[1]))")
+        }
+        todo = try #require(try store.record(Todo.self, id: todo.id))
+        _ = try note("Uses one", names[2])
+        let gone = try note("Gone", "A.png"), secret = try note("Secret", "B.png")
+        try await store.createNotePassword("pw", iterations: 1000)
+        try store.lockNote(id: secret.id)
+        store.vault.close()
+
+        // The comment is deleted.
+        try store.update(Todo.self, id: todo.id) { $0.removeComment(todo.comments[0].id) }
+        var report = try await engine.sync(checking: [names[1]])
+        #expect(report.removedAttachments == [names[1]])
+        #expect(exist() == [true, false, true])
+
+        // The todo, along with a note, whose file does wait.
+        try store.trashTodo(id: todo.id)
+        try store.trash(Note.self, id: gone.id)
+        report = try await engine.sync(purging: [todo.path, gone.path])
+        #expect(report.removedAttachments == [names[0]])
+        #expect(report.uncheckedAttachments == ["A.png"])
+        #expect(exist() == [false, false, true], "a note uses the last one")
+    }
+
     @Test func theOtherDeviceDeletesNothingItself() async throws {
         let other = try Self.makeStore()
         let otherEngine = SyncEngine(folder: folder, store: other)

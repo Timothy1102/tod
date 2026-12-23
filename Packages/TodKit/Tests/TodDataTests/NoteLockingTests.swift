@@ -240,11 +240,12 @@ struct NoteLockingTests {
         #expect(try store.attachments(of: RecordPath(.note, id)) == ["A.png", "B.png"])
         try store.removeLock(id: id, attachments: ["A.png": "C.png"])
         #expect(try item(store, id).body == "![](../attachments/C.png)\n![](../attachments/B.png)\n")
-        #expect(try store.unusedAttachments(among: ["A.png", "B.png"]) == ["A.png"])
+        #expect(try store.unusedAttachments(among: ["A.png", "B.png"]) == UnusedAttachments(unmentioned: ["A.png"], allRead: true))
         // Not while there is a note that can't be checked.
         try store.lockNote(id: id)
         store.vault.close()
-        #expect(try store.unusedAttachments(among: ["A.png", "B.png"]) == nil)
+        let checked = try store.unusedAttachments(among: ["A.png", "B.png"])
+        #expect(checked.unused.isEmpty && checked.undecided == ["A.png"], "the other note uses B")
     }
 
     /// The files of the database, not what it answers: SQLite keeps replaced values for a while.

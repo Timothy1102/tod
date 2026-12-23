@@ -50,7 +50,8 @@ extension AppModel {
 
     func removeComment(_ comment: TodoComment, ofTodo id: String) {
         update(Todo.self, id: id) { $0.removeComment(comment.id) }
-        checkLater(comment.content.sources)
+        // There is no Undo for this.
+        checkSoon(comment.content.sources)
     }
 }
 

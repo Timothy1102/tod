@@ -67,7 +67,7 @@ SwiftUI views ──@Query──▶ *Item projections ◀─┐
 
 - Each type in `Records.swift` is a `TodRecord` that maps to a `RecordFile` (front matter + body). Decoding is tolerant, and unknown front-matter keys are kept in `extra`: files are also edited by hand, by other tools and by other versions of the app.
 - File names are stable IDs. Deleting sets a `deleted` tombstone (this is Recently Deleted); files are removed 30 days later.
-- Attachments are the exception to stable IDs as names: `attachments/<Folder>/<Note title>/<name>-<random>.<ext>` (`AttachmentPath`). Pictures of todos are in `attachments/Todos/<Project>/<Todo title>/`. The path is a hint from the day the file was added and never follows the note. In a locked note the file name must say nothing.
+- Attachments are the exception to stable IDs as names: `attachments/<Folder>/<Note title>/<name>-<random>.<ext>` (`AttachmentPath`). Pictures of todos are in `attachments/Todos/<Project>/<Todo title>/`, a directory notes never use: unused files in it are deleted without waiting for locked notes to be readable (`AttachmentPath.isOfTodo`). The path is a hint from the day the file was added and never follows the note. In a locked note the file name must say nothing.
 - Dates without a time are `LocalDate`/`PlanDate`, not `Date`, so they don't shift between time zones. Manual order is a `FractionalIndex` string, so a move rewrites one file.
 - Some IDs are derived so that two devices making the same record agree: daily notes and the next occurrence of a repeating todo.
 - `TodManifest.format` (`SyncEngine.swift`) goes up only when older versions would damage the data; they then refuse to sync.
