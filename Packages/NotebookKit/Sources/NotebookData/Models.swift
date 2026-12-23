@@ -83,6 +83,8 @@ public final class NoteItem {
     public var templateRaw: String?
     /// The day of a daily note (`2026-12-21`).
     public var daily: String?
+    /// `body` is encrypted: `IndexStore.readableText(of:)` reads it. What is derived from the text is empty.
+    public var isLocked: Bool = false
 
     init(_ n: Note) {
         recordID = n.id
@@ -102,9 +104,11 @@ public final class NoteItem {
         created = n.created
         updated = n.updated
         body = n.body
-        plainText = PlainText.from(markdown: n.body)
+        isLocked = n.isLocked
+        let text = isLocked ? "" : n.body
+        plainText = PlainText.from(markdown: text)
         preview = PlainText.preview(plainText: plainText, title: n.title)
-        let keys = NoteLinks.references(inMarkdown: n.body).keys
+        let keys = NoteLinks.references(inMarkdown: text).keys
         if links != keys { links = keys }
         templateRaw = n.template?.rawValue
         daily = n.daily?.description

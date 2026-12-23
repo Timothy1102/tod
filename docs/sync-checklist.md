@@ -121,6 +121,21 @@ Write the result next to each box (time it took, anything odd).
   one new folder with the same subfolders; titles from the first heading or the file name; tags
   from front matter. On the other device the notes arrive like any new note.
 
+## 14. Locked notes
+
+Update Tod on both devices first: an older version stops syncing as soon as there is a password.
+
+- [ ] Lock a note with an image on the Mac and choose a password. Expected: on the iPhone it shows as
+  locked, opens with the same password, and shows its image. In Finder, its file in `notes/` has no
+  readable text, and the image in `attachments/` ends in `.locked`.
+- [ ] Edit it on the iPhone while it is open. Expected: the Mac has the change after unlocking.
+- [ ] **iPhone lock.** Open the note, lock the iPhone, wait 15 seconds, unlock it. Expected: the note
+  asks for the password again.
+- [ ] **New password.** iPhone sync menu ▸ Locked Notes… ▸ Reset Password. Expected: after a sync the
+  Mac opens the note with the new password only.
+- [ ] **Forgotten password.** The same, with Forgot the Password? Expected: the device asks for Face ID,
+  Touch ID or its passcode, and the new password then works on both devices.
+
 ---
 
 ## Switching to your real notebook

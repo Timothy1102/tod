@@ -53,6 +53,7 @@ struct PhoneShell: View {
             ToastView().padding(.bottom, shell.paths[shell.tab]?.isEmpty == false ? 60 : 130)
         }
         .modifier(OpensRequestedItems())
+        .modifier(AsksForNotePassword(shell: shell))
         .prompts(prompts)
         // Outside `prompts`: its filter editor uses the shell too.
         .environment(shell)

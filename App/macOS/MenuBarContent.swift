@@ -162,6 +162,7 @@ struct MenuBarContent: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(model.appearance.surfaces.canvas)
+        .modifier(AsksForNotePassword(shell: state.shell))
         .environment(state.shell)
         .onChange(of: state.shell.detail) { state.follow(from: $0, to: $1) }
         // A project found by the search.

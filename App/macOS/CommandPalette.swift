@@ -260,6 +260,18 @@ struct CommandPalette: View {
             }
         case .note(let id)?:
             if let note = try? model.store.record(Note.self, id: id) {
+                if let editor {
+                    out.append(command("viewonly", editor.isEditable ? String(localized: "View Only") : String(localized: "Edit Note"), editor.isEditable ? "eye" : "pencil",
+                                       "read reading mode edit protect", shortcut: "⇧⌘E") { editor.isEditable.toggle() })
+                }
+                if note.isLocked {
+                    if model.store.vault.isOpen {
+                        out.append(command("locknow", String(localized: "Lock Now"), "lock", "password close") { model.closeLockedNotes() })
+                    }
+                    out.append(command("removelock", String(localized: "Remove Lock"), "lock.slash", "password unlock") { model.removeLocks([id], shell: shell) })
+                } else if note.template == nil {
+                    out.append(command("lock", String(localized: "Lock Note"), "lock", "password encrypt protect secret") { model.lockNotes([id], shell: shell) })
+                }
                 out += [
                     command("pin", note.pinned ? String(localized: "Unpin Note") : String(localized: "Pin Note"), "pin") {
                         model.update(Note.self, id: id) { $0.pinned.toggle() }
@@ -275,7 +287,7 @@ struct CommandPalette: View {
             }
         case nil: break
         }
-        if let editor, case .note? = shell.detail {
+        if let editor, editor.isEditable, case .note? = shell.detail {
             func format(_ id: String, _ title: String, _ symbol: String, shortcut: String = "", _ run: @escaping @MainActor (EditorController) -> Void) -> PaletteEntry {
                 command("format-" + id, title, symbol, "format style", shortcut: shortcut) {
                     editor.focus()
@@ -385,7 +397,7 @@ struct CommandPalette: View {
     private func entry(note n: TitleEntry) -> PaletteEntry {
         let shell = shell
         return PaletteEntry(id: "note:" + n.id, section: .notes, title: n.title.orUntitled(),
-                            detail: n.isArchived ? String(localized: "Archived") : n.isTemplate ? String(localized: "Template") : "", symbol: "note.text") {
+                            detail: n.isArchived ? String(localized: "Archived") : n.isTemplate ? String(localized: "Template") : "", symbol: n.isLocked ? "lock" : "note.text") {
             shell.open(.note(n.id))
         }
     }

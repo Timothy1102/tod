@@ -112,6 +112,8 @@ final class ShellState {
         // It would appear behind the dialog.
         didSet { if isPaletteShown { todoSheet = nil } }
     }
+    /// The password for locked notes is being asked for, or chosen.
+    var passwordPrompt: PasswordPrompt?
     /// The todos whose "When" is being chosen: a sheet on iPhone, a popover at one of them on the Mac.
     var scheduling: Scheduling?
 

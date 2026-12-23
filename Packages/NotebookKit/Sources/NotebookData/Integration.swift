@@ -36,7 +36,7 @@ extension IndexStore {
                                               sortBy: [SortDescriptor(\.updated, order: .reverse)])
         notes.fetchLimit = maxNotes
         let pinned = try context.fetch(notes).map {
-            WidgetSnapshot.Note(id: $0.recordID, title: $0.title, preview: String($0.preview.prefix(300)), updated: $0.updated)
+            WidgetSnapshot.Note(id: $0.recordID, title: $0.title, preview: $0.isLocked ? String(localized: "Locked") : String($0.preview.prefix(300)), updated: $0.updated)
         }
 
         return WidgetSnapshot(
@@ -60,15 +60,16 @@ extension IndexStore {
         ((try? context.fetchCount(FetchDescriptor<RecordEntry>())) ?? 0) == 0
     }
 
-    /// Adds `text` at the end of a note's body, as a new paragraph. Returns false if the note does not exist.
+    /// Adds `text` at the end of a note's body, as a new paragraph. Returns false if the note does not exist;
+    /// throws if it is locked.
     @discardableResult
     public func append(_ text: String, toNote id: String, now: Date = .now) throws -> Bool {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { return try record(Note.self, id: id) != nil }
-        return try update(Note.self, id: id, now: now) { note in
-            var body = note.body
-            while body.hasSuffix("\n") { body.removeLast() }
-            note.body = body.isEmpty ? text + "\n" : body + "\n\n" + text + "\n"
-        } != nil
+        guard let note = try record(Note.self, id: id) else { return false }
+        guard !text.isEmpty else { return true }
+        guard var body = readableText(of: note) else { throw NoteLockError.locked }
+        while body.hasSuffix("\n") { body.removeLast() }
+        try setText(body.isEmpty ? text + "\n" : body + "\n\n" + text + "\n", ofNote: id, now: now)
+        return true
     }
 }

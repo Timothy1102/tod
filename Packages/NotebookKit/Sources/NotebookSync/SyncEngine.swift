@@ -4,7 +4,13 @@ import NotebookCore
 /// `notebook.json` at the root of the sync folder.
 public struct NotebookManifest: Codable, Sendable, Equatable {
     public static let fileName = "notebook.json"
+    /// What a new folder starts with.
     public static let currentFormat = 1
+    /// With locked notes. Versions of the app that don't know them refuse such a folder, instead of showing
+    /// (and damaging) the encrypted text.
+    public static let lockedNotesFormat = 2
+    /// The newest one this version can work with.
+    public static let newestFormat = lockedNotesFormat
 
     public var format: Int
     public var created: String
@@ -95,6 +101,9 @@ public actor SyncEngine {
         // 3. Push dirty records
         var handled = Set<RecordPath>()
         let dirty = try await store.dirtyRecords()
+        if dirty.contains(where: { $0.path.kind == .key || ($0.path.kind == .note && LockedText.isLocked($0.content.body)) }) {
+            try raiseFormat(to: NotebookManifest.lockedNotesFormat)
+        }
         for rec in dirty {
             handled.insert(rec.path)
             do {
@@ -160,16 +169,29 @@ public actor SyncEngine {
     private func prepareFolder(hasSyncedRecords: Bool) async throws {
         if let data = try folder.readRootFile(NotebookManifest.fileName) {
             let manifest = try? JSONDecoder().decode(NotebookManifest.self, from: data)
-            if let format = manifest?.format, format > NotebookManifest.currentFormat {
+            if let format = manifest?.format, format > NotebookManifest.newestFormat {
                 throw SyncError.unsupportedFormat(format)
             }
         } else {
             if hasSyncedRecords { throw SyncError.manifestMissing }
-            let encoder = JSONEncoder()
-            encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-            try folder.writeRootFile(NotebookManifest.fileName, data: try encoder.encode(NotebookManifest(created: now())))
+            try write(NotebookManifest(created: now()))
         }
         try folder.ensureDirectories()
+    }
+
+    /// Before the first record that needs it is written, so that other devices see the number first.
+    private func raiseFormat(to format: Int) throws {
+        let data = try folder.readRootFile(NotebookManifest.fileName)
+        var manifest = data.flatMap { try? JSONDecoder().decode(NotebookManifest.self, from: $0) } ?? NotebookManifest(created: now())
+        guard manifest.format < format else { return }
+        manifest.format = format
+        try write(manifest)
+    }
+
+    private func write(_ manifest: NotebookManifest) throws {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        try folder.writeRootFile(NotebookManifest.fileName, data: try encoder.encode(manifest))
     }
 
     private func push(_ rec: StoredRecord, entry: FolderEntry?, report: inout SyncReport) async throws {

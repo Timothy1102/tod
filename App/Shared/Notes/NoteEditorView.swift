@@ -44,7 +44,11 @@ struct NoteEditorView: View {
     var body: some View {
         Group {
             if let note = items.first, note.deletedAt == nil {
-                editor(note)
+                if let text = model.store.readableText(of: note) {
+                    editor(note, text: text)
+                } else {
+                    locked(note)
+                }
             } else if items.first?.deletedAt != nil {
                 ContentUnavailableView {
                     Label("In Recently Deleted", systemImage: "trash")
@@ -63,9 +67,43 @@ struct NoteEditorView: View {
             if model.discardedNotes.contains(noteID), shell.detail == .note(noteID) { shell.detail = nil }
         }
         .onDisappear { model.discardIfEmpty(noteID, unlessOpenIn: shell) }
+        .onChange(of: model.store.vault.isOpen) { _, isOpen in
+            // Nothing that shows the text of a locked note stays, or comes back with the next unlocking.
+            guard !isOpen, items.first?.isLocked == true else { return }
+            showingHistory = false
+            previewURL = nil
+            exporting = nil
+        }
     }
 
-    private func editor(_ note: NoteItem) -> some View {
+    /// A locked note before the password was entered: what lists show can still be changed, its text can't be seen.
+    private func locked(_ note: NoteItem) -> some View {
+        VStack(spacing: 0) {
+            #if os(macOS)
+            if showsActionBar {
+                DetailActionBar {
+                    RelativeDateText(date: note.updated) { String(localized: "Edited \($0)") }
+                } actions: {
+                    noteControls(note, isReadable: false)
+                    Button("Delete Note", systemImage: "trash") { delete() }
+                        .help("Delete this note")
+                }
+            }
+            #endif
+            LockedNoteView(noteID: noteID, title: note.title)
+        }
+        .background { model.appearance.surfaces.page.ignoresSafeArea() }
+        .toolbar {
+            if !showsActionBar {
+                ToolbarItemGroup { noteControls(note, isReadable: false) }
+            }
+        }
+        // Opened again, it is ready to edit like any other note.
+        .onAppear { editor.isEditable = true }
+    }
+
+    /// - Parameter text: the note's Markdown, decrypted if it is locked.
+    private func editor(_ note: NoteItem, text: String) -> some View {
         // Reading the text size here makes a change of Dynamic Type lay the note out again.
         let _ = typeSize
         let style = model.appearance.editorStyle
@@ -73,11 +111,19 @@ struct NoteEditorView: View {
             #if os(macOS)
             if showsActionBar { actionBar(note) }
             #endif
-            DraftText(value: note.title, prompt: "Title", focus: $titleFocused) { new in
-                model.update(Note.self, id: noteID) { $0.title = new }
+            Group {
+                if editor.isEditable {
+                    DraftText(value: note.title, prompt: "Title", focus: $titleFocused) { new in
+                        model.update(Note.self, id: noteID) { $0.title = new }
+                    }
+                    .id(generation)
+                    .onSubmit { editor.focus() }
+                } else {
+                    Text(note.title.orUntitled())
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
             }
-            .id(generation)
-            .onSubmit { editor.focus() }
             .font(.system(showsActionBar ? .title2 : .title, design: style.design.fontDesign, weight: .bold))
             .textFieldStyle(.plain)
             .accessibilityAddTraits(.isHeader)
@@ -112,12 +158,13 @@ struct NoteEditorView: View {
                     .padding(.bottom, 6)
             }
 
-            NotebookTextEditor(markdown: note.body, style: style, controller: editor) { new in
-                model.update(Note.self, id: noteID) { $0.body = new }
+            NotebookTextEditor(markdown: text, style: style, controller: editor) { new in
+                model.perform { try model.store.setText(new, ofNote: noteID) }
+                model.notesInUse()
             }
             .id(generation)
             .overlay(alignment: .topLeading) {
-                if editor.isEmpty {
+                if editor.isEmpty && editor.isEditable {
                     Text(note.isTemplate ? "Write the template. {{date}}, {{time}} and {{weekday}} are filled in for each new note." : "Start writing…")
                         .font(.system(size: style.size, design: style.design.fontDesign))
                         .foregroundStyle(.tertiary)
@@ -134,6 +181,7 @@ struct NoteEditorView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         // `ignoresSafeArea`, so it also goes on behind the keyboard and the bar over it.
         .background { model.appearance.surfaces.page.ignoresSafeArea() }
+        .modifier(CoversWhenLeaving(isOn: note.isLocked))
         .focusedSceneValue(\.editor, editor)
         .onAppear(perform: connectEditor)
         .onChange(of: Set(lineTodos.compactMap(\.sourceAnchor)), initial: true) { _, anchors in editor.linkedAnchors = anchors }
@@ -142,13 +190,13 @@ struct NoteEditorView: View {
         }
         #if os(iOS)
         // The bar above the keyboard, or at the bottom with a hardware keyboard, would lie on top of the tabs.
-        .toolbarVisibility(editor.isFocused ? .hidden : .automatic, for: .tabBar)
+        .toolbarVisibility(editor.isFocused && editor.isEditable ? .hidden : .automatic, for: .tabBar)
         #endif
         .quickLookPreview($previewURL)
         .toolbar {
             if !showsActionBar {
                 #if os(macOS)
-                ToolbarItemGroup { writingControls }
+                ToolbarItemGroup { writingControls.disabled(!editor.isEditable) }
                 #endif
                 ToolbarItemGroup { noteControls(note) }
             }
@@ -158,7 +206,7 @@ struct NoteEditorView: View {
         }
         .noteExporter(noteID: noteID, title: note.title, editor: editor, format: $exporting, model: model)
         .onAppear {
-            if note.title.isEmpty && note.body.isEmpty { titleFocused = true }
+            if note.title.isEmpty && text.isEmpty { titleFocused = true }
         }
     }
 
@@ -185,7 +233,7 @@ struct NoteEditorView: View {
                 Color.clear.frame(width: 0, height: 0)
             }
         } actions: {
-            writingControls
+            writingControls.disabled(!editor.isEditable)
             Divider().frame(height: 14)
             noteControls(note)
             Button("Delete Note", systemImage: "trash") { delete() }
@@ -194,7 +242,16 @@ struct NoteEditorView: View {
     }
     #endif
 
-    @ViewBuilder private func noteControls(_ note: NoteItem) -> some View {
+    /// - Parameter isReadable: false for a locked note, until the password was entered.
+    @ViewBuilder private func noteControls(_ note: NoteItem, isReadable: Bool = true) -> some View {
+        if isReadable {
+            Button(editor.isEditable ? "View Only" : "Edit", systemImage: editor.isEditable ? "eye" : "pencil") { editor.isEditable.toggle() }
+                .help(editor.isEditable ? "View only, so nothing is changed by accident (⇧⌘E)" : "Edit this note (⇧⌘E)")
+            if note.isLocked {
+                Button("Lock Now", systemImage: "lock.open") { model.closeLockedNotes() }
+                    .help("Lock this note again")
+            }
+        }
         if !note.archived && !note.isTemplate {
             Button(note.pinned ? "Unpin" : "Pin", systemImage: note.pinned ? "pin.fill" : "pin") {
                 model.update(Note.self, id: noteID) { $0.pinned.toggle() }
@@ -215,16 +272,19 @@ struct NoteEditorView: View {
                 Button("Stop Using as Template", systemImage: "doc.on.doc") {
                     model.perform { try model.store.setTemplate(noteID, nil) }
                 }
-            } else if note.dailyDate == nil {
+            } else if note.dailyDate == nil && !note.isLocked {
                 Button("Use as Template", systemImage: "doc.on.doc") {
                     model.perform { try model.store.setTemplate(noteID, .note) }
                 }
             }
-            Button("Version History…", systemImage: "clock.arrow.circlepath") { showingHistory = true }
+            if !note.isTemplate { LockMenuItems(noteIDs: [noteID], isLocked: note.isLocked) }
+            if isReadable { Button("Version History…", systemImage: "clock.arrow.circlepath") { showingHistory = true } }
             CopyLinkButton(item: .note(noteID))
             Divider()
-            NoteExportMenu(noteID: noteID, title: note.title, editor: editor, exporting: $exporting)
-            Divider()
+            if isReadable {
+                NoteExportMenu(noteID: noteID, title: note.title, editor: editor, exporting: $exporting)
+                Divider()
+            }
             Button("Delete Note", systemImage: "trash", role: .destructive, action: delete)
         }
     }
@@ -243,18 +303,24 @@ struct NoteEditorView: View {
     private func connectEditor() {
         let model = model, shell = shell, noteID = noteID, editor = editor, openURL = openURL
         editor.resolveAttachment = model.attachmentResolver
-        editor.storeAttachment = { await model.storeAttachment($0) }
+        editor.openAttachmentData = model.attachmentOpener
+        editor.storeAttachment = { await model.storeAttachment($0, inNote: noteID) }
         editor.openLink = { link in
-            if let url = model.open(link, from: noteID, shell: shell, openURL: { openURL($0) }) { previewURL = url }
+            guard let url = model.open(link, from: noteID, shell: shell, openURL: { openURL($0) }) else { return }
+            Task { previewURL = await model.readableAttachment(url) }
         }
         editor.makeTodo = { anchor, title, checked in
             model.makeTodo(fromLine: anchor, title: title, checked: checked, inNote: noteID, shell: shell)
         }
         editor.pickSuggestion = { model.pick($0, in: noteID, editor: editor) }
+        model.openEditors.add(editor)
     }
 
     private func metadata(_ note: NoteItem) -> some View {
         HStack(spacing: 12) {
+            if !editor.isEditable {
+                Label("View Only", systemImage: "eye")
+            }
             if note.isTemplate {
                 Label(note.template == .daily ? "Daily Note Template" : "Template", systemImage: "doc.on.doc")
             }

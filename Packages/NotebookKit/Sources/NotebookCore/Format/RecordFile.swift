@@ -6,6 +6,8 @@ public enum RecordKind: String, Sendable, Hashable, CaseIterable, Codable {
     case note, todo, project, folder, area, filter
     /// One record, `meta/settings.json`.
     case settings
+    /// What the password for locked notes opens (`NoteKey`).
+    case key
 
     /// Directory relative to the sync folder root.
     public var directory: String {
@@ -17,13 +19,14 @@ public enum RecordKind: String, Sendable, Hashable, CaseIterable, Codable {
         case .area: "meta/areas"
         case .filter: "meta/filters"
         case .settings: "meta"
+        case .key: "meta/keys"
         }
     }
 
     public var fileExtension: String {
         switch self {
         case .note, .todo, .project: "md"
-        case .folder, .area, .filter, .settings: "json"
+        case .folder, .area, .filter, .settings, .key: "json"
         }
     }
 

@@ -130,6 +130,8 @@ final class AttachmentImages: @unchecked Sendable {
     private var attempts: [String: Int] = [:]
     /// Where a source's file is (set by the app); nil for sources it can't resolve.
     private var resolve: @Sendable (String) -> URL? = { _ in nil }
+    /// Decrypts the file of a locked note; nil if it can't be read.
+    private var open: @Sendable (Data) -> Data? = { $0 }
     /// The colour of file icons (set once, before anything is drawn).
     nonisolated(unsafe) var accent: PlatformColor = .systemBlue
     /// Called on the main thread with a source whose picture (or state) changed.
@@ -139,6 +141,13 @@ final class AttachmentImages: @unchecked Sendable {
         lock.withLock {
             resolve = r
             // Sources that failed may resolve now.
+            for (k, s) in states where s == .missing { states[k] = nil }
+        }
+    }
+
+    func setOpener(_ o: @escaping @Sendable (Data) -> Data?) {
+        lock.withLock {
+            open = o
             for (k, s) in states where s == .missing { states[k] = nil }
         }
     }
@@ -195,7 +204,8 @@ final class AttachmentImages: @unchecked Sendable {
         NSFileCoordinator(filePresenter: nil).coordinate(readingItemAt: url, options: [], error: &error) { u in
             data = try? Data(contentsOf: u)
         }
-        guard let data, let image = Self.decode(data) else {
+        let open = lock.withLock { self.open }
+        guard let data = data.flatMap(open), let image = Self.decode(data) else {
             finish(source, image: nil, state: .missing)
             return
         }

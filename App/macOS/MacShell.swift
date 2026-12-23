@@ -116,6 +116,7 @@ struct MacShell: View {
         }
         .animation(.snappy(duration: 0.12), value: shell.isPaletteShown)
         .modifier(OpensRequestedItems())
+        .modifier(AsksForNotePassword(shell: shell))
         .prompts(prompts)
         // Outside `prompts`: its filter editor uses the shell too.
         .environment(shell)

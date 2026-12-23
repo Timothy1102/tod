@@ -7,7 +7,8 @@ import Foundation
 ///   if both changed it differently, the side with the later `updated` wins.
 /// - A todo's comments merge one by one, so comments added on both sides are all kept.
 /// - The body is one unit: if only one side changed it, take that side; if both did,
-///   the newer side wins and the other is returned as `loser` for version history.
+///   the newer side wins and the other is returned as `loser` for version history. If only one of them is
+///   locked (`LockedText`) that one wins, so an edit made elsewhere never opens a note again.
 /// - `updated` becomes the later of the two.
 ///
 /// Ties on `updated` are broken by comparing encoded content, so whichever device
@@ -28,9 +29,12 @@ public enum RecordMerge {
 
         let localIsNewer = isNewer(local, than: remote, kind: kind)
 
+        let localIsLocked = LockedText.isLocked(local.body), remoteIsLocked = LockedText.isLocked(remote.body)
+        let localBodyWins = kind == .note && localIsLocked != remoteIsLocked ? localIsLocked : localIsNewer
+
         guard let base else {
             // No ancestor (should be rare: IDs are UUIDs). Whole-record: newer wins.
-            let (winner, loser) = localIsNewer ? (local, remote) : (remote, local)
+            let (winner, loser) = localBodyWins ? (local, remote) : (remote, local)
             // Both devices made the same record (a daily note, the next occurrence of a repeating todo):
             // only the moments differ, so nothing is lost.
             if differOnlyInTimestamps(local, remote) { return Result(merged: winner, loser: nil, conflictedKeys: []) }
@@ -78,13 +82,13 @@ public enum RecordMerge {
         } else {
             bodyConflict = true
             conflicted.append("body")
-            body = localIsNewer ? local.body : remote.body
+            body = localBodyWins ? local.body : remote.body
         }
 
         let result = RecordFile(frontMatter: merged, body: body)
         var loser: RecordFile?
         if bodyConflict || !conflicted.isEmpty {
-            loser = localIsNewer ? remote : local
+            loser = (bodyConflict ? localBodyWins : localIsNewer) ? remote : local
         }
         return Result(merged: result, loser: loser, conflictedKeys: conflicted)
     }

@@ -20,10 +20,14 @@ public enum AttachmentFiles {
 
     public enum Error: LocalizedError {
         case tooLarge(Int)
+        case notDownloaded
+        case notVerified
 
         public var errorDescription: String? {
             switch self {
             case .tooLarge(let mb): String(localized: "The file is larger than \(mb) MB. Attachments are kept in your iCloud Drive, so very large files are better linked than attached.")
+            case .notDownloaded: String(localized: "A picture or file of the note can’t be read right now. If it is still in iCloud, open the note, wait until everything in it shows, and try again.")
+            case .notVerified: String(localized: "A picture or file of the note could not be written to the folder. Nothing was changed.")
             }
         }
     }
@@ -41,20 +45,29 @@ public enum AttachmentFiles {
     }
 
     /// Writes bytes (a pasted or photographed image) as a new attachment. Call off the main thread.
-    public static func store(data: Data, fileExtension: String, name: String?, in root: URL) throws -> Stored {
+    /// - Parameter key: of the locked note it is for; the file is encrypted with it.
+    public static func store(data: Data, fileExtension: String, name: String?, in root: URL, sealedWith key: NoteKeyMaterial? = nil) throws -> Stored {
         guard data.count <= maximumBytes else { throw Error.tooLarge(maximumBytes / 1024 / 1024) }
-        let fileName = AttachmentPath.newFileName(extension: fileExtension)
+        var fileName = AttachmentPath.newFileName(extension: fileExtension), data = data
+        if let key {
+            fileName += "." + AttachmentPath.lockedExtension
+            data = try SealedData.seal(data, with: key)
+        }
         try write(fileName, in: root) { try data.write(to: $0, options: .withoutOverwriting) }
         let shown = name ?? (fileExtension.isEmpty ? fileName : "\(String(localized: "Attachment")).\(fileExtension)")
         return Stored(fileName: fileName, displayName: shown, isImage: AttachmentPath.isImage(fileName: fileName))
     }
 
     /// Copies a file in as a new attachment, keeping its extension; its name is what the note shows.
-    public static func store(copyOf source: URL, in root: URL) throws -> Stored {
+    /// - Parameter key: of the locked note it is for; the copy is encrypted with it.
+    public static func store(copyOf source: URL, in root: URL, sealedWith key: NoteKeyMaterial? = nil) throws -> Stored {
         let scoped = source.startAccessingSecurityScopedResource()
         defer { if scoped { source.stopAccessingSecurityScopedResource() } }
         let size = (try? source.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
         guard size <= maximumBytes else { throw Error.tooLarge(maximumBytes / 1024 / 1024) }
+        if let key {
+            return try store(data: try read(source), fileExtension: source.pathExtension, name: source.lastPathComponent, in: root, sealedWith: key)
+        }
         let fileName = AttachmentPath.newFileName(extension: source.pathExtension)
         var readError: NSError?
         var thrown: Swift.Error?
@@ -79,6 +92,105 @@ public enum AttachmentFiles {
             do { try body(u) } catch { thrown = error }
         }
         if let e = error ?? thrown { throw e }
+    }
+
+    private static func read(_ file: URL) throws -> Data {
+        var error: NSError?
+        var result: Result<Data, Swift.Error> = .failure(Error.notDownloaded)
+        // Waits for iCloud to download the file, if it has to.
+        NSFileCoordinator(filePresenter: nil).coordinate(readingItemAt: file, options: [], error: &error) { u in result = Result { try Data(contentsOf: u) } }
+        if let error { throw error }
+        return try result.get()
+    }
+
+    // MARK: Locked notes
+
+    /// Writes encrypted copies of attachments, for a note that is being locked: old name → new name. The originals stay
+    /// until the note points at the copies (`remove`). Files that don't exist are left out. Call off the main thread.
+    public static func seal(_ names: Set<String>, with key: NoteKeyMaterial, in root: URL) throws -> [String: String] {
+        try convert(names.filter { !AttachmentPath.isLocked(fileName: $0) }, in: root) { name, data in
+            let new = AttachmentPath.newFileName(extension: (name as NSString).pathExtension) + "." + AttachmentPath.lockedExtension
+            return (new, try SealedData.seal(data, with: key))
+        } check: { try SealedData.open($1, with: key) == $0 }
+    }
+
+    /// The way back, for a note that is not locked any more.
+    public static func unseal(_ names: Set<String>, with keys: [NoteKeyMaterial], in root: URL) throws -> [String: String] {
+        try convert(names.filter(AttachmentPath.isLocked), in: root) { name, data in
+            let new = AttachmentPath.newFileName(extension: (AttachmentPath.openedName(name) as NSString).pathExtension)
+            return (new, try open(data, with: keys))
+        } check: { try open($0, with: keys) == $1 }
+    }
+
+    /// All or nothing: a failure takes back the files written so far.
+    ///
+    /// - Parameter check: compares the bytes read before with those that arrived in the new file.
+    private static func convert(_ names: Set<String>, in root: URL, _ body: (String, Data) throws -> (String, Data), check: (Data, Data) throws -> Bool) throws -> [String: String] {
+        var out: [String: String] = [:]
+        do {
+            for name in names.sorted() {
+                try autoreleasepool {
+                    let file = directory(in: root).appending(path: name, directoryHint: .notDirectory)
+                    guard exists(file) else { return }
+                    let data: Data
+                    do { data = try read(file) } catch { throw Error.notDownloaded }
+                    let (new, converted) = try body(name, data)
+                    try write(new, in: root) { try converted.write(to: $0, options: .withoutOverwriting) }
+                    out[name] = new
+                    // The original is about to go: only once the copy is known to be good.
+                    guard try check(data, try read(directory(in: root).appending(path: new, directoryHint: .notDirectory))) else { throw Error.notVerified }
+                }
+            }
+        } catch {
+            remove(Set(out.values), in: root)
+            throw error
+        }
+        return out
+    }
+
+    /// Here, or in iCloud and not downloaded.
+    private static func exists(_ file: URL) -> Bool {
+        let placeholder = file.deletingLastPathComponent().appending(path: "." + file.lastPathComponent + ".icloud")
+        return [file, placeholder].contains { FileManager.default.fileExists(atPath: $0.path(percentEncoded: false)) }
+    }
+
+    /// Deletes attachment files. The caller has made sure that nothing links to them.
+    public static func remove(_ names: Set<String>, in root: URL) {
+        for name in names where !name.isEmpty && !name.contains("/") {
+            NSFileCoordinator(filePresenter: nil).coordinate(writingItemAt: directory(in: root).appending(path: name, directoryHint: .notDirectory), options: .forDeleting, error: nil) { u in
+                try? FileManager.default.removeItem(at: u)
+            }
+        }
+    }
+
+    /// The bytes of an attachment, decrypted if it belongs to a locked note.
+    public static func open(_ data: Data, with keys: [NoteKeyMaterial]) throws -> Data {
+        guard let id = SealedData.keyID(of: data) else { return data }
+        guard let key = keys.first(where: { $0.id == id }) else { throw NoteLockError.locked }
+        return try SealedData.open(data, with: key)
+    }
+
+    /// Where files of locked notes are put, readable, while they are looked at. Emptied when the notes are locked again.
+    public static var openedDirectory: URL {
+        FileManager.default.temporaryDirectory.appending(path: "OpenedAttachments", directoryHint: .isDirectory)
+    }
+
+    /// A readable copy of an encrypted attachment, to show in Quick Look. Call off the main thread.
+    public static func openedCopy(of file: URL, with keys: [NoteKeyMaterial]) throws -> URL {
+        let data = try open(try read(file), with: keys)
+        let dir = openedDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        let copy = dir.appending(path: AttachmentPath.openedName(file.lastPathComponent), directoryHint: .notDirectory)
+        #if os(iOS)
+        try data.write(to: copy, options: [.atomic, .completeFileProtection])
+        #else
+        try data.write(to: copy, options: .atomic)
+        #endif
+        return copy
+    }
+
+    public static func removeOpenedCopies() {
+        try? FileManager.default.removeItem(at: openedDirectory)
     }
 
     /// Attachment files no live note links to (for tidying up later; nothing deletes them automatically).

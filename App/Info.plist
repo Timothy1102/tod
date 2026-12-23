@@ -33,6 +33,8 @@
 	</array>
 	<key>CFBundleVersion</key>
 	<string>$(CURRENT_PROJECT_VERSION)</string>
+	<key>NSFaceIDUsageDescription</key>
+	<string>Tod checks that it’s you before it lets you replace a forgotten password for your locked notes.</string>
 	<key>NSRemindersFullAccessUsageDescription</key>
 	<string>Tod copies todos that have reminders into a list in Reminders, so their alerts reach all your devices, and completes a todo when you complete its reminder.</string>
 	<key>NotebookAppGroup</key>

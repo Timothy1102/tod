@@ -64,6 +64,8 @@ final class EditorEngine {
     var onTextChange: (() -> Void)?
     /// Run character changes asynchronously after a key press (iOS) instead of right away.
     var defersAfterInput = false
+    /// The note is shown to read only: commands, input rules and pasting leave the text as it is.
+    var isReadOnly = false
 
     private var isApplyingEdit = false
     private var isRestyling = false
@@ -456,7 +458,7 @@ final class EditorEngine {
 
     /// A character change made by the engine.
     private func apply(_ range: NSRange, _ replacement: NSAttributedString, selection: NSRange) {
-        guard let host else { return }
+        guard let host, !isReadOnly else { return }
         isApplyingEdit = true
         host.hostReplace(range, with: replacement, selection: selection)
         restyleIfNeeded()
@@ -469,7 +471,7 @@ final class EditorEngine {
 
     /// An attribute-only change of `range`, made on a copy by `change`.
     private func applyAttributes(_ range: NSRange, _ change: (NSMutableAttributedString) -> Void) {
-        guard let host, range.length > 0 else { return }
+        guard let host, range.length > 0, !isReadOnly else { return }
         let copy = NSMutableAttributedString(attributedString: substring(range))
         change(copy)
         isApplyingEdit = true
@@ -583,6 +585,7 @@ final class EditorEngine {
     /// Whether the text view may apply a typed change. When it returns false nothing changed
     /// but attributes (see the type comment).
     func shouldChange(_ range: NSRange, replacement text: String) -> Bool {
+        if isReadOnly { return false }
         guard let host, let storage, !isApplyingEdit, !isRestyling else { return true }
         pendingNewlineStyle = nil
         staged = []
@@ -904,7 +907,7 @@ final class EditorEngine {
     // MARK: - Commands
 
     func toggle(_ mark: InlineMarks) {
-        guard let host, let storage else { return }
+        guard let host, let storage, !isReadOnly else { return }
         let sel = host.hostSelection
         if sel.length == 0 {
             var marks = typingMarks
@@ -1004,7 +1007,7 @@ final class EditorEngine {
 
     /// Asks for a URL and links the selection (or inserts the URL as a link).
     func editLink() {
-        guard let host, let storage else { return }
+        guard let host, let storage, !isReadOnly else { return }
         let sel = host.hostSelection
         guard block(of: paragraph(at: sel.location)).kind.hasInlineMarks else { return }
         let current = sel.length > 0 ? storage.link(at: sel.location) : (sel.location > 0 ? storage.link(at: sel.location - 1) : nil)
@@ -1140,7 +1143,7 @@ final class EditorEngine {
 
     /// Images and files at the caret, each on its own line, with the caret on a line after them.
     func insertAttachments(_ kinds: [Block.Kind]) {
-        guard let host, !kinds.isEmpty else { return }
+        guard let host, !kinds.isEmpty, !isReadOnly else { return }
         editing {
             let sel = clamped(host.hostSelection)
             let p = paragraph(at: sel.location)
@@ -1232,7 +1235,7 @@ final class EditorEngine {
 
     /// Types `[[` at the caret, which starts suggesting notes.
     func startNoteLink() {
-        guard let host else { return }
+        guard let host, !isReadOnly else { return }
         let sel = clamped(host.hostSelection)
         if block(of: paragraph(at: sel.location)).kind.isAttachment { return }
         dismissedLinkQuery = nil
@@ -1261,7 +1264,7 @@ final class EditorEngine {
     /// Makes a todo of each line in the selection (text lines become checklist items) and links them
     /// with an anchor. Lines that already have a todo are reported again (the app opens it).
     func makeTodoFromLine() {
-        guard let host else { return }
+        guard let host, !isReadOnly else { return }
         var changes: [(ParagraphSpan, BlockStyle)] = []
         var made: [(String, String, Bool)] = []
         for p in paragraphs(in: host.hostSelection) {

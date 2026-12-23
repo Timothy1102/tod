@@ -60,6 +60,7 @@ struct VersionHistoryView: View {
     @State private var versions: [VersionInfo] = []
     @State private var current: RecordFile?
     @State private var loaded = false
+    @State private var isLocked = false
 
     var body: some View {
         NavigationStack {
@@ -107,6 +108,7 @@ struct VersionHistoryView: View {
         #if os(macOS)
         .frame(minWidth: 560, idealWidth: 620, minHeight: 460, idealHeight: 560)
         #endif
+        .modifier(CoversWhenLeaving(isOn: isLocked))
         .task {
             load()
             // Looking at the history acknowledges the conflict.
@@ -115,8 +117,9 @@ struct VersionHistoryView: View {
     }
 
     private func load() {
-        versions = (try? model.store.history(of: path)) ?? []
-        current = (try? model.store.record(path))?.content
+        versions = (try? model.store.readableHistory(of: path)) ?? []
+        current = (try? model.store.record(path)).map { model.store.readable($0.content) }
+        isLocked = path.kind == .note && (try? model.store.isLocked(note: path.id)) == true
         loaded = true
     }
 
@@ -124,6 +127,7 @@ struct VersionHistoryView: View {
         let title = (file["title"]?.scalarText ?? "").orUntitled()
         let text: String
         switch path.kind {
+        case .note where LockedText.isLocked(file.body): text = String(localized: "Locked")
         case .note: text = PlainText.preview(markdown: file.body, title: title, maxLength: 120)
         default: text = file.body.split(separator: "\n").first.map(String.init) ?? ""
         }
@@ -236,7 +240,7 @@ private struct VersionDetail: View {
         case .note:
             let title = (version.content["title"]?.scalarText ?? "").orUntitled()
             Text(title).font(.title2.bold())
-            Text(PlainText.from(markdown: version.content.body))
+            Text(LockedText.isLocked(version.content.body) ? String(localized: "This version is locked.") : PlainText.from(markdown: version.content.body))
                 .textSelection(.enabled)
                 .frame(maxWidth: .infinity, alignment: .leading)
         case .todo:

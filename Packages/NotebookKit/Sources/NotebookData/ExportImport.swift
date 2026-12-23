@@ -13,10 +13,11 @@ extension IndexStore {
             .compactMap { try? R.decode($0.content, fallbackID: $0.recordID) }
     }
 
-    /// The tidy export of everything not in Recently Deleted (`TidyExport`).
+    /// The tidy export of everything not in Recently Deleted (`TidyExport`). Locked notes are left out: a copy
+    /// anyone can read is what they are locked against.
     public func tidyExportFiles() throws -> [ExportedFile] {
         TidyExport.files(
-            notes: try allRecords(Note.self), todos: try allRecords(Todo.self), projects: try allRecords(Project.self),
+            notes: try allRecords(Note.self).filter { !$0.isLocked }, todos: try allRecords(Todo.self), projects: try allRecords(Project.self),
             folders: try allRecords(Folder.self), areas: try allRecords(Area.self)
         )
     }

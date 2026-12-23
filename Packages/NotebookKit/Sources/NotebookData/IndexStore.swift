@@ -16,6 +16,8 @@ public final class IndexStore: LocalRecordStore {
     ])
 
     public let container: ModelContainer
+    /// What opens locked notes, once the password was entered (NoteLocking.swift).
+    public let vault = NoteVault()
     public var context: ModelContext { container.mainContext }
 
     /// Called after every local edit (the app debounces a sync from it).
@@ -24,6 +26,8 @@ public final class IndexStore: LocalRecordStore {
     var isUpdatingLinkedLines = false
     /// Set while a project is being closed: its repeating todos end with it.
     var isClosingProject = false
+    /// Removes what locked notes said before from the disk (ErasingOldText.swift).
+    var erasing: Task<Void, Never>?
 
     public init(container: ModelContainer) {
         self.container = container
@@ -84,6 +88,7 @@ public final class IndexStore: LocalRecordStore {
             entry = RecordEntry(path: r.path, content: data)
             context.insert(entry)
         }
+        willReplace(entry.content, with: r.file, kind: r.path.kind)
         entry.content = data
         entry.isDirty = true
         entry.deletedAt = r.deleted
@@ -129,7 +134,7 @@ public final class IndexStore: LocalRecordStore {
 
     /// Bump when what the `*Item` projections derive changes (plain text, previews, …), so existing
     /// indexes recompute them once instead of keeping values made by older code.
-    public static let projectionVersion = 7
+    public static let projectionVersion = 8
 
     /// Recomputes every projection if they were made by an older `projectionVersion`. Returns whether it did.
     @discardableResult
@@ -184,6 +189,7 @@ public final class IndexStore: LocalRecordStore {
               let current = try? RecordCodec.decode(e.content, kind: path.kind),
               current == expected else { return false }
         if content != current {
+            willReplace(e.content, with: content, kind: path.kind)
             e.content = RecordCodec.encode(content, kind: path.kind)
             e.deletedAt = content.deleted
             try project(path, content)
@@ -218,6 +224,7 @@ public final class IndexStore: LocalRecordStore {
             e = RecordEntry(path: path, content: Data())
             context.insert(e)
         }
+        willReplace(e.content, with: content, kind: path.kind)
         e.content = RecordCodec.encode(content, kind: path.kind)
         e.deletedAt = content.deleted
         e.isDirty = false
@@ -281,6 +288,7 @@ public final class IndexStore: LocalRecordStore {
     }
 
     private func setSyncState(_ e: RecordEntry, _ s: SyncState) {
+        if let snapshot = s.snapshot { willReplace(e.syncedSnapshot, with: snapshot, kind: e.path.kind) }
         e.syncedHash = s.hash
         e.syncedSnapshot = s.snapshot.map { RecordCodec.encode($0, kind: e.path.kind) }
         e.stampModified = s.stamp?.modified
@@ -309,7 +317,7 @@ public final class IndexStore: LocalRecordStore {
         case .filter:
             let r = SavedFilter(file: file, fallbackID: id)
             if let item = try fetchOne(FilterItem.self, #Predicate { $0.recordID == id }) { item.update(r) } else { context.insert(FilterItem(r)) }
-        case .settings:
+        case .settings, .key:
             break // Read as a record; nothing lists it.
         }
     }
@@ -325,7 +333,7 @@ public final class IndexStore: LocalRecordStore {
         case .folder: try context.fetch(FetchDescriptor<FolderItem>(predicate: #Predicate { $0.recordID == id })).forEach(context.delete)
         case .area: try context.fetch(FetchDescriptor<AreaItem>(predicate: #Predicate { $0.recordID == id })).forEach(context.delete)
         case .filter: try context.fetch(FetchDescriptor<FilterItem>(predicate: #Predicate { $0.recordID == id })).forEach(context.delete)
-        case .settings: break
+        case .settings, .key: break
         }
     }
 

@@ -60,7 +60,7 @@ struct HelpWindow: View {
         ("⌥⌘1 – ⌥⌘3", "Title, heading, subheading"), ("⌥⌘0", "Body text"), ("⇧⌘L", "Checklist"), ("⇧⌘U", "Check or uncheck"),
         ("⇧⌘7 · ⇧⌘9", "Bulleted, numbered list"), ("⌘] · ⌘[", "Indent, outdent"), ("⌘B · ⌘I · ⌘U", "Bold, italic, underline"),
         ("⇧⌘H · ⌘E", "Highlight, code"), ("⇧⌘K", "Add a link"), ("[[", "Link to another note"), ("⌘ and click", "Open a link"),
-        ("⌘G · ⇧⌘G", "Find next, previous"),
+        ("⌘G · ⇧⌘G", "Find next, previous"), ("⇧⌘E", "View only, or edit again"),
     ]
     private static let capture: [Row] = [
         ("⌃⌥N", "Quick capture over any app (change it in Settings)"), ("⌘1 · ⌘2", "Todo or note"), ("⇥", "To the description"),

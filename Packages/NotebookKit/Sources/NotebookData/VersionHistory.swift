@@ -46,6 +46,13 @@ extension IndexStore {
         .sorted { $0.edited != $1.edited ? $0.edited > $1.edited : $0.savedAt > $1.savedAt }
     }
 
+    /// `history` with the text of locked notes readable, once the password was entered.
+    public func readableHistory(of path: RecordPath) throws -> [VersionInfo] {
+        try history(of: path).map {
+            VersionInfo(id: $0.id, path: $0.path, savedAt: $0.savedAt, reason: $0.reason, content: readable($0.content), seen: $0.seen)
+        }
+    }
+
     /// Records ("note/<id>", "todo/<id>", …) with a conflict version the user has not looked at yet.
     public func unseenConflictKeys() throws -> Set<String> {
         let conflict = VersionReason.conflict.rawValue
@@ -79,7 +86,7 @@ extension IndexStore {
         if path.kind == .note {
             restored = current
             restored["title"] = old["title"] ?? .string("")
-            restored.body = old.body
+            restored.body = try body(of: old, asLockedAs: current, noteID: path.id)
         } else {
             restored = old
             for key in ["id", "type", "created", "deleted"] {
@@ -100,10 +107,24 @@ extension IndexStore {
 
     // MARK: Internals
 
+    /// The text of an older version, encrypted or not as the note is now: restoring never locks or opens it.
+    private func body(of old: RecordFile, asLockedAs current: RecordFile, noteID: String) throws -> String {
+        guard LockedText.isLocked(old.body) != LockedText.isLocked(current.body) else { return old.body }
+        if let id = LockedText.keyID(of: current.body) {
+            guard let key = vault.keys[id] else { throw NoteLockError.locked }
+            return try vault.seal(old.body, of: noteID, with: key)
+        }
+        let text = readable(old).body
+        guard !LockedText.isLocked(text) else { throw NoteLockError.locked }
+        return text
+    }
+
     /// Before a note's title or text changes, keeps what it was, unless a version was kept recently.
     func snapshotIfDue(_ path: RecordPath, old: Data, new: RecordFile, now: Date) throws {
         guard path.kind == .note, let before = try? RecordCodec.decode(old, kind: .note) else { return }
         guard before.body != new.body || before["title"] != new["title"] else { return }
+        // Locked just now, here or on another device: the readable text is not to be kept.
+        guard LockedText.isLocked(before.body) == LockedText.isLocked(new.body) else { return }
         // An empty new note has nothing worth keeping.
         guard !before.body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
         let key = RecordEntry.key(path)
@@ -144,6 +165,7 @@ extension IndexStore {
         case .area: try save(Area(file: file, fallbackID: path.id), now: now)
         case .filter: try save(SavedFilter(file: file, fallbackID: path.id), now: now)
         case .settings: try save(NotebookSettings(file: file, fallbackID: path.id), now: now)
+        case .key: try save(NoteKey(file: file, fallbackID: path.id), now: now)
         }
     }
 }

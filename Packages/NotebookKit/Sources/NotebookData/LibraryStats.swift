@@ -46,13 +46,14 @@ public struct TitleEntry: Hashable, Sendable {
     public var title: String
     public var isArchived = false
     public var isTemplate = false
+    public var isLocked = false
 
     /// Live notes, latest first; only the first `limit` if given. Reads what is saved; fine off the main actor.
     public static func notes(from container: ModelContainer, limit: Int? = nil) throws -> [TitleEntry] {
         var fetch = FetchDescriptor<NoteItem>(predicate: #Predicate { $0.deletedAt == nil }, sortBy: [SortDescriptor(\.updated, order: .reverse)])
         fetch.fetchLimit = limit
         return try ModelContext(container).fetch(fetch).map {
-            TitleEntry(id: $0.recordID, title: $0.title, isArchived: $0.archived, isTemplate: $0.isTemplate)
+            TitleEntry(id: $0.recordID, title: $0.title, isArchived: $0.archived, isTemplate: $0.isTemplate, isLocked: $0.isLocked)
         }
     }
 

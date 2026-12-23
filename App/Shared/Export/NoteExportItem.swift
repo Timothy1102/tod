@@ -64,10 +64,11 @@ struct NoteExportItem: Transferable {
     func data() throws -> Data {
         editor?.flush()
         guard let note = try store.record(Note.self, id: noteID) else { throw CocoaError(.fileNoSuchFile) }
+        guard let text = store.readableText(of: note) else { throw NoteLockError.locked }
         switch format {
-        case .markdown: return Data(NoteExport.markdown(title: note.title, markdown: note.body).utf8)
-        case .plainText: return Data(NoteExport.plainText(title: note.title, markdown: note.body).utf8)
-        case .pdf: return try NotePDF.data(title: note.title, markdown: note.body)
+        case .markdown: return Data(NoteExport.markdown(title: note.title, markdown: text).utf8)
+        case .plainText: return Data(NoteExport.plainText(title: note.title, markdown: text).utf8)
+        case .pdf: return try NotePDF.data(title: note.title, markdown: text)
         }
     }
 

@@ -30,7 +30,9 @@ public enum ExportWriter {
 
     static func copyAttachments(from dir: URL, to target: URL) throws {
         let fm = FileManager.default
-        let names = ((try? fm.contentsOfDirectory(atPath: dir.path(percentEncoded: false))) ?? []).filter { !$0.hasPrefix(".") }
+        // Those of locked notes stay behind, like the notes.
+        let names = ((try? fm.contentsOfDirectory(atPath: dir.path(percentEncoded: false))) ?? [])
+            .filter { !$0.hasPrefix(".") && !AttachmentPath.isLocked(fileName: $0) }
         guard !names.isEmpty else { return }
         try fm.createDirectory(at: target, withIntermediateDirectories: true)
         for name in names {

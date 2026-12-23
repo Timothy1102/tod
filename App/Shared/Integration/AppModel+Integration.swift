@@ -54,6 +54,7 @@ extension AppModel {
 
     /// The index was emptied (rebuild, another folder): forget what was handed to the system.
     func indexWasErased() {
+        closeLockedNotes()
         Task { try? await spotlight.reset() }
     }
 

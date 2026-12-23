@@ -19,6 +19,7 @@ struct MacSettingsView: View {
                 }
             }
             Tab("Reminders", systemImage: "bell") { SettingsPane { ReminderDeliverySection() } }
+            Tab("Locked Notes", systemImage: "lock") { SettingsPane { LockedNotesSection() } }
         }
     }
 }

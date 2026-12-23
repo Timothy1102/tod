@@ -126,7 +126,7 @@ final class EditorTextView: UITextView, EditorHost {
     /// (VoiceOver's rotor ▸ Actions).
     override var accessibilityCustomActions: [UIAccessibilityCustomAction]? {
         get {
-            guard let engine, case .checklist(let checked) = engine.selectionState.block.kind else { return super.accessibilityCustomActions }
+            guard let engine, !engine.isReadOnly, case .checklist(let checked) = engine.selectionState.block.kind else { return super.accessibilityCustomActions }
             let title = checked ? String(localized: "Uncheck this line") : String(localized: "Check off this line")
             return (super.accessibilityCustomActions ?? []) + [
                 UIAccessibilityCustomAction(name: title) { [weak engine] _ in
@@ -167,10 +167,11 @@ final class EditorTextView: UITextView, EditorHost {
 
     override func cut(_ sender: Any?) {
         copy(sender)
-        if let range = selectedTextRange { replace(range, withText: "") }
+        if isEditable, let range = selectedTextRange { replace(range, withText: "") }
     }
 
     override func paste(_ sender: Any?) {
+        guard isEditable else { return }
         guard let engine else { return super.paste(sender) }
         let pb = UIPasteboard.general
         if let data = pb.data(forPasteboardType: Self.markdownType), let md = String(data: data, encoding: .utf8) {
@@ -197,8 +198,9 @@ final class EditorTextView: UITextView, EditorHost {
     override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
         switch action {
         case #selector(toggleBoldface(_:)), #selector(toggleItalics(_:)), #selector(toggleUnderline(_:)):
-            return true
+            return isEditable
         case #selector(paste(_:)):
+            guard isEditable else { return false }
             return UIPasteboard.general.hasStrings || UIPasteboard.general.contains(pasteboardTypes: [Self.markdownType])
                 || (UIPasteboard.general.hasImages && controller?.storeAttachment != nil)
         default:
@@ -268,6 +270,7 @@ final class EditorCoordinator: NSObject, UITextViewDelegate, NSTextStorageDelega
     private weak var textView: EditorTextView?
     /// Shows the buttons that fit the line with the cursor in the bar over the keyboard.
     private var updateBar: (() -> Void)?
+    private var keyboardBar: UIView?
 
     init(controller: EditorController, style: EditorStyle = EditorStyle()) {
         let theme = EditorTheme(style: style)
@@ -289,6 +292,7 @@ final class EditorCoordinator: NSObject, UITextViewDelegate, NSTextStorageDelega
         }
         controller.flushHandler = { [weak self] in self?.session.flush() }
         controller.focusHandler = { [weak self] in _ = self?.textView?.becomeFirstResponder() }
+        controller.editableHandler = { [weak self] in self?.setEditable($0) }
         controller.platformCommands = self
         controller.caretRectProvider = { [weak self] in self?.caretRect() }
         controller.decorationsHandler = { [weak self] anchors in
@@ -297,6 +301,7 @@ final class EditorCoordinator: NSObject, UITextViewDelegate, NSTextStorageDelega
         }
         decorations.linkedAnchors = controller.linkedAnchors
         if let resolve = controller.resolveAttachment { theme.images.setResolver(resolve) }
+        if let open = controller.openAttachmentData { theme.images.setOpener(open) }
         theme.images.onChange = { [weak self] source in self?.engine.refreshAttachments(source: source) }
     }
 
@@ -335,11 +340,25 @@ final class EditorCoordinator: NSObject, UITextViewDelegate, NSTextStorageDelega
         if engine.theme.style.accent != nil { view.tintColor = engine.theme.accent }
         view.linkTextAttributes = [.foregroundColor: engine.theme.accent, .underlineStyle: NSUnderlineStyle.single.rawValue]
         engine.defersAfterInput = true
-        view.inputAccessoryView = makeAccessoryBar()
+        keyboardBar = makeAccessoryBar()
+        setEditable(controller.isEditable)
 
         let tap = UITapGestureRecognizer(target: self, action: #selector(tapped(_:)))
         tap.delegate = self
         view.addGestureRecognizer(tap)
+    }
+
+    private func setEditable(_ on: Bool) {
+        guard let view = textView else { return }
+        // First, so the keyboard can still finish the word it is correcting.
+        if !on { _ = view.resignFirstResponder() }
+        engine.isReadOnly = !on
+        // Undo would change the text too.
+        if !on { view.undoManager?.removeAllActions() }
+        view.isEditable = on
+        // Text selected to copy it makes the view first responder, which would bring up the writing tools.
+        view.inputAccessoryView = on ? keyboardBar : nil
+        view.reloadInputViews()
     }
 
     // MARK: UITextViewDelegate
@@ -361,6 +380,7 @@ final class EditorCoordinator: NSObject, UITextViewDelegate, NSTextStorageDelega
     func textView(_ textView: UITextView, editMenuForTextIn range: NSRange, suggestedActions: [UIMenuElement]) -> UIMenu? {
         let engine = self.engine
         let controller = self.controller
+        guard controller.isEditable else { return UIMenu(children: suggestedActions) }
         let makeTodo = UIAction(title: String(localized: "Make Todo"), image: UIImage(systemName: "checklist")) { _ in controller.makeTodoFromLine() }
         guard range.length > 0 else { return UIMenu(children: suggestedActions + (controller.makeTodo != nil ? [makeTodo] : [])) }
         let format = UIMenu(title: String(localized: "Format"), image: UIImage(systemName: "textformat"), children: [
@@ -402,7 +422,7 @@ final class EditorCoordinator: NSObject, UITextViewDelegate, NSTextStorageDelega
         var p = recognizer.location(in: view)
         p.x -= view.textContainerInset.left
         p.y -= view.textContainerInset.top
-        if let start = engine.checklistParagraph(at: p, layoutManager: layout) { return .checkbox(start) }
+        if !engine.isReadOnly, let start = engine.checklistParagraph(at: p, layoutManager: layout) { return .checkbox(start) }
         if let anchor = engine.linkedTodoBadge(at: p, layoutManager: layout) { return .link(.todo(anchor: anchor)) }
         // Links and attachments open on a tap while not selecting text.
         if view.selectedRange.length == 0, let i = engine.characterIndex(at: p, layoutManager: layout), let link = engine.link(at: i) {

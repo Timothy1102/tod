@@ -96,7 +96,8 @@ Legend: **MVP** = needed before you can use it daily. **v1** = soon after. **Lat
 | Open a note in its own window (Mac); focus / typewriter mode | v1 |
 | Tables; slash-command menu (`/`) for inserting blocks | Later |
 | Document scanner + OCR (VisionKit), handwriting (PencilKit, iPad) | Later |
-| Lock individual notes with Face ID / Touch ID | Later |
+| Lock individual notes with one password for all of them (built, see Phase 19) | v1 |
+| View mode: read a note without changing it by accident; edit mode is the default (built) | v1 |
 
 ### 3.2 Todos
 
@@ -295,7 +296,7 @@ You create one folder in iCloud Drive (for example `iCloud Drive/Notebook`) and 
 
 ```
 Notebook/
-├── notebook.json                # format version, created date
+├── notebook.json                # format version (1, or 2 once there are locked notes), created date
 ├── notes/<id>.md                # one file per note
 ├── todos/<id>.md                # one file per todo
 ├── projects/<id>.md             # one file per project (it has its own notes)
@@ -303,8 +304,9 @@ Notebook/
 │   ├── folders/<id>.json
 │   ├── areas/<id>.json
 │   ├── filters/<id>.json        # saved filters
+│   ├── keys/<id>.json           # the key of locked notes, encrypted with their password
 │   └── settings.json            # settings that should follow you (accent colour, note font, …)
-└── attachments/<id>.<ext>       # images and files; written once, never modified
+└── attachments/<id>.<ext>       # images and files; written once, never modified (<id>.<ext>.locked if encrypted)
 ```
 
 Design rules, each one there to keep sync boring:
@@ -342,6 +344,7 @@ Discussed the **launch** plan.
 
 - Body is CommonMark + task lists, with three small extensions: `==highlight==`, `<u>underline</u>`, and a trailing `^id` on a line that is linked to a todo.
 - Unknown front-matter keys are preserved on save, so the format can grow and external tools can add their own fields.
+- The body of a **locked note** is one sentence for people and a ` ```tod-locked ` block with the encrypted text. The front matter stays readable.
 
 ### 6.3 A todo file
 
@@ -618,7 +621,7 @@ Rules that stay in force: zero cost (section 0), nothing silently lost (7.2), an
 | Averaging Apple's built-in text embeddings found the right note first in **4 of 8** test searches; both Vietnamese searches failed. | Ran it on 6 sample notes | Search by meaning is not a given. Phase 18 starts with a test that may end it. |
 | Text recognition and document recognition both support Vietnamese, English and German. | Asked the framework | Scanning works for your languages. |
 | `SpeechTranscriber` has no Vietnamese; `DictationTranscriber` does. | Asked the framework | Voice notes use `DictationTranscriber`. |
-| The Mac app cannot keep a key protected by Touch ID: it is signed without a team ("ad hoc"), and the keychain refuses (error −34018). | Ran it | Locked notes need a different Mac signature, or a password each time (Phase 19). |
+| The Mac app cannot keep a key protected by Touch ID: it is signed without a team ("ad hoc"), and the keychain refuses (error −34018). | Ran it | Locked notes take the password each time. For a forgotten password the Mac keeps the key in the login keychain, and the app itself asks for Touch ID first (Phase 19). |
 | Tables written by other apps survive in a note as plain text, **except that `\|` inside a cell loses its backslash when the note is saved**, which adds a stray column. | Ran the parser and writer | A small existing bug, fixed in Phase 11 rather than waiting for table support. |
 | All 255 package tests pass, and so do the performance tests. | Ran them | Phase 11 starts from a good state. |
 
@@ -634,7 +637,7 @@ Rules that stay in force: zero cost (section 0), nothing silently lost (7.2), an
 | **16** | **Scanning, text in images, voice notes** | 2 | 15 | A photographed page is found by a word printed on it. |
 | **17** | **AI on the Mac: todos, titles, tags, summaries** | 2 | 16 for voice notes only | On your own test notes, at least 80% of the suggestions are ones you keep. |
 | **18** | **Search by meaning, "ask my notes", daily briefing** | 1–2 | 17 | Passes the test at its start, or is dropped. |
-| **19** | **Locked notes** | 2 | your decision (15.4) | A locked note's text is in no file, index or widget. |
+| **19** | **Locked notes** (built) | 2 | your decision (15.4) | A locked note's text is in no file, index or widget. |
 
 Why this order: 11 and 12 are what stands between you and daily use. 13 and 14 improve the part of the app you touch most, with little technical risk. 15 comes before 16 because a scanned page can contain a table. AI comes late because its quality is the least certain. Locked notes come last because they are the only feature here that can lose a note for good.
 
@@ -725,22 +728,26 @@ Both are other ways to look at an existing list, not new places: a List / Board 
 
 #### Phase 19 — Locked notes
 
-Only if you want it (15.4, question 2). The folder holds readable files in iCloud Drive with a copy in Google Drive, so hiding a note behind Face ID in the app would protect nothing. It has to be real encryption.
+Built in December 2026. The folder holds readable files in iCloud Drive with a copy in Google Drive, so hiding a note behind Face ID in the app would protect nothing. It is real encryption.
 
-- A **note password** you choose protects the key; Face ID or Touch ID is a shortcut on each device. **If you forget the password, the note is gone.** Nobody can recover it.
-- The note's text is stored encrypted inside its normal file; title, tags and dates stay readable. Each file carries what is needed to unlock it with the password, so there is no separate key file to lose.
-- When the first note is locked, the folder's format number goes from 1 to 2. Older builds then refuse to sync instead of damaging the encrypted text; the check for that already exists.
-- **Everywhere the text goes today must be closed:** the index (text, preview, links), version history, Spotlight, the pinned-note widget, Shortcuts, exports, recognised image text, AI and attachments. A test searches all of them for a known phrase from a locked note.
-- Locking cannot reach old copies: Google Drive and iCloud may keep earlier versions of the file for a while. The app says so when you lock a note.
-- Touch ID on the Mac needs the Personal Team signature from Phase 14. Without it, the Mac asks for the password once per session.
-- Claude Code and other tools cannot read locked notes.
+- **One password for all locked notes**, the same on every device. It is stretched with PBKDF2-SHA256 (600,000 rounds) and only encrypts a random 256-bit key, kept in `meta/keys/<id>.json`; that key encrypts the notes (AES-256-GCM). So a new password rewrites one small file, and never touches a note. *Changed from the first plan*, where every note carried its own key.
+- **The password can be reset at any time** in the settings: with the current one, or, if it is forgotten, with Face ID, Touch ID or the device's passcode on a device where it was entered before (the key is in that device's keychain and never syncs). *Changed from the first plan*, where a forgotten password meant the note was gone. The price: whoever can unlock such a device can set a new password. On a device that never had it, or once all of them are erased, a forgotten password still loses the notes.
+- Face ID and Touch ID never open a note by themselves; that takes the password.
+- The text is encrypted inside the note's normal file, its images and files as `<id>.<ext>.locked`. Title, tags, folder, dates and todos made from its lines stay readable.
+- Whether a note is locked follows from its body alone, so a merge can't get it wrong. Locked on one device and edited on another: the locked side wins, the other goes into the version history, encrypted.
+- Two devices that chose a password before they synced have two keys; each opens with its own password until a new one is set, which then opens both.
+- With the first password the folder's format number goes from 1 to 2. Older versions then refuse to sync instead of damaging the encrypted text.
+- **Everywhere the text goes is closed:** the index (text, preview, links, the last synced copy), version history, Spotlight, widgets, Shortcuts, exports and attachments. SQLite keeps replaced values in its files for a while, so the index is written out afresh after locking; a test searches the database files for the old text. Recognised image text and AI (phases 16 to 18) have to keep to this.
+- Notes lock again with Lock Now, with the device, on Mac sleep, and five minutes after leaving the app.
+- Locking cannot reach old copies: Google Drive and iCloud may keep earlier versions of the file for a while. The app says so when you choose the password.
+- Claude Code and other tools cannot read locked notes. Templates can't be locked.
 
 ### 15.4 Decisions for you
 
 | # | Question | My recommendation | When to choose otherwise |
 |---|---|---|---|
 | 1 | **Do you use an iPad?** | Assume not. The iPad keeps the iPhone layout, and handwriting is dropped. | If you do, a two- or three-column iPad layout becomes its own phase after 13, and handwriting (PencilKit) one after 16. |
-| 2 | **Do you need locked notes?** | Skip Phase 19. Keep passwords in Apple's Passwords app and the odd private note in Apple Notes, which can lock notes. | If private notes must live here and you accept that a forgotten password loses them. |
+| 2 | **Do you need locked notes?** Yes (December 2026), with one password that can be reset. | Skip Phase 19. Keep passwords in Apple's Passwords app and the odd private note in Apple Notes, which can lock notes. | If private notes must live here and you accept that a forgotten password loses them. |
 | 3 | **Will you replace the iPhone 13 soon?** | Plan for Mac-only AI. | An iPhone 15 Pro or newer can run Phase 17 too, with no redesign. |
 | 4 | **Publish on the App Store?** | Not now. It costs $99 a year and is a project of its own (section 14). | If you do, the first step is to fill the String Catalog. So far it only holds the singular and plural of sentences that count. |
 

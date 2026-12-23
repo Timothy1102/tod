@@ -1,6 +1,7 @@
 import Foundation
 import NotebookCore
 import NotebookData
+import NotebookEditor
 import NotebookServices
 import NotebookShared
 import NotebookSync
@@ -165,6 +166,12 @@ final class AppModel {
     /// Comments being written, by todo, so closing the todo doesn't lose them.
     @ObservationIgnored var commentDrafts: [String: String] = [:]
     @ObservationIgnored var statsTask: Task<Void, Never>?
+    /// Keeps the keys of locked notes, for a forgotten password (Locking/AppModel+Locking.swift).
+    @ObservationIgnored let noteKeychain = NoteKeychain(service: (Bundle.main.bundleIdentifier ?? AppConfig.indexName) + ".locked-notes")
+    /// The note editors on screen, to save what is being typed before notes are locked.
+    @ObservationIgnored let openEditors = NSHashTable<EditorController>.weakObjects()
+    @ObservationIgnored var notesLastUsed = Date.now
+    @ObservationIgnored var lockTimer: Task<Void, Never>?
     /// The room everything takes; nil until it was first measured.
     var storage: StorageUsage?
     @ObservationIgnored var storageTask: Task<Void, Never>?
@@ -194,6 +201,7 @@ final class AppModel {
         openSavedFolder()
         openBackupFolder()
         startIntegrations()
+        watchForDeviceLock()
         scheduleReminderUpdate(after: .zero)
         refreshConflicts()
         refreshStats(after: .seconds(1))
@@ -356,6 +364,7 @@ final class AppModel {
 
     /// App came to the foreground: rescan now and keep rescanning while active.
     func becameActive() {
+        lockUnusedNotes()
         #if os(iOS)
         // New windows start with the system's light or dark.
         appearance.applyScheme()
@@ -375,9 +384,11 @@ final class AppModel {
 
     /// App is going to the background: write pending edits immediately.
     func willResignActive() {
+        lockUnusedNotes()
         #if os(iOS)
         // On the Mac the app keeps running (menu bar), so it keeps syncing.
         periodic?.cancel()
+        waitForDeviceLock()
         Task { await Self.scheduleBackgroundRefresh() }
         #endif
         // Widgets and Spotlight see the latest state as soon as the app leaves the screen.

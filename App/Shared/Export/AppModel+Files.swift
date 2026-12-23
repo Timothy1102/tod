@@ -188,11 +188,11 @@ extension AppModel {
         case .success(let url):
             let notes = files.count { $0.path.hasPrefix(TidyExport.notesDirectory + "/") || $0.path.hasPrefix(TidyExport.archiveDirectory + "/") }
             let projects = files.count { $0.path.hasPrefix(TidyExport.projectsDirectory + "/") }
-            notice = Notice(
-                title: String(localized: "Export finished"),
-                message: String(localized: "\(Self.counted(notes, "note", "notes")) and \(Self.counted(projects, "project", "projects")), with their todos, are in “\(url.lastPathComponent)”."),
-                reveal: url
-            )
+            var message = String(localized: "\(Self.counted(notes, "note", "notes")) and \(Self.counted(projects, "project", "projects")), with their todos, are in “\(url.lastPathComponent)”.")
+            if let locked = try? store.lockedNoteCount(), locked > 0 {
+                message += " " + String(localized: "\(Self.counted(locked, "locked note was", "locked notes were")) left out.")
+            }
+            notice = Notice(title: String(localized: "Export finished"), message: message, reveal: url)
         case .failure(let error):
             report(error)
         }

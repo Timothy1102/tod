@@ -31,7 +31,17 @@ public enum AttachmentPath {
     public static let imageExtensions: Set<String> = ["png", "jpg", "jpeg", "gif", "heic", "heif", "webp", "tif", "tiff", "bmp"]
 
     public static func isImage(fileName: String) -> Bool {
-        imageExtensions.contains((fileName as NSString).pathExtension.lowercased())
+        imageExtensions.contains((openedName(fileName) as NSString).pathExtension.lowercased())
+    }
+
+    /// Added to the name of a file that is encrypted because its note is locked (`<UUID>.png.locked`).
+    public static let lockedExtension = "locked"
+
+    public static func isLocked(fileName: String) -> Bool { fileName.hasSuffix("." + lockedExtension) }
+
+    /// The name without the mark of an encrypted file.
+    public static func openedName(_ fileName: String) -> String {
+        isLocked(fileName: fileName) ? String(fileName.dropLast(lockedExtension.count + 1)) : fileName
     }
 
     /// The attachment files a Markdown body links to.
@@ -42,6 +52,15 @@ public enum AttachmentPath {
             if let name = fileName(fromSource: String(m.output.1)) { out.insert(name) }
         }
         return out
+    }
+
+    /// Points the links to some attachments at other files (old name → new name).
+    public static func renaming(_ names: [String: String], inMarkdown markdown: String) -> String {
+        guard !names.isEmpty, markdown.contains(directory + "/") else { return markdown }
+        return markdown.replacing(/\]\(<?([^)>\s]*attachments\/[^)>\s]+)>?\)/) { m -> String in
+            guard let new = fileName(fromSource: String(m.output.1)).flatMap({ names[$0] }) else { return String(m.output.0) }
+            return "](" + source(fileName: new) + ")"
+        }
     }
 }
 

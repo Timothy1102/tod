@@ -12,6 +12,7 @@ struct SyncStatusView: View {
     @State private var confirmingRebuild = false
     @State private var showingAppearance = false
     @State private var showingStorage = false
+    @State private var showingLockedNotes = false
     #endif
 
     var body: some View {
@@ -67,6 +68,7 @@ struct SyncStatusView: View {
             Section {
                 ReminderDeliveryMenu()
                 Button("Appearance…", systemImage: "paintpalette") { showingAppearance = true }
+                Button("Locked Notes…", systemImage: "lock") { showingLockedNotes = true }
                 Button { showingStorage = true } label: {
                     Label("Storage…", systemImage: "internaldrive")
                     if let storage = model.storage { Text(storage.total.fileSizeText) }
@@ -91,6 +93,7 @@ struct SyncStatusView: View {
         #if os(iOS)
         .sheet(isPresented: $showingAppearance) { AppearanceSheet() }
         .sheet(isPresented: $showingStorage) { StorageSheet() }
+        .sheet(isPresented: $showingLockedNotes) { LockedNotesSheet() }
         .modifier(ConfirmsRebuild(isPresented: $confirmingRebuild))
         #endif
         .accessibilityLabel(Text("Sync status: \(shortText)"))

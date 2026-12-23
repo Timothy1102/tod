@@ -17,17 +17,19 @@ extension AppModel {
     }
 
     /// Copies a picked, pasted or dropped image or file into `attachments/` (off the main thread) and
-    /// returns the block that shows it.
-    func storeAttachment(_ input: AttachmentInput) async -> Block.Kind? {
+    /// returns the block that shows it. For a locked note it is encrypted.
+    func storeAttachment(_ input: AttachmentInput, inNote noteID: String) async -> Block.Kind? {
         guard let root = folderURL else {
             errorMessage = String(localized: "Choose a sync folder first: attachments are kept in it.")
             return nil
         }
         do {
+            let key = try store.key(ofNote: noteID)
+            if key == nil, try store.isLocked(note: noteID) { throw NoteLockError.locked }
             let stored = try await Task.detached(priority: .userInitiated) {
                 switch input {
-                case .data(let data, let ext, let name): try AttachmentFiles.store(data: data, fileExtension: ext, name: name, in: root)
-                case .file(let url): try AttachmentFiles.store(copyOf: url, in: root)
+                case .data(let data, let ext, let name): try AttachmentFiles.store(data: data, fileExtension: ext, name: name, in: root, sealedWith: key)
+                case .file(let url): try AttachmentFiles.store(copyOf: url, in: root, sealedWith: key)
                 }
             }.value
             scheduleSync(after: AppConfig.writeDebounce)

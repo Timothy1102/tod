@@ -13,6 +13,17 @@ public final class EditorController {
     public private(set) var marks: InlineMarks = []
     public internal(set) var isFocused = false
     public private(set) var isEmpty = true
+    /// False shows the note to read only: its text can be selected, copied and searched, and its links open, but
+    /// nothing changes it. Changes made elsewhere (sync, a linked todo) still arrive.
+    public var isEditable = true {
+        didSet {
+            guard isEditable != oldValue else { return }
+            if !isEditable { dismissLinkSuggestions() }
+            editableHandler?(isEditable)
+            // What was typed last is saved, including a word the keyboard was still correcting or composing.
+            if !isEditable { flush() }
+        }
+    }
     /// The text after a `[[` being typed: the app shows notes to link to while it is set.
     public private(set) var linkQuery: String?
     /// The notes offered for `linkQuery` (set by the app); arrow keys and Return pick one on the Mac.
@@ -29,6 +40,10 @@ public final class EditorController {
     @ObservationIgnored public var resolveAttachment: (@Sendable (String) -> URL?)? {
         didSet { engine?.theme.images.setResolver(resolveAttachment ?? { _ in nil }) }
     }
+    /// Decrypts the bytes of a locked note's image; ordinary ones come back as they are.
+    @ObservationIgnored public var openAttachmentData: (@Sendable (Data) -> Data?)? {
+        didSet { engine?.theme.images.setOpener(openAttachmentData ?? { $0 }) }
+    }
     /// Stores an image or file in the sync folder and returns the block that shows it (nil if it failed).
     @ObservationIgnored public var storeAttachment: (@MainActor (AttachmentInput) async -> Block.Kind?)?
     /// A link, image, file or linked todo was clicked or tapped.
@@ -44,6 +59,7 @@ public final class EditorController {
 
     @ObservationIgnored weak var engine: EditorEngine?
     @ObservationIgnored var focusHandler: (() -> Void)?
+    @ObservationIgnored var editableHandler: ((Bool) -> Void)?
     @ObservationIgnored var flushHandler: (() -> Void)?
     @ObservationIgnored var decorationsHandler: ((Set<String>) -> Void)?
     @ObservationIgnored var caretRectProvider: (() -> CGRect?)?
@@ -83,7 +99,7 @@ public final class EditorController {
 
     /// Stores the files or images and inserts them at the caret, each on its own line.
     public func insertAttachments(_ inputs: [AttachmentInput]) {
-        guard let storeAttachment, !inputs.isEmpty else { return }
+        guard isEditable, let storeAttachment, !inputs.isEmpty else { return }
         Task { @MainActor [weak self] in
             var kinds: [Block.Kind] = []
             for input in inputs {
@@ -94,11 +110,11 @@ public final class EditorController {
     }
 
     /// Asks for files to attach (an open panel on the Mac, the document picker on iPhone).
-    public func chooseFiles() { platformCommands?.chooseFiles() }
+    public func chooseFiles() { if isEditable { platformCommands?.chooseFiles() } }
     /// iPhone: pick photos from the library.
-    public func choosePhotos() { platformCommands?.choosePhotos() }
+    public func choosePhotos() { if isEditable { platformCommands?.choosePhotos() } }
     /// iPhone: take a photo (when the device has a camera).
-    public func takePhoto() { platformCommands?.takePhoto() }
+    public func takePhoto() { if isEditable { platformCommands?.takePhoto() } }
     public var canTakePhoto: Bool { platformCommands?.canTakePhoto ?? false }
 
     /// Types `[[`, which starts suggesting notes to link to.

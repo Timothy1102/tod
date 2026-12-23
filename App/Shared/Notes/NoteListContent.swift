@@ -182,6 +182,7 @@ struct NoteLinkRow: View {
                 MoveToFolderMenu(noteID: note.recordID, current: note.folderID)
                 Button("Duplicate", systemImage: "plus.square.on.square") { duplicate() }
                 CopyLinkButton(item: .note(note.recordID))
+                if !note.isTemplate { LockMenuItems(noteIDs: ids, isLocked: note.isLocked) }
                 Button(note.archived ? "Unarchive" : "Archive", systemImage: note.archived ? "tray.and.arrow.up" : "archivebox") { toggleArchive() }
             } else {
                 Menu("Move to Folder", systemImage: "folder") { FolderMenuItems(noteIDs: ids) }
@@ -189,6 +190,7 @@ struct NoteLinkRow: View {
                     shell.close(ids.map(DetailItem.note))
                     for id in ids { model.setArchived(id, true) }
                 }
+                LockMenuItems(noteIDs: ids, isLocked: false)
             }
             Divider()
             Button("Delete", systemImage: "trash", role: .destructive, action: delete)
@@ -243,6 +245,9 @@ struct NoteRow: View {
                 if note.pinned && !note.archived {
                     Image(systemName: "pin.fill").font(.caption2).modifier(ReadableOnSelection(style: .orange))
                 }
+                if note.isLocked {
+                    Image(systemName: "lock.fill").font(.caption2).modifier(ReadableOnSelection(style: .secondary)).accessibilityHidden(true)
+                }
                 HighlightedText(note.isTemplate ? NoteTemplates.readable(title) : title, query: highlight).font(.headline).lineLimit(1)
                 if model.hasUnseenConflict(RecordPath(.note, note.recordID)) {
                     ConflictBadge()
@@ -265,7 +270,7 @@ struct NoteRow: View {
                         .foregroundStyle(.secondary)
                         .lineLimit(2)
                 } else {
-                    Text(note.preview.isEmpty ? String(localized: "No additional text") : note.isTemplate ? NoteTemplates.readable(note.preview) : note.preview)
+                    Text(note.isLocked ? String(localized: "Locked") : note.preview.isEmpty ? String(localized: "No additional text") : note.isTemplate ? NoteTemplates.readable(note.preview) : note.preview)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                 }

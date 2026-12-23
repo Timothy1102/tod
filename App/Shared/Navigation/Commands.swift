@@ -59,7 +59,7 @@ struct NotebookCommands: Commands {
         }
         // The system's own Format menu, with what a note can do instead of fonts.
         CommandGroup(replacing: .textFormatting) {
-            let off = editor?.isFocused != true
+            let off = editor?.isFocused != true || editor?.isEditable != true
             Group {
                 Button("Title") { editor?.setBlock(.heading(1)) }.keyboardShortcut("1", modifiers: [.command, .option])
                 Button("Heading") { editor?.setBlock(.heading(2)) }.keyboardShortcut("2", modifiers: [.command, .option])
@@ -159,6 +159,12 @@ struct NotebookCommands: Commands {
                     .disabled(list.map { $0.layouts.count < 2 || !$0.layouts.contains(layout) } ?? true)
             }
             Divider()
+            Toggle("View Only", isOn: Binding(get: { editor?.isEditable == false }, set: { editor?.isEditable = !$0 }))
+                .keyboardShortcut("e", modifiers: [.command, .shift])
+                .disabled(editor == nil)
+            Button("Lock All Locked Notes") { model.closeLockedNotes() }
+                .disabled(!model.store.vault.isOpen)
+            Divider()
             #if os(macOS)
             Button("Bigger Note Text") { model.appearance.textSizeStep += 1 }
                 .keyboardShortcut("+")
@@ -191,6 +197,7 @@ struct NotebookCommands: Commands {
                 .disabled(shell == nil || !model.hasFolder)
             Group {
                 Button("Find and Replace…") { editor?.find(.replace) }
+                    .disabled(editor?.isEditable != true)
                 Button("Find Next") { editor?.find(.next) }.keyboardShortcut("g")
                 Button("Find Previous") { editor?.find(.previous) }.keyboardShortcut("g", modifiers: [.command, .shift])
             }

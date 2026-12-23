@@ -111,7 +111,7 @@ final class EditorTextView: NSTextView, EditorHost {
             var p = convert(event.locationInWindow, from: nil)
             p.x -= textContainerOrigin.x
             p.y -= textContainerOrigin.y
-            if let start = engine.checklistParagraph(at: p, layoutManager: layout) {
+            if isEditable, let start = engine.checklistParagraph(at: p, layoutManager: layout) {
                 engine.toggleChecklistItem(atParagraphStart: start)
                 return
             }
@@ -119,8 +119,8 @@ final class EditorTextView: NSTextView, EditorHost {
                 open(.todo(anchor: anchor))
                 return
             }
-            // A plain click puts the cursor into an address, to change it.
-            if event.modifierFlags.contains(.command), let i = engine.characterIndex(at: p, layoutManager: layout), let open = controller?.openLink,
+            // A plain click puts the cursor into an address, to change it. In a note shown to read it opens it.
+            if event.modifierFlags.contains(.command) || !isEditable, let i = engine.characterIndex(at: p, layoutManager: layout), let open = controller?.openLink,
                case .url(let url)? = engine.link(at: i) {
                 open(.url(url))
                 return
@@ -139,11 +139,12 @@ final class EditorTextView: NSTextView, EditorHost {
 
     override var acceptableDragTypes: [NSPasteboard.PasteboardType] {
         var types = super.acceptableDragTypes
-        if controller?.storeAttachment != nil { types += [.fileURL, .png, .tiff] }
+        if isEditable, controller?.storeAttachment != nil { types += [.fileURL, .png, .tiff] }
         return types
     }
 
     override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
+        guard isEditable else { return false }
         if (sender.draggingSource as AnyObject?) !== self, let inputs = attachmentInputs(from: sender.draggingPasteboard), !inputs.isEmpty,
            let controller, controller.storeAttachment != nil {
             let index = characterIndexForInsertion(at: convert(sender.draggingLocation, from: nil))
@@ -183,10 +184,11 @@ final class EditorTextView: NSTextView, EditorHost {
 
     override func cut(_ sender: Any?) {
         copy(sender)
-        insertText("", replacementRange: selectedRange())
+        if isEditable { insertText("", replacementRange: selectedRange()) }
     }
 
     override func paste(_ sender: Any?) {
+        guard isEditable else { return }
         guard let engine else { return super.paste(sender) }
         let pb = NSPasteboard.general
         if let md = pb.string(forType: Self.markdownType) {
@@ -306,6 +308,7 @@ final class EditorCoordinator: NSObject, NSTextViewDelegate, NSTextStorageDelega
             guard let view = self?.textView else { return }
             view.window?.makeFirstResponder(view)
         }
+        controller.editableHandler = { [weak self] in self?.setEditable($0) }
         controller.platformCommands = self
         controller.caretRectProvider = { [weak self] in self?.caretRect() }
         controller.decorationsHandler = { [weak self] anchors in
@@ -314,6 +317,7 @@ final class EditorCoordinator: NSObject, NSTextViewDelegate, NSTextStorageDelega
         }
         decorations.linkedAnchors = controller.linkedAnchors
         if let resolve = controller.resolveAttachment { theme.images.setResolver(resolve) }
+        if let open = controller.openAttachmentData { theme.images.setOpener(open) }
         theme.images.onChange = { [weak self] source in self?.engine.refreshAttachments(source: source) }
     }
 
@@ -397,6 +401,17 @@ final class EditorCoordinator: NSObject, NSTextViewDelegate, NSTextStorageDelega
         view.insertionPointColor = engine.theme.accent
         view.textContainer?.lineFragmentPadding = 0
         view.linkTextAttributes = [.foregroundColor: engine.theme.accent, .underlineStyle: NSUnderlineStyle.single.rawValue, .cursor: NSCursor.pointingHand]
+        setEditable(controller.isEditable)
+    }
+
+    private func setEditable(_ on: Bool) {
+        guard let view = textView else { return }
+        if !on, view.hasMarkedText() { view.unmarkText() }
+        engine.isReadOnly = !on
+        // Undo would change the text too.
+        if !on { view.undoManager?.removeAllActions() }
+        view.isEditable = on
+        view.isSelectable = true
     }
 
     // MARK: NSTextViewDelegate
@@ -452,6 +467,7 @@ final class EditorCoordinator: NSObject, NSTextViewDelegate, NSTextStorageDelega
     }
 
     func textView(_ view: NSTextView, menu: NSMenu, for event: NSEvent, at charIndex: Int) -> NSMenu? {
+        guard controller.isEditable else { return menu }
         let format = NSMenu(title: String(localized: "Format"))
         let engine = self.engine
         func add(_ title: String, _ action: @escaping @MainActor () -> Void) {

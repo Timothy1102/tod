@@ -61,12 +61,10 @@ extension IndexStore {
         isUpdatingLinkedLines = true
         defer { isUpdatingLinkedLines = false }
 
-        if let todo = record as? Todo, !todo.isDeleted, let source = todo.source, let anchor = source.block,
-           let note = try self.record(Note.self, id: source.note), !note.isDeleted,
-           let body = LineTodoLink.applying(todo, toNoteBody: note.body, anchor: anchor) {
-            try update(Note.self, id: note.id, now: now) { $0.body = body }
-        } else if let note = record as? Note, !note.isDeleted {
-            let lines = LineTodoLink.lines(inNoteBody: note.body)
+        if let todo = record as? Todo {
+            try updateLine(of: todo, now: now)
+        } else if let note = record as? Note, !note.isDeleted, let text = readableText(of: note) {
+            let lines = LineTodoLink.lines(inNoteBody: text)
             guard !lines.isEmpty else { return }
             let noteID = note.id
             let todos = try context.fetch(FetchDescriptor<TodoItem>(predicate: #Predicate { $0.sourceNoteID == noteID && $0.deletedAt == nil }))
@@ -78,6 +76,14 @@ extension IndexStore {
                 }
             }
         }
+    }
+
+    /// Brings the line a todo was made from in step with it. A locked note gets it once the password is entered.
+    func updateLine(of todo: Todo, now: Date) throws {
+        guard !todo.isDeleted, let source = todo.source, let anchor = source.block,
+              let note = try record(Note.self, id: source.note), !note.isDeleted, let text = readableText(of: note),
+              let body = LineTodoLink.applying(todo, toNoteBody: text, anchor: anchor) else { return }
+        try setText(body, ofNote: note.id, now: now)
     }
 
     // MARK: Daily notes
@@ -111,6 +117,7 @@ extension IndexStore {
     @discardableResult
     public func createNote(fromTemplate templateID: String, folder: String? = nil, now: Date = .now) throws -> Note? {
         guard let template = try record(Note.self, id: templateID) else { return nil }
+        guard !template.isLocked else { throw NoteLockError.isTemplate }
         let note = NoteTemplates.instantiate(template, folder: folder, now: now)
         try save(note, now: now)
         return note
@@ -119,6 +126,7 @@ extension IndexStore {
     /// Makes a note a template (`kind`) or an ordinary note again (nil). There is one daily template: choosing
     /// another one makes the previous one an ordinary template. A template is never pinned or archived.
     public func setTemplate(_ noteID: String, _ kind: TemplateKind?, now: Date = .now) throws {
+        if kind != nil, try record(Note.self, id: noteID)?.isLocked == true { throw NoteLockError.isTemplate }
         if kind == .daily {
             for other in try templates() where other.template == .daily && other.recordID != noteID {
                 try update(Note.self, id: other.recordID, now: now) { $0.template = .note }

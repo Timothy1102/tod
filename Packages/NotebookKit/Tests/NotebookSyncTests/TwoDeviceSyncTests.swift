@@ -105,6 +105,37 @@ struct TwoDeviceSyncTests {
         #expect(await d.mac.get(Todo.self, todo.id)?.status == .done)
     }
 
+    /// Locked on the Mac while the iPhone, offline, went on writing: the note stays locked, the other text is kept.
+    @Test func lockingBeatsAnEditMadeMeanwhile() async throws {
+        let d = try TwoDevices()
+        let key = NoteKeyMaterial.random()
+        var note = Note(title: "Bank", body: "PIN\n")
+        await d.mac.save(note)
+        try await d.mac.sync()
+        try await d.phone.sync()
+
+        note.body = try LockedText.seal("PIN\n", with: key)
+        await d.mac.save(note)
+        await d.mac.save(try NoteKey(key, password: "pw", iterations: 1000))
+        d.clock.advance(5)
+        var edited = try #require(await d.phone.get(Note.self, note.id))
+        edited.body = "PIN 4711\n"
+        await d.phone.save(edited)
+
+        try await d.mac.sync()
+        #expect(try d.files(.key) == ["\(key.id).json"])
+        let report = try await d.phone.sync()
+        try await d.mac.sync()
+        #expect(report.conflicts == [note.path])
+        #expect(try !d.fileText(note.path).contains("4711"))
+        for device in [d.mac, d.phone] {
+            let body = try #require(await device.get(Note.self, note.id)).body
+            #expect(try LockedText.open(body, with: key) == "PIN\n")
+            #expect(try await device.get(NoteKey.self, key.id)?.open(password: "pw") == key)
+        }
+        #expect(await d.phone.store.versions.map(\.content.body) == ["PIN 4711\n"])
+    }
+
     @Test func secondPassIsANoOp() async throws {
         let d = try TwoDevices()
         await d.mac.save(Note(title: "x"))
@@ -341,6 +372,38 @@ struct SafetyTests {
         try Data(#"{"format": 99, "created": "2026-01-01T00:00:00Z"}"#.utf8)
             .write(to: d.root.appending(path: NotebookManifest.fileName))
         await #expect(throws: SyncError.unsupportedFormat(99)) { try await d.mac.sync() }
+    }
+
+    /// So that a version of the app that doesn't know locked notes refuses the folder.
+    @Test func lockingRaisesTheFormat() async throws {
+        let d = try TwoDevices()
+        func manifest() throws -> NotebookManifest {
+            try JSONDecoder().decode(NotebookManifest.self, from: Data(contentsOf: d.root.appending(path: NotebookManifest.fileName)))
+        }
+        var note = Note(title: "Bank", body: "PIN 4711\n")
+        await d.mac.save(note)
+        try await d.mac.sync()
+        let before = try manifest()
+        #expect(before.format == 1)
+
+        note.body = try LockedText.seal(note.body, with: .random())
+        await d.mac.save(note)
+        try await d.mac.sync()
+        #expect(try manifest() == NotebookManifest(format: 2, created: d.clock.now))
+        #expect(try manifest().created == before.created)
+
+        // This version goes on working with it, and never lowers the number.
+        try await d.phone.sync()
+        await d.phone.save(Note(title: "Other"))
+        try await d.phone.sync()
+        #expect(await d.phone.get(Note.self, note.id)?.isLocked == true)
+        #expect(try manifest().format == 2)
+
+        // A new password alone is enough: the key comes before the first locked note.
+        let e = try TwoDevices()
+        await e.mac.save(try NoteKey(.random(), password: "pw", iterations: 1000, now: e.clock.now))
+        try await e.mac.sync()
+        #expect(String(decoding: try Data(contentsOf: e.root.appending(path: NotebookManifest.fileName)), as: UTF8.self).contains("\"format\" : 2"))
     }
 
     @Test func refusesMassDeletion() async throws {
