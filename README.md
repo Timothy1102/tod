@@ -10,9 +10,9 @@
 </p>
 
 <p align="center">
-  <img src="docs/screenshots/today.png" width="260" alt="Today on the iPhone: todos with priority, project, deadline and tags">
-  <img src="docs/screenshots/note.png" width="260" alt="A note with headings, a checklist, a numbered list, a quote and a link to another note">
-  <img src="docs/screenshots/board.png" width="260" alt="A project as a board with the columns To Do, In Progress and Done">
+  <img src="docs/screenshots/today.png" width="32%" alt="Today on the iPhone: todos with priority, project, deadline and tags">
+  <img src="docs/screenshots/note.png" width="32%" alt="A note with headings, a checklist, a numbered list, a quote and a link to another note">
+  <img src="docs/screenshots/board.png" width="32%" alt="A project as a board with the columns To Do, In Progress and Done">
 </p>
 
 ## Why
