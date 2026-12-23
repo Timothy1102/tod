@@ -71,6 +71,9 @@ struct BoardView: View {
         .onChange(of: drag.isActive) { if !drag.isActive && isNarrow { settle(columns) } }
         .onDisappear { shell.focusedTodo = nil }
         #if os(macOS)
+        // Cards and buttons take their own clicks; this is for the space between and below them.
+        .contentShape(Rectangle())
+        .onTapGesture { deselect() }
         .focusable()
         .focusEffectDisabled()
         .focused($isFocused)
@@ -176,6 +179,13 @@ struct BoardView: View {
     }
 
     #if os(macOS)
+    /// Lets go of the chosen card, and closes it where it is open over the board (the menu bar popup).
+    private func deselect() {
+        isFocused = true
+        shell.focusedTodo = nil
+        if case .todo = shell.detail { shell.detail = nil }
+    }
+
     private func position(_ columns: [BoardColumn]) -> (column: Int, row: Int)? {
         guard let selected else { return nil }
         for (c, column) in columns.enumerated() {

@@ -35,6 +35,8 @@ struct TodoDetailView: View {
     let todoID: String
     /// The menu bar popup has the actions in a bar on top; the dialog and the sheet have their own.
     let showsActionBar: Bool
+    /// Set where the details lie over the board: the bar then has a ✕.
+    let close: (() -> Void)?
     @Environment(AppModel.self) private var model
     @Environment(ShellState.self) private var shell
     @Environment(\.dismiss) private var dismiss
@@ -58,9 +60,10 @@ struct TodoDetailView: View {
     private let isCompact = false
     #endif
 
-    init(todoID: String, showsActionBar: Bool = false, history: Binding<Bool>? = nil) {
+    init(todoID: String, showsActionBar: Bool = false, history: Binding<Bool>? = nil, close: (() -> Void)? = nil) {
         self.todoID = todoID
         self.showsActionBar = showsActionBar
+        self.close = close
         self.history = history
         _items = Query(filter: #Predicate<TodoItem> { $0.recordID == todoID })
     }
@@ -110,6 +113,10 @@ struct TodoDetailView: View {
             }
             Button("Delete Todo", systemImage: "trash") { delete() }
                 .help("Delete this todo")
+            if let close {
+                Button("Close", systemImage: "xmark", action: close)
+                    .help("Close (Esc)")
+            }
         }
     }
     #endif
