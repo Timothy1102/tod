@@ -197,6 +197,18 @@ extension IndexStore {
         vault.forget(id)
     }
 
+    /// Where in `attachments/` new files of a note go, named after its notebook and title. Never after its text,
+    /// which may be locked.
+    public func attachmentDirectory(ofNote id: String) throws -> String {
+        guard let note = try record(Note.self, id: id) else { return "" }
+        var notebooks: [String] = [], seen = Set<String>(), next = note.folder
+        while let id = next, seen.insert(id).inserted, let folder = try record(Folder.self, id: id) {
+            notebooks.insert(folder.name, at: 0)
+            next = folder.parent
+        }
+        return AttachmentPath.directory(notebooks: notebooks, title: note.title, created: LocalDate(note.created))
+    }
+
     /// The attachments a record links to, now or in an earlier version, as far as they can be read.
     public func attachments(of path: RecordPath) throws -> Set<String> {
         guard let current = try record(path)?.content else { return [] }

@@ -26,10 +26,11 @@ extension AppModel {
         do {
             let key = try store.key(ofNote: noteID)
             if key == nil, try store.isLocked(note: noteID) { throw NoteLockError.locked }
+            let subdirectory = try store.attachmentDirectory(ofNote: noteID)
             let stored = try await Task.detached(priority: .userInitiated) {
                 switch input {
-                case .data(let data, let ext, let name): try AttachmentFiles.store(data: data, fileExtension: ext, name: name, in: root, sealedWith: key)
-                case .file(let url): try AttachmentFiles.store(copyOf: url, in: root, sealedWith: key)
+                case .data(let data, let ext, let name): try AttachmentFiles.store(data: data, fileExtension: ext, name: name, in: root, subdirectory: subdirectory, sealedWith: key)
+                case .file(let url): try AttachmentFiles.store(copyOf: url, in: root, subdirectory: subdirectory, sealedWith: key)
                 }
             }.value
             scheduleSync(after: AppConfig.writeDebounce)

@@ -45,13 +45,44 @@ struct AttachmentMarkdownTests {
         #expect(BlockDocument(markdown: doc.markdown) == doc)
     }
 
+    @Test func namesOfNewFilesSayWhatTheyAre() {
+        let day = LocalDate("2026-12-23")!
+        #expect(AttachmentPath.directory(notebooks: ["Work", "Clients & Co."], title: "Trip to Huế (draft)", created: day) == "Work/Clients-Co/Trip-to-Huế-draft")
+        #expect(AttachmentPath.directory(notebooks: [], title: "Tod.app", created: day) == "Tod-app", "not an app for Finder")
+        #expect(AttachmentPath.directory(notebooks: ["🎉"], title: " ", created: day) == "Untitled/Untitled-2026-12-23")
+        #expect(AttachmentPath.directory(notebooks: ["../.."], title: "../x", created: day) == "Untitled/x")
+        #expect(AttachmentPath.component(String(repeating: "ế", count: 300)).utf8.count <= 80)
+
+        let name = AttachmentPath.newFileName("Report (final)", extension: "PDF")
+        #expect(name.wholeMatch(of: /Report-final-[0-9a-f]{8}\.pdf/) != nil)
+        #expect(name != AttachmentPath.newFileName("Report (final)", extension: "PDF"))
+        #expect(AttachmentPath.newFileName("", extension: "").hasPrefix("File-"))
+        let locked = AttachmentPath.newLockedFileName(extension: "png")
+        #expect(locked.hasSuffix(".png.locked"))
+        #expect(AttachmentPath.hasUniqueName("Work/" + name) && AttachmentPath.hasUniqueName(locked))
+        #expect(!AttachmentPath.hasUniqueName("Work/photo.png"))
+
+        // The links need no escaping, and are found again.
+        let path = AttachmentPath.directory(notebooks: ["Công việc"], title: "Kế hoạch (1)", created: day) + "/" + name
+        let md = BlockDocument([Block(.file(source: AttachmentPath.source(fileName: path), name: "Report (final).pdf"))]).markdown
+        #expect(md == "[Report (final).pdf](../attachments/\(path))\n")
+        #expect(AttachmentPath.referenced(inMarkdown: md) == [path])
+        #expect(AttachmentPath.shownNames(inMarkdown: md) == [path: "Report (final).pdf"])
+        #expect(AttachmentPath.renaming([path: "a/b.pdf"], inMarkdown: md) == "[Report (final).pdf](../attachments/a/b.pdf)\n")
+        // Moved to another directory by hand, link included: still in use.
+        #expect(AttachmentPath.mentioned([path], in: "[x](../attachments/Old/\(name))") == [path])
+    }
+
     @Test func attachmentPaths() {
         #expect(AttachmentPath.source(fileName: "x.png") == "../attachments/x.png")
         #expect(AttachmentPath.fileName(fromSource: "../attachments/x.png") == "x.png")
         #expect(AttachmentPath.fileName(fromSource: "attachments/a%20b.png") == "a b.png")
         #expect(AttachmentPath.fileName(fromSource: "../attachments/../notes/x.md") == nil)
         #expect(AttachmentPath.fileName(fromSource: "https://a.b/attachments/x.png") == nil)
-        #expect(AttachmentPath.newFileName(extension: "JPEG").hasSuffix(".jpeg"))
+        #expect(AttachmentPath.fileName(fromSource: "../attachments/Work/Trip/x.png") == "Work/Trip/x.png")
+        for bad in ["Work/../../x", "Work//x", "/x", "Work/", ".", "Work/./x"] {
+            #expect(AttachmentPath.fileName(fromSource: "../attachments/" + bad) == nil)
+        }
         #expect(AttachmentPath.isImage(fileName: "a.HEIC"))
         #expect(!AttachmentPath.isImage(fileName: "a.pdf"))
         #expect(AttachmentPath.referenced(inMarkdown: "![](../attachments/a.png)\n\n[f](../attachments/b.pdf) [x](https://x.y)") == ["a.png", "b.pdf"])

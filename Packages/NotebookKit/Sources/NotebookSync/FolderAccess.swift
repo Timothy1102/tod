@@ -44,7 +44,7 @@ public protocol FolderAccess: Sendable {
     @discardableResult
     func write(_ path: RecordPath, data: Data) throws -> FileStamp
     func remove(_ path: RecordPath) throws
-    /// Deletes a file in `attachments/`, if it is there.
+    /// Deletes a file in `attachments/`, if it is there, and the directory it was the last one in.
     func removeAttachment(_ name: String) throws
 
     /// Asks the system to download a placeholder. Returns immediately.

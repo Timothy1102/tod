@@ -177,14 +177,17 @@ extension AppModel {
         guard try !store.isLocked(note: id), let key = try store.lockingKey() else { return }
         // Before anything is written.
         guard try store.record(Note.self, id: id)?.template == nil else { throw NoteLockError.isTemplate }
-        try await convertAttachments(of: id) { try AttachmentFiles.seal($0, with: key, in: $1) } save: { try store.lockNote(id: id, attachments: $0) }
+        let subdirectory = try store.attachmentDirectory(ofNote: id)
+        try await convertAttachments(of: id) { try AttachmentFiles.seal($0, with: key, in: $1, subdirectory: subdirectory) } save: { try store.lockNote(id: id, attachments: $0) }
     }
 
     private func decrypt(note id: String) async throws {
         guard try store.isLocked(note: id) else { return }
         guard try store.key(ofNote: id) != nil else { throw NoteLockError.otherPassword }
         let keys = store.vault.openKeys
-        try await convertAttachments(of: id) { try AttachmentFiles.unseal($0, with: keys, in: $1) } save: { try store.removeLock(id: id, attachments: $0) }
+        let subdirectory = try store.attachmentDirectory(ofNote: id)
+        let shownNames = try store.record(Note.self, id: id).flatMap(store.readableText).map(AttachmentPath.shownNames) ?? [:]
+        try await convertAttachments(of: id) { try AttachmentFiles.unseal($0, with: keys, in: $1, subdirectory: subdirectory, shownNames: shownNames) } save: { try store.removeLock(id: id, attachments: $0) }
     }
 
     /// Copies the note's files, encrypted or decrypted; points the note at the copies; then deletes the ones it had.

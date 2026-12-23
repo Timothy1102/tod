@@ -126,13 +126,18 @@ public struct LocalFolder: FolderAccess {
 
     public func removeAttachment(_ name: String) throws {
         // Names come from links in notes: never anything outside the directory.
-        guard !name.isEmpty, !name.contains("/"), name != ".", name != ".." else { return }
+        guard AttachmentPath.isInside(name) else { return }
         let u = root.appending(path: AttachmentPath.directory, directoryHint: .isDirectory).appending(path: name, directoryHint: .notDirectory)
         try coordinatedWrite(u, options: .forDeleting) { u in
             if fm.fileExists(atPath: u.path(percentEncoded: false)) {
                 try fm.removeItem(at: u)
             }
         }
+        guard name.contains("/") else { return }
+        // The note's directory goes with its last file.
+        let parent = u.deletingLastPathComponent()
+        let left = (try? fm.contentsOfDirectory(atPath: parent.path(percentEncoded: false))) ?? ["?"]
+        if left.allSatisfy({ $0 == ".DS_Store" }) { try? fm.removeItem(at: parent) }
     }
 
     public func requestDownload(_ path: RecordPath) {

@@ -119,6 +119,25 @@ struct AttachmentCleanupTests {
         #expect(report.removedAttachments.isEmpty && report.uncheckedAttachments.isEmpty)
     }
 
+    @Test func theDirectoryOfTheNoteGoesWithItsLastFile() async throws {
+        let work = Folder(name: "Work"), clients = Folder(name: "Clients", parent: work.id)
+        try store.save(work)
+        try store.save(clients)
+        var gone = Note(title: "Trip: Huế", folder: clients.id)
+        try store.save(gone)
+        let directory = try store.attachmentDirectory(ofNote: gone.id)
+        #expect(directory == "Work/Clients/Trip-Huế")
+        try FileManager.default.createDirectory(at: root.appending(path: "attachments/\(directory)"), withIntermediateDirectories: true)
+        try addFile(directory + "/A-12345678.png")
+        try addFile(directory + "/.DS_Store")
+        gone.body = "![](../attachments/\(directory)/A-12345678.png)\n"
+        try store.save(gone)
+        try store.trash(Note.self, id: gone.id)
+        let report = try await engine.sync(purging: [gone.path])
+        #expect(report.removedAttachments == [directory + "/A-12345678.png"])
+        #expect(try FileManager.default.subpathsOfDirectory(atPath: root.appending(path: "attachments").path(percentEncoded: false)).sorted() == ["Work", "Work/Clients"])
+    }
+
     @Test func onlyFilesInTheDirectoryAreRemoved() throws {
         try Data([1]).write(to: root.appending(path: "keep.txt"))
         for name in ["../keep.txt", "..", ".", "", "missing.png"] { try folder.removeAttachment(name) }

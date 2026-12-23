@@ -307,7 +307,8 @@ Notebook/
 │   ├── sections/<id>.json       # board sections (name and order); a todo names its own with `section:`
 │   ├── keys/<id>.json           # the key of locked notes, encrypted with their password
 │   └── settings.json            # settings that should follow you (accent colour, note font, …)
-└── attachments/<id>.<ext>       # images and files; written once, never modified (<id>.<ext>.locked if encrypted)
+└── attachments/<Notebook>/<Note title>/<name>-<random>.<ext>   # images and files; written once, never modified
+                                 # (<id>.<ext>.locked if encrypted; before December 2026 all were attachments/<id>.<ext>)
 ```
 
 Design rules, each one there to keep sync boring:
@@ -316,7 +317,7 @@ Design rules, each one there to keep sync boring:
 - **File names are stable IDs, not titles.** Renaming a note changes one line inside the file, never the file name, so there are no rename/move races. (The "tidy export" in 3.5 produces title-based names when you want them.)
 - **No shared index file.** Nothing that every edit must also update.
 - **Deletes are tombstones**: a `deleted:` timestamp in the file. That is also the Trash. Files are physically removed 30 days later, and with them the attachments nothing else uses.
-- **Attachments are write-once**, so they can never conflict.
+- **Attachments are write-once**, so they can never conflict. Their path says which note they were added to, as a hint for people looking into the folder. It is not kept up to date: renaming or moving the note leaves its files where they are, because a move would rewrite the note's text and could clash with an edit on another device. A file moved by hand is still found by its unique name.
 - **Tags are just names** in each record's front matter; there is no tag file to keep in sync.
 
 ### 6.2 A note file
@@ -340,7 +341,7 @@ Discussed the **launch** plan.
 - [ ] Send follow-up email ^t-91b2
 - [x] Book the room
 
-![](../attachments/5D1E….png)
+![](../attachments/Work/Meeting-notes/2026-12-21-5d1e07ac.png)
 ```
 
 - Body is CommonMark + task lists, with three small extensions: `==highlight==`, `<u>underline</u>`, and a trailing `^id` on a line that is linked to a todo.

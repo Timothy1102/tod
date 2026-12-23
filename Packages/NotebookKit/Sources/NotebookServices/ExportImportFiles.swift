@@ -21,22 +21,18 @@ public enum ExportWriter {
                 try file.data.write(to: u, options: .atomic)
             }
             if let syncFolder {
-                try copyAttachments(from: syncFolder.appending(path: "attachments", directoryHint: .isDirectory),
-                                    to: root.appending(path: TidyExport.attachmentsDirectory, directoryHint: .isDirectory))
+                try copyAttachments(from: syncFolder, to: root.appending(path: TidyExport.attachmentsDirectory, directoryHint: .isDirectory))
             }
         }
         return root
     }
 
-    static func copyAttachments(from dir: URL, to target: URL) throws {
+    static func copyAttachments(from syncFolder: URL, to target: URL) throws {
         let fm = FileManager.default
         // Those of locked notes stay behind, like the notes.
-        let names = ((try? fm.contentsOfDirectory(atPath: dir.path(percentEncoded: false))) ?? [])
-            .filter { !$0.hasPrefix(".") && !AttachmentPath.isLocked(fileName: $0) }
-        guard !names.isEmpty else { return }
-        try fm.createDirectory(at: target, withIntermediateDirectories: true)
-        for name in names {
-            let from = dir.appending(path: name, directoryHint: .notDirectory)
+        for name in AttachmentFiles.all(in: syncFolder) where !AttachmentPath.isLocked(fileName: name) {
+            try fm.createDirectory(at: target.appending(path: name).deletingLastPathComponent(), withIntermediateDirectories: true)
+            let from = AttachmentFiles.directory(in: syncFolder).appending(path: name, directoryHint: .notDirectory)
             var coordinationError: NSError?
             var copyError: (any Error)?
             NSFileCoordinator(filePresenter: nil).coordinate(readingItemAt: from, options: [], error: &coordinationError) { u in

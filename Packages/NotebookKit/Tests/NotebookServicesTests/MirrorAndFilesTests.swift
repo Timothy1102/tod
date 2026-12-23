@@ -201,4 +201,38 @@ struct AttachmentFilesTests {
         #expect(AttachmentFiles.unreferenced(in: root, bodies: ["![](../attachments/\(image.fileName))"]) == [file.fileName])
         #expect(AttachmentFiles.url(forSource: "https://x.y/a.png", in: root) == nil)
     }
+
+    @Test func filesLieWhereTheyBelong() throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: "att-\(UUID().uuidString)", directoryHint: .isDirectory)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let dir = AttachmentFiles.directory(in: root)
+        func exists(_ path: String) -> Bool { FileManager.default.fileExists(atPath: dir.appending(path: path).path(percentEncoded: false)) }
+
+        let picture = try AttachmentFiles.store(data: Data([1]), fileExtension: "png", name: nil, in: root, subdirectory: "Work/Trip")
+        #expect(picture.fileName.hasPrefix("Work/Trip/\(LocalDate(.now))-"))
+        let src = root.appending(path: "Report final.pdf")
+        try Data([2]).write(to: src)
+        // The same directory, however it is written: the iPhone tells upper and lower case apart.
+        let report = try AttachmentFiles.store(copyOf: src, in: root, subdirectory: "work/TRIP")
+        #expect(report.fileName.hasPrefix("Work/Trip/Report-final-"))
+        #expect(report.displayName == "Report final.pdf")
+        #expect(AttachmentFiles.all(in: root) == [picture.fileName, report.fileName].sorted())
+        #expect(AttachmentFiles.unreferenced(in: root, bodies: ["![](../attachments/\(picture.fileName))"]) == [report.fileName])
+
+        // A tidy export keeps the directories, so that its links fit.
+        let out = try ExportWriter.write([], named: "Out", in: root, attachmentsFrom: root)
+        #expect(FileManager.default.fileExists(atPath: out.appending(path: "Attachments/\(report.fileName)").path(percentEncoded: false)))
+
+        // Moved in Finder: the link still finds it.
+        let moved = "Elsewhere/" + (report.fileName as NSString).lastPathComponent
+        try FileManager.default.createDirectory(at: dir.appending(path: "Elsewhere"), withIntermediateDirectories: true)
+        try FileManager.default.moveItem(at: dir.appending(path: report.fileName), to: dir.appending(path: moved))
+        let url = try #require(AttachmentFiles.url(forSource: AttachmentPath.source(fileName: report.fileName), in: root))
+        #expect(try Data(contentsOf: url) == Data([2]))
+
+        // A note's directory goes with its last file, the notebook's stays.
+        AttachmentFiles.remove([picture.fileName, report.fileName, "../Report final.pdf"], in: root)
+        #expect(!exists("Work/Trip") && !exists("Elsewhere") && exists("Work"))
+        #expect(FileManager.default.fileExists(atPath: src.path(percentEncoded: false)))
+    }
 }

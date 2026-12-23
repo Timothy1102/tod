@@ -2,14 +2,20 @@ import Foundation
 
 /// Where attachments live and how notes refer to them (PLAN.md 6.1): files in `attachments/`
 /// at the root of the sync folder, written once and never modified, linked from a note as
-/// `../attachments/<file>` (relative to `notes/<id>.md`, so the link also works in other apps).
+/// `../attachments/<path>` (relative to `notes/<id>.md`, so the link also works in other apps).
+///
+/// The path says where a file belongs: `<Notebook>/<Note title>/<original name>-<random>.pdf`. It is only a hint
+/// from the day the file was added. Renaming or moving the note leaves the file where it is, as a move would have to
+/// rewrite the note's text too, and could then clash with an edit on another device.
+///
+/// "File name" here means the path inside `attachments/`. Files from before this layout lie directly in it.
 public enum AttachmentPath {
     public static let directory = "attachments"
 
     /// The link a note uses for a file in `attachments/`.
     public static func source(fileName: String) -> String { "../\(directory)/\(fileName)" }
 
-    /// The file name in `attachments/` a link points at, or nil if it points elsewhere.
+    /// The file in `attachments/` a link points at, or nil if it points elsewhere.
     /// Accepts `../attachments/x`, `attachments/x` and percent-encoded names.
     public static func fileName(fromSource source: String) -> String? {
         var s = Substring(source)
@@ -17,15 +23,58 @@ public enum AttachmentPath {
         guard s.hasPrefix(directory + "/") else { return nil }
         let rest = String(s.dropFirst(directory.count + 1))
         let name = rest.removingPercentEncoding ?? rest
-        guard !name.isEmpty, !name.contains("/"), name != ".", name != ".." else { return nil }
-        return name
+        return isInside(name) ? name : nil
     }
 
-    /// A new, unique file name keeping the original extension (`<UUID>.png`).
-    public static func newFileName(extension ext: String) -> String {
-        let clean = ext.lowercased().filter { $0.isLetter || $0.isNumber }
-        return clean.isEmpty ? UUID().uuidString : "\(UUID().uuidString).\(clean.prefix(10))"
+    /// Whether a name stays inside `attachments/`. Names come from links in notes, which anyone can write.
+    public static func isInside(_ fileName: String) -> Bool {
+        fileName.split(separator: "/", omittingEmptySubsequences: false).allSatisfy { !$0.isEmpty && $0 != "." && $0 != ".." }
     }
+
+    // MARK: New files
+
+    /// The directory in `attachments/` for the files of a note.
+    ///
+    /// - Parameter notebooks: the names of the note's notebook and those around it, outermost first.
+    public static func directory(notebooks: [String], title: String, created: LocalDate) -> String {
+        let note = component(title)
+        return (notebooks.map { component($0) }.map { $0.isEmpty ? "Untitled" : $0 } + [note.isEmpty ? "Untitled-\(created)" : note]).joined(separator: "/")
+    }
+
+    /// A new, unique file name that keeps the original name and extension (`Report-3f2a91bc.pdf`).
+    public static func newFileName(_ name: String, extension ext: String) -> String {
+        let stem = component(name), id = UUID().uuidString.prefix(8).lowercased()
+        return (stem.isEmpty ? "File" : stem) + "-" + id + suffix(ext)
+    }
+
+    /// A new, unique file name that says nothing about the file (`<UUID>.png.locked`), for locked notes.
+    public static func newLockedFileName(extension ext: String) -> String {
+        UUID().uuidString + suffix(ext) + "." + lockedExtension
+    }
+
+    private static func suffix(_ ext: String) -> String {
+        let clean = ext.lowercased().filter { $0.isLetter || $0.isNumber }
+        return clean.isEmpty ? "" : ".\(clean.prefix(10))"
+    }
+
+    /// Text as one part of a path: letters and digits of any language, and hyphens for all else. So links need no
+    /// escaping, and a title like "Tod.app" doesn't become a directory that Finder shows as an app.
+    static func component(_ text: String, maxBytes: Int = 80) -> String {
+        var out = ""
+        for c in text.precomposedStringWithCanonicalMapping {
+            if c.isLetter || c.isNumber || c == "_" { out.append(c) } else if !out.isEmpty, !out.hasSuffix("-") { out.append("-") }
+        }
+        while out.utf8.count > maxBytes || out.hasSuffix("-") { out.removeLast() }
+        return out
+    }
+
+    /// Whether the last part of the path was made by the app and is found only once, so that a file someone moved
+    /// to another directory can be recognised by it.
+    public static func hasUniqueName(_ fileName: String) -> Bool {
+        lastPart(fileName).contains(/^[0-9A-F]{8}(-[0-9A-F]{4}){3}-[0-9A-F]{12}(\.|$)|-[0-9a-f]{8}(\.[^.]+)?$/)
+    }
+
+    static func lastPart(_ fileName: String) -> String { (fileName as NSString).lastPathComponent }
 
     /// File extensions shown inline as pictures; other files appear as a file chip.
     public static let imageExtensions: Set<String> = ["png", "jpg", "jpeg", "gif", "heic", "heif", "webp", "tif", "tiff", "bmp"]
@@ -55,13 +104,25 @@ public enum AttachmentPath {
     }
 
     /// Those of the files a text mentions in any way. For deciding what may be deleted, so it accepts more than
-    /// `referenced`: links with a title, HTML and other forms written by hand count too.
+    /// `referenced`: links with a title, HTML and other forms written by hand count too, and so does a file of the
+    /// same name in another directory, where it may have been moved.
     public static func mentioned(_ names: Set<String>, in text: String) -> Set<String> {
         guard !names.isEmpty, text.contains(directory + "/") else { return [] }
-        return names.filter { name in
+        return names.filter { path in
+            let name = lastPart(path)
             let encoded = name.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? name
             return Set([name, encoded]).contains { text.range(of: $0, options: .caseInsensitive) != nil }
         }
+    }
+
+    /// The names shown for the files a text links to (file → "Report final.pdf"). Pictures have none.
+    public static func shownNames(inMarkdown markdown: String) -> [String: String] {
+        guard markdown.contains(directory + "/") else { return [:] }
+        var out: [String: String] = [:]
+        for block in BlockDocument(markdown: markdown).blocks {
+            if case .file(let source, let name) = block.kind, let file = fileName(fromSource: source) { out[file] = name }
+        }
+        return out
     }
 
     /// Points the links to some attachments at other files (old name → new name).

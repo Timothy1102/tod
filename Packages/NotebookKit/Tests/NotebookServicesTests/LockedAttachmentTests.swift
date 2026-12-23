@@ -34,6 +34,28 @@ struct LockedAttachmentTests {
         #expect(try bytes(back) == picture)
     }
 
+    @Test func theNameIsHiddenToo() throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let picked = FileManager.default.temporaryDirectory.appending(path: "Diagnosis.pdf")
+        try Data("x".utf8).write(to: picked)
+        defer { try? FileManager.default.removeItem(at: picked) }
+        let stored = try AttachmentFiles.store(copyOf: picked, in: root, subdirectory: "Health")
+        #expect(stored.fileName.hasPrefix("Health/Diagnosis-"))
+        // Also one that was moved by hand: it must not stay readable.
+        let moved = AttachmentFiles.directory(in: root).appending(path: (stored.fileName as NSString).lastPathComponent)
+        try FileManager.default.moveItem(at: AttachmentFiles.directory(in: root).appending(path: stored.fileName), to: moved)
+
+        let new = try #require(try AttachmentFiles.seal([stored.fileName], with: key, in: root, subdirectory: "Health")[stored.fileName])
+        AttachmentFiles.remove([stored.fileName], in: root)
+        #expect(AttachmentFiles.all(in: root) == [new])
+        #expect(new.hasPrefix("Health/") && !new.contains("Diagnosis") && new.hasSuffix(".pdf.locked"))
+        let added = try AttachmentFiles.store(copyOf: picked, in: root, subdirectory: "Health", sealedWith: key)
+        #expect(!added.fileName.contains("Diagnosis"))
+
+        let back = try AttachmentFiles.unseal([new], with: [key], in: root, subdirectory: "Health", shownNames: [new: "Diagnosis.pdf"])
+        #expect(try #require(back[new]).hasPrefix("Health/Diagnosis-"))
+    }
+
     @Test func aFailureLeavesNothingBehind() throws {
         defer { try? FileManager.default.removeItem(at: root) }
         let a = try AttachmentFiles.store(data: Data([1]), fileExtension: "png", name: nil, in: root, sealedWith: key)

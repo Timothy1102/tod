@@ -1,11 +1,12 @@
 import Foundation
 import NotebookCore
 
-/// Attachment files in the sync folder (`attachments/<UUID>.<ext>`): written once, never changed,
-/// so two devices never write the same file and nothing can conflict (PLAN.md 6.1).
+/// Attachment files in the sync folder (`attachments/<Notebook>/<Note title>/<name>-<random>.<ext>`, see
+/// `AttachmentPath`): written once, never changed, so two devices never write the same file and nothing can
+/// conflict (PLAN.md 6.1).
 public enum AttachmentFiles {
     public struct Stored: Sendable, Equatable {
-        /// The name in `attachments/`.
+        /// The path in `attachments/`.
         public var fileName: String
         /// What to show for a file (its original name).
         public var displayName: String
@@ -41,34 +42,79 @@ public enum AttachmentFiles {
 
     /// The file a note's link points at, if it is in `attachments/`.
     public static func url(forSource source: String, in root: URL) -> URL? {
-        AttachmentPath.fileName(fromSource: source).map { directory(in: root).appending(path: $0, directoryHint: .notDirectory) }
+        AttachmentPath.fileName(fromSource: source).map { locate($0, in: root) }
+    }
+
+    /// Where a file is: at its path, or in another directory of `attachments/` if someone tidied up in Finder, or
+    /// iCloud renamed a directory that two devices made at the same time.
+    static func locate(_ fileName: String, in root: URL) -> URL {
+        let linked = directory(in: root).appending(path: fileName, directoryHint: .notDirectory)
+        guard !exists(linked), AttachmentPath.hasUniqueName(fileName) else { return linked }
+        let name = linked.lastPathComponent
+        let found = all(in: root).filter { ($0 as NSString).lastPathComponent == name }
+        return found.count == 1 ? directory(in: root).appending(path: found[0], directoryHint: .notDirectory) : linked
+    }
+
+    /// The paths in `attachments/` of all files, also those in iCloud only.
+    static func all(in root: URL) -> [String] {
+        let files = FileManager.default.enumerator(atPath: directory(in: root).path(percentEncoded: false))
+        var out: [String] = []
+        while let path = files?.nextObject() as? String {
+            guard files?.fileAttributes?[.type] as? FileAttributeType == .typeRegular else { continue }
+            var name = (path as NSString).lastPathComponent
+            if name.hasPrefix(".") {
+                guard name.hasSuffix(".icloud") else { continue }
+                name = String(name.dropFirst().dropLast(".icloud".count))
+            }
+            let parent = (path as NSString).deletingLastPathComponent
+            out.append(parent.isEmpty ? name : parent + "/" + name)
+        }
+        return out.sorted()
+    }
+
+    /// The directory as it is already spelled on disk: "work" and "Work" are one on the Mac but two on the iPhone.
+    private static func spelled(_ path: String, in root: URL) -> String {
+        var parts: [String] = []
+        for part in path.split(separator: "/").map(String.init) {
+            let here = directory(in: root).appending(path: parts.joined(separator: "/"), directoryHint: .isDirectory)
+            let names = (try? FileManager.default.contentsOfDirectory(atPath: here.path(percentEncoded: false))) ?? []
+            parts.append(names.contains(part) ? part : names.sorted().first { $0.caseInsensitiveCompare(part) == .orderedSame } ?? part)
+        }
+        return parts.joined(separator: "/")
+    }
+
+    private static func path(_ name: String, in subdirectory: String, of root: URL) -> String {
+        subdirectory.isEmpty ? name : spelled(subdirectory, in: root) + "/" + name
     }
 
     /// Writes bytes (a pasted or photographed image) as a new attachment. Call off the main thread.
-    /// - Parameter key: of the locked note it is for; the file is encrypted with it.
-    public static func store(data: Data, fileExtension: String, name: String?, in root: URL, sealedWith key: NoteKeyMaterial? = nil) throws -> Stored {
+    /// - Parameters:
+    ///   - subdirectory: where in `attachments/` (`IndexStore.attachmentDirectory(ofNote:)`).
+    ///   - key: of the locked note it is for; the file is encrypted with it, and its name says nothing.
+    public static func store(data: Data, fileExtension: String, name: String?, in root: URL, subdirectory: String = "", sealedWith key: NoteKeyMaterial? = nil) throws -> Stored {
         guard data.count <= maximumBytes else { throw Error.tooLarge(maximumBytes / 1024 / 1024) }
-        var fileName = AttachmentPath.newFileName(extension: fileExtension), data = data
+        var newName = AttachmentPath.newFileName(name.map(stem) ?? LocalDate(.now).description, extension: fileExtension), data = data
         if let key {
-            fileName += "." + AttachmentPath.lockedExtension
+            newName = AttachmentPath.newLockedFileName(extension: fileExtension)
             data = try SealedData.seal(data, with: key)
         }
+        let fileName = path(newName, in: subdirectory, of: root)
         try write(fileName, in: root) { try data.write(to: $0, options: .withoutOverwriting) }
-        let shown = name ?? (fileExtension.isEmpty ? fileName : "\(String(localized: "Attachment")).\(fileExtension)")
+        let shown = name ?? (fileExtension.isEmpty ? newName : "\(String(localized: "Attachment")).\(fileExtension)")
         return Stored(fileName: fileName, displayName: shown, isImage: AttachmentPath.isImage(fileName: fileName))
     }
 
     /// Copies a file in as a new attachment, keeping its extension; its name is what the note shows.
-    /// - Parameter key: of the locked note it is for; the copy is encrypted with it.
-    public static func store(copyOf source: URL, in root: URL, sealedWith key: NoteKeyMaterial? = nil) throws -> Stored {
+    /// - Parameters: as for `store(data:…)`.
+    public static func store(copyOf source: URL, in root: URL, subdirectory: String = "", sealedWith key: NoteKeyMaterial? = nil) throws -> Stored {
         let scoped = source.startAccessingSecurityScopedResource()
         defer { if scoped { source.stopAccessingSecurityScopedResource() } }
         let size = (try? source.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
         guard size <= maximumBytes else { throw Error.tooLarge(maximumBytes / 1024 / 1024) }
         if let key {
-            return try store(data: try read(source), fileExtension: source.pathExtension, name: source.lastPathComponent, in: root, sealedWith: key)
+            return try store(data: try read(source), fileExtension: source.pathExtension, name: source.lastPathComponent, in: root, subdirectory: subdirectory, sealedWith: key)
         }
-        let fileName = AttachmentPath.newFileName(extension: source.pathExtension)
+        let fileName = path(AttachmentPath.newFileName(stem(source.lastPathComponent), extension: source.pathExtension), in: subdirectory, of: root)
         var readError: NSError?
         var thrown: Swift.Error?
         NSFileCoordinator(filePresenter: nil).coordinate(readingItemAt: source, options: [.withoutChanges], error: &readError) { from in
@@ -82,10 +128,11 @@ public enum AttachmentFiles {
         return Stored(fileName: fileName, displayName: source.lastPathComponent, isImage: AttachmentPath.isImage(fileName: fileName))
     }
 
+    private static func stem(_ name: String) -> String { (name as NSString).deletingPathExtension }
+
     private static func write(_ fileName: String, in root: URL, _ body: (URL) throws -> Void) throws {
-        let dir = directory(in: root)
-        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        let target = dir.appending(path: fileName, directoryHint: .notDirectory)
+        let target = directory(in: root).appending(path: fileName, directoryHint: .notDirectory)
+        try FileManager.default.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
         var error: NSError?
         var thrown: Swift.Error?
         NSFileCoordinator(filePresenter: nil).coordinate(writingItemAt: target, options: [], error: &error) { u in
@@ -107,18 +154,20 @@ public enum AttachmentFiles {
 
     /// Writes encrypted copies of attachments, for a note that is being locked: old name → new name. The originals stay
     /// until the note points at the copies (`remove`). Files that don't exist are left out. Call off the main thread.
-    public static func seal(_ names: Set<String>, with key: NoteKeyMaterial, in root: URL) throws -> [String: String] {
+    public static func seal(_ names: Set<String>, with key: NoteKeyMaterial, in root: URL, subdirectory: String = "") throws -> [String: String] {
         try convert(names.filter { !AttachmentPath.isLocked(fileName: $0) }, in: root) { name, data in
-            let new = AttachmentPath.newFileName(extension: (name as NSString).pathExtension) + "." + AttachmentPath.lockedExtension
-            return (new, try SealedData.seal(data, with: key))
+            let new = AttachmentPath.newLockedFileName(extension: (name as NSString).pathExtension)
+            return (path(new, in: subdirectory, of: root), try SealedData.seal(data, with: key))
         } check: { try SealedData.open($1, with: key) == $0 }
     }
 
     /// The way back, for a note that is not locked any more.
-    public static func unseal(_ names: Set<String>, with keys: [NoteKeyMaterial], in root: URL) throws -> [String: String] {
+    /// - Parameter shownNames: what the note calls its files (`AttachmentPath.shownNames`), to name them by.
+    public static func unseal(_ names: Set<String>, with keys: [NoteKeyMaterial], in root: URL, subdirectory: String = "", shownNames: [String: String] = [:]) throws -> [String: String] {
         try convert(names.filter(AttachmentPath.isLocked), in: root) { name, data in
-            let new = AttachmentPath.newFileName(extension: (AttachmentPath.openedName(name) as NSString).pathExtension)
-            return (new, try open(data, with: keys))
+            let new = AttachmentPath.newFileName(shownNames[name].map(stem) ?? LocalDate(.now).description,
+                                                 extension: (AttachmentPath.openedName(name) as NSString).pathExtension)
+            return (path(new, in: subdirectory, of: root), try open(data, with: keys))
         } check: { try open($0, with: keys) == $1 }
     }
 
@@ -130,7 +179,7 @@ public enum AttachmentFiles {
         do {
             for name in names.sorted() {
                 try autoreleasepool {
-                    let file = directory(in: root).appending(path: name, directoryHint: .notDirectory)
+                    let file = locate(name, in: root)
                     guard exists(file) else { return }
                     let data: Data
                     do { data = try read(file) } catch { throw Error.notDownloaded }
@@ -154,12 +203,19 @@ public enum AttachmentFiles {
         return [file, placeholder].contains { FileManager.default.fileExists(atPath: $0.path(percentEncoded: false)) }
     }
 
-    /// Deletes attachment files. The caller has made sure that nothing links to them.
+    /// Deletes attachment files, and the directory of a note that has none left. The caller has made sure that
+    /// nothing links to them.
     public static func remove(_ names: Set<String>, in root: URL) {
-        for name in names where !name.isEmpty && !name.contains("/") {
-            NSFileCoordinator(filePresenter: nil).coordinate(writingItemAt: directory(in: root).appending(path: name, directoryHint: .notDirectory), options: .forDeleting, error: nil) { u in
+        for name in names where AttachmentPath.isInside(name) {
+            let file = locate(name, in: root)
+            NSFileCoordinator(filePresenter: nil).coordinate(writingItemAt: file, options: .forDeleting, error: nil) { u in
                 try? FileManager.default.removeItem(at: u)
             }
+            // Only the note's own: a file on its way from another device would be the first in the notebook's.
+            let parent = file.deletingLastPathComponent()
+            guard parent.standardizedFileURL.path() != directory(in: root).standardizedFileURL.path() else { continue }
+            let left = (try? FileManager.default.contentsOfDirectory(atPath: parent.path(percentEncoded: false))) ?? ["?"]
+            if left.allSatisfy({ $0 == ".DS_Store" }) { try? FileManager.default.removeItem(at: parent) }
         }
     }
 
@@ -197,7 +253,6 @@ public enum AttachmentFiles {
     /// removed for good are deleted by the sync pass that removes it.
     public static func unreferenced(in root: URL, bodies: [String]) -> [String] {
         let referenced = bodies.reduce(into: Set<String>()) { $0.formUnion(AttachmentPath.referenced(inMarkdown: $1)) }
-        let names = (try? FileManager.default.contentsOfDirectory(atPath: directory(in: root).path(percentEncoded: false))) ?? []
-        return names.filter { !$0.hasPrefix(".") && !referenced.contains($0) }.sorted()
+        return all(in: root).filter { !referenced.contains($0) }
     }
 }
