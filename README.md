@@ -152,3 +152,7 @@ More to read:
 - [CLAUDE.md](CLAUDE.md): architecture notes and the rules that are easy to break
 
 Built with [Yams](https://github.com/jpsim/Yams) and [KeyboardShortcuts](https://github.com/sindresorhus/KeyboardShortcuts).
+
+## License
+
+[MIT](LICENSE) © Tim Vu
