@@ -2,7 +2,7 @@ import NotebookCore
 import NotebookData
 import SwiftUI
 
-/// The toolbar button for layout, grouping, order and quick filters: a popover on the Mac, a sheet on iPhone.
+/// The toolbar button for layout, grouping and order: a popover on the Mac, a sheet on iPhone.
 struct ViewOptionsButton: View {
     let selection: ListSelection
     let usualSort: FilterSort
@@ -15,10 +15,8 @@ struct ViewOptionsButton: View {
             isShown = true
         } label: {
             Label("View Options", systemImage: options.layout.symbol)
-                // Something narrows the list down.
-                .foregroundStyle(options.isFiltering ? AnyShapeStyle(model.appearance.accentColor) : AnyShapeStyle(.primary))
         }
-        .help("Layout, sorting and filters")
+        .help("Layout and sorting")
         .accessibilityValue(options.isCustomized ? Text("Customized") : Text(options.layout.label))
         #if os(macOS)
         .popover(isPresented: $isShown, arrowEdge: .bottom) {
@@ -56,9 +54,6 @@ struct ViewOptionsPanel: View {
                 .listRowBackground(Color.clear)
                 #endif
             }
-            Section {
-                Toggle(isOn: completed) { label("Completed Todos", changed: options.showsCompleted != nil) }
-            }
             if options.layout != .calendar {
                 Section("Sort") {
                     Picker(selection: grouping) {
@@ -77,36 +72,6 @@ struct ViewOptionsPanel: View {
                             Text(directions.reversed).tag(true)
                         } label: {
                             label("Direction", changed: options.reversed)
-                        }
-                    }
-                }
-            }
-            Section("Filter") {
-                Picker(selection: $options.dates) {
-                    ForEach(TodoFilter.Dates.allCases, id: \.self) { Text($0.label).tag($0) }
-                } label: {
-                    label("Date", changed: options.dates != .any)
-                }
-                choices("Priority", changed: !options.priorities.isEmpty,
-                        summary: options.priorities.sorted().reversed().map(\.title)) {
-                    ForEach(Priority.allCases.reversed(), id: \.self) { p in
-                        Toggle(isOn: Binding(
-                            get: { options.priorities.contains(p) },
-                            set: { if $0 { options.priorities.insert(p) } else { options.priorities.remove(p) } }
-                        )) { Text(p.label) }
-                    }
-                }
-                let tags = tagChoices
-                if !tags.isEmpty {
-                    choices("Tag", changed: !options.tags.isEmpty, summary: options.tags.map { "#\($0)" }) {
-                        ForEach(tags, id: \.self) { tag in
-                            Toggle("#\(tag)", isOn: Binding(
-                                get: { options.tags.contains(tag) },
-                                set: { on in
-                                    options.tags.removeAll { $0 == tag }
-                                    if on { options.tags.append(tag) }
-                                }
-                            ))
                         }
                     }
                 }
@@ -141,37 +106,6 @@ struct ViewOptionsPanel: View {
         }
     }
 
-    /// A row whose menu ticks any number of values.
-    @ViewBuilder
-    private func choices(_ title: LocalizedStringKey, changed: Bool, summary: [String], @ViewBuilder _ items: () -> some View) -> some View {
-        let value = summary.isEmpty ? String(localized: "All") : summary.formatted(.list(type: .or, width: .narrow))
-        #if os(iOS)
-        // Looks and works like the pickers around it: a tap anywhere in the row opens the menu. The menu lies over
-        // the row, because a menu's own label disappears while it is open.
-        HStack(spacing: 5) {
-            label(title, changed: changed)
-            Spacer()
-            Text(value).lineLimit(1).foregroundStyle(.secondary)
-            Image(systemName: "chevron.up.chevron.down").font(.subheadline).imageScale(.small).foregroundStyle(.secondary)
-        }
-        .accessibilityHidden(true)
-        .overlay {
-            Menu(content: items) {
-                Color.clear.contentShape(Rectangle())
-            }
-            .menuActionDismissBehavior(.disabled)
-            .accessibilityLabel(Text(title))
-            .accessibilityValue(value)
-        }
-        #else
-        LabeledContent {
-            Menu(value, content: items).fixedSize(horizontal: false, vertical: true)
-        } label: {
-            label(title, changed: changed)
-        }
-        #endif
-    }
-
     private var isGrouped: Bool { (options.layout == .board ? options.boardGrouping : options.listGrouping) != nil }
 
     private var grouping: Binding<TodoViewOptions.Grouping> {
@@ -184,17 +118,6 @@ struct ViewOptionsPanel: View {
             options.sort = new == usualSort ? nil : new
             options.reversed = false
         })
-    }
-
-    private var completed: Binding<Bool> {
-        let usual = options.layout == .board && options.grouping(in: selection) == .status
-        return Binding(get: { options.showsCompleted ?? usual }, set: { options.showsCompleted = $0 == usual ? nil : $0 })
-    }
-
-    /// Chosen tags stay in the menu even when no record has them any more.
-    private var tagChoices: [String] {
-        let known = model.stats.tags.map(\.name)
-        return known + options.tags.filter { !known.contains($0) }
     }
 }
 
@@ -237,27 +160,51 @@ private struct LayoutTile: View {
     }
 }
 
-/// The quick filters in effect, above the list, board or calendar. A click on one removes it.
-struct ActiveFilterBar: View {
+/// The list's filters, always in sight above its list, board or calendar.
+struct QuickFilterBar: View {
+    let selection: ListSelection
     @Binding var options: TodoViewOptions
     @Environment(AppModel.self) private var model
 
     var body: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 6) {
-                if options.dates != .any {
-                    chip(Text(options.dates.label), "calendar") { options.dates = .any }
+                menu("Date", "calendar", value: options.dates == .any ? nil : Text(options.dates.label)) {
+                    Picker("Date", selection: $options.dates) {
+                        ForEach(TodoFilter.Dates.allCases, id: \.self) { Text($0.label).tag($0) }
+                    }
+                    .pickerStyle(.inline)
+                    .labelsHidden()
                 }
-                ForEach(options.priorities.sorted().reversed(), id: \.self) { p in
-                    chip(Text(p.title), "exclamationmark") { options.priorities.remove(p) }
+                menu("Priority", "exclamationmark", value: summary(options.priorities.sorted().reversed().map(\.title)), ticksSeveral: true) {
+                    ForEach(Priority.allCases.reversed(), id: \.self) { p in
+                        Toggle(isOn: Binding(
+                            get: { options.priorities.contains(p) },
+                            set: { if $0 { options.priorities.insert(p) } else { options.priorities.remove(p) } }
+                        )) { Text(p.label) }
+                    }
                 }
-                ForEach(options.tags, id: \.self) { tag in
-                    chip(Text(tag), "number") { options.tags.removeAll { $0 == tag } }
+                let tags = tagChoices
+                if !tags.isEmpty {
+                    menu("Tag", "number", value: summary(options.tags.map { "#\($0)" }), ticksSeveral: true) {
+                        ForEach(tags, id: \.self) { tag in
+                            Toggle("#\(tag)", isOn: Binding(
+                                get: { options.tags.contains(tag) },
+                                set: { on in
+                                    options.tags.removeAll { $0 == tag }
+                                    if on { options.tags.append(tag) }
+                                }
+                            ))
+                        }
+                    }
                 }
-                Button("Clear") { options.clearFilters() }
-                    .buttonStyle(.borderless)
-                    .font(.callout)
-                    .padding(.leading, 4)
+                completedChip
+                if options.isFiltering {
+                    Button("Clear") { options.clearFilters() }
+                        .buttonStyle(.borderless)
+                        .font(.callout)
+                        .padding(.leading, 4)
+                }
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 8)
@@ -269,22 +216,71 @@ struct ActiveFilterBar: View {
         .animation(.snappy(duration: 0.2), value: options)
     }
 
-    private func chip(_ text: Text, _ symbol: String, remove: @escaping () -> Void) -> some View {
-        let accent = model.appearance.accentColor
-        return Button(action: remove) {
-            HStack(spacing: 5) {
-                Image(systemName: symbol)
-                text
-                Image(systemName: "xmark").font(.caption2.weight(.bold)).foregroundStyle(.secondary)
-            }
-            .font(.callout)
-            .padding(.horizontal, 10)
-            .padding(.vertical, 5)
-            .foregroundStyle(accent)
-            .background(accent.opacity(0.12), in: Capsule())
-            .contentShape(Capsule())
+    /// A chip that opens a filter's choices. It names the filter until something is chosen, then the choice.
+    private func menu(_ title: LocalizedStringKey, _ symbol: String, value: Text?, ticksSeveral: Bool = false,
+                      @ViewBuilder items: () -> some View) -> some View {
+        Menu {
+            #if os(iOS)
+            // The menu stays open, so several can be ticked in one go.
+            items().menuActionDismissBehavior(ticksSeveral ? .disabled : .automatic)
+            #else
+            items()
+            #endif
+        } label: {
+            chip(value ?? Text(title), symbol, isOn: value != nil, opensMenu: true)
+        }
+        .menuStyle(.button)
+        .buttonStyle(.plain)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .accessibilityLabel(Text(title))
+        .accessibilityValue(value ?? Text("All"))
+    }
+
+    private var completedChip: some View {
+        let isOn = completed.wrappedValue
+        return Button { completed.wrappedValue.toggle() } label: {
+            chip(Text("Completed"), isOn ? "checkmark.circle.fill" : "circle", isOn: isOn)
         }
         .buttonStyle(.plain)
-        .accessibilityHint(Text("Removes this filter"))
+        .help(isOn ? "Hide completed todos" : "Show completed todos")
+        .accessibilityLabel(Text("Completed Todos"))
+        .accessibilityAddTraits(isOn ? .isSelected : [])
+    }
+
+    private func chip(_ text: Text, _ symbol: String, isOn: Bool, opensMenu: Bool = false) -> some View {
+        let accent = model.appearance.accentColor
+        return HStack(spacing: 5) {
+            Image(systemName: symbol)
+            text.lineLimit(1)
+            if opensMenu {
+                Image(systemName: "chevron.down").font(.caption2.weight(.bold)).foregroundStyle(.secondary)
+            }
+        }
+        .font(.callout)
+        .padding(.horizontal, 10)
+        #if os(iOS)
+        .padding(.vertical, 7)
+        #else
+        .padding(.vertical, 5)
+        #endif
+        .foregroundStyle(isOn ? AnyShapeStyle(accent) : AnyShapeStyle(.primary))
+        .background(isOn ? accent.opacity(0.12) : Color.primary.opacity(0.06), in: Capsule())
+        .contentShape(Capsule())
+    }
+
+    private func summary(_ values: [String]) -> Text? {
+        values.isEmpty ? nil : Text(values.formatted(.list(type: .or, width: .narrow)))
+    }
+
+    private var completed: Binding<Bool> {
+        let usual = options.layout == .board && options.grouping(in: selection) == .status
+        return Binding(get: { options.showsCompleted ?? usual }, set: { options.showsCompleted = $0 == usual ? nil : $0 })
+    }
+
+    /// Chosen tags stay in the menu even when no record has them any more.
+    private var tagChoices: [String] {
+        let known = model.stats.tags.map(\.name)
+        return known + options.tags.filter { !known.contains($0) }
     }
 }

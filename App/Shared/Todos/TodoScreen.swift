@@ -85,13 +85,11 @@ struct TodoScreen: View {
         // A list brings its own background; boards and calendars lie on the canvas.
         .background(data.options.layout == .list ? .clear : model.appearance.surfaces.canvas, ignoresSafeAreaEdges: .all)
         .safeAreaBar(edge: .top, spacing: 0) {
-            if data.options.isFiltering {
-                ActiveFilterBar(options: model.views.binding(selection))
-                    .transition(.move(edge: .top).combined(with: .opacity))
+            if selection.layouts.count > 1 {
+                QuickFilterBar(selection: selection, options: model.views.binding(selection))
             }
         }
         .animation(.snappy(duration: 0.25), value: data.options.layout)
-        .animation(.snappy(duration: 0.2), value: data.options.isFiltering)
         .navigationTitle(title)
         .navigationSubtitle(subtitle(data))
         .toolbar { toolbar(data) }
